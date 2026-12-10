@@ -1,0 +1,171 @@
+# Rust build plan: plan-first agent with trust gates
+
+Source of truth for the design. Mirrors the Claude Doc "Rust build plan" and the Notion page of the same name.
+
+## Summary
+
+Build a single `agent` binary that owns its own tool loop on the Claude Messages API. The gate engine, trust ledger and approvals are plain Rust code.
+
+- **Trade-off:** there is no official Rust SDK and the Claude Agent SDK is TypeScript/Python only, so we write a thin API client and the worker tools ourselves.
+- **Gain:** gates enforced by the type system, one static binary, SQLite in-process, no Node runtime in the loop.
+- **First build (M0–M2):** one CLI, two action kinds (`git.commit_branch`, `gh.open_pr`), a SQLite ledger, terminal approvals.
+- **Later, optional (M6):** a Claude Code CLI worker backend, gated by the same Rust function through a `PreToolUse` hook.
+
+## Design (ported unchanged)
+
+Coordinator → planner → gate engine → cold workers → approvals inbox → store.
+
+### Core types
+
+```text
+Risk  = read | reversible | external | irreversible
+Gate  = none | review_after | approve_before | always_human
+Level = draft | ask | act_then_report | autonomous
+
+Step   { id, title, action_kind, risk, gate, depends_on, done_when, rollback }
+Plan   { goal, assumptions, steps, stop_if }
+Brief  { task_id, ask (verbatim), goal, step, prior_reports, note_ids, approved_call }
+Report { status: done | needs_approval | needs_replan | blocked,
+         summary (<= 600 chars), artifacts, proposed, followups }
+```
+
+### Gate rules
+
+- `effective_gate = max(plan_gate, policy_gate(risk, level))` (tighter wins).
+- `policy_gate`: `read` → `none`; `irreversible` → `always_human`; otherwise by level (this per-level mapping is the starting default; check it against the "Plan-first agent with trust gates" page and adjust):
+  - `draft` → `always_human`
+  - `ask` → `approve_before`
+  - `act_then_report` → `review_after`
+  - `autonomous` → `none`
+- A level never exceeds the action kind's ceiling.
+- Unregistered tool, or a tool outside the step's `action_kind` → deny, step ends as `needs_replan`.
+
+### Trust ladder
+
+- Promotion, reviewed over the last 20 outcomes: ≥ 10 at current level, approval rate ≥ 0.9, median edit ratio ≤ 0.15, no revert in 30 days, stays ≤ ceiling, and the user approves the promotion.
+- Demotion: reject with reason "wrong" → down one level; any revert → `draft`.
+- Tables: `trust_event`, `trust_level`.
+
+## Worker options
+
+1. **Own tool loop on the Messages API (chosen for M0–M5).** Every `tool_use` goes through the gate before anything runs. Action kinds map one-to-one to registered tools. Transcript is persisted, so pause-for-approval and resume are simple.
+2. **Claude Code CLI headless (optional, M6).** `claude -p --output-format stream-json` in the task worktree, with a `PreToolUse` hook command `agent gate` returning `permissionDecision` (`allow` / `deny` / `ask`).
+3. **TS/Python Agent SDK sidecar.** Skip unless option 1 stalls.
+
+## Verified API details
+
+- `POST https://api.anthropic.com/v1/messages`; headers `x-api-key` (or `Authorization: Bearer` from `ant auth print-credentials --access-token`), `anthropic-version: 2026-10-21`, `content-type: application/json`.
+- Models: `claude-opus-5-5` for planner and workers; `claude-haiku-5-5` for the coordinator.
+- Opus 5.5 thinking is always on: never send `thinking: {type: "disabled"}` or `budget_tokens` (400). Effort defaults to `medium`; set `output_config.effort` explicitly.
+- Forced `tool_choice` (`any` / `tool`) returns 400. Use `auto` with `strict: true` tools, or structured outputs.
+- Structured outputs: `output_config.format = {"type":"json_schema","schema":...}`. Every object needs `additionalProperties: false`; no min/max length or range, no recursion. Enforce those in Rust after parsing.
+- Preserved thinking: append the full `response.content` back unchanged. History is append-only; store blocks as raw `serde_json::Value`.
+- Stop reasons: `end_turn`, `tool_use`, `max_tokens` (never run a truncated tool input), `refusal` (check before reading content; never run that turn's tools).
+- Refusal fallback: beta header `server-side-fallback-2026-07-01` with `"fallbacks": "default"`.
+- Tool errors go back as `tool_result` with `is_error: true`. Cache system prompt and tools with `cache_control`.
+- Stream long outputs (SSE). Non-streaming `max_tokens` around 16000.
+
+## Verified CLI details (M6 only)
+
+- `--output-format json` returns `result`, `session_id`, `total_cost_usd`; `--json-schema` adds `structured_output`.
+- `-p` starts in manual permission mode: unapproved calls are denied unless a hook or `--permission-prompt-tool` decides.
+- `--resume <session_id>` continues after approval. `--max-budget-usd` caps spend.
+- `--bare` skips hooks, so it can't be used with the gate hook. Without `--bare`, the repo's own hooks and `.mcp.json` servers also run: only point it at our own worktrees.
+- Unverified: exact `ask` / `defer` behavior under `-p`.
+
+## Architecture
+
+```text
+agent plan "ask"  ──▶ planner (Opus, structured output) ──▶ Plan in SQLite
+agent run <task>  ──▶ step runner ──▶ worker tool loop (one per step, own worktree)
+                                         │ every tool_use
+                                         ▼
+                         gate: effective = tighter(plan gate, policy gate for level)
+                          ├─ none / review_after ─▶ execute with Permit, log outcome
+                          ├─ approve_before ─────▶ approvals table ─▶ y / n / e
+                          └─ unregistered / wrong kind ─▶ deny, report needs_replan
+```
+
+### Workspace
+
+```text
+crates/
+  core/       Plan, Step, Risk, Gate, Level, Brief, Report; effective_gate(); no IO
+  llm/        Messages client, SSE, retries, tool loop, Model trait          (M0)
+  registry/   action kinds: name, risk, ceiling, tool schema, executor       (M2)
+  ledger/     sqlx + SQLite: tasks, steps, approvals, trust_event, trust_level (M1)
+  engine/     planner, step runner, gate, worktrees, promotion review        (M1–M3)
+  tools/      read.repo, git.commit_branch, gh.open_pr                       (M2)
+  cli/        `agent` binary: ping, plan, run, inbox, approve, ledger
+later: tui/, notify/, cc-worker/
+```
+
+### Crates
+
+- Runtime/HTTP: `tokio`, `reqwest` (rustls, json, stream), `eventsource-stream`.
+- Types: `serde`, `serde_json`, `schemars` (+ a pass adding `additionalProperties: false`).
+- Storage: `sqlx` (sqlite, migrations) or `rusqlite`.
+- CLI/logs: `clap`, `tracing`, `thiserror` (libs), `anyhow` (bin).
+- Edit ratio: `similar`, `strsim`.
+- Later: `ratatui`, `axum`.
+
+### Rules that matter
+
+- `Risk`, `Gate`, `Level` derive `Ord` so "tighter" is `max`.
+- Executors take `&Permit`; only the gate module can construct a `Permit`. Running a tool without a gate decision is a compile error.
+- Gate flow per tool call:
+  1. Registry lookup. Unknown or wrong kind → deny, `is_error` tool_result, step ends `needs_replan`.
+  2. `effective_gate(step.gate, policy_gate(risk, level))`.
+  3. `none` / `review_after` → mint Permit, execute, record. `approve_before` / `always_human` → write approval row, persist transcript, pause.
+  4. Approve/edit → resume same transcript with (edited) input. Reject → record reason, demote per ladder.
+
+### Isolation
+
+- One `git worktree` per task under `~/.agent/worktrees/<task>`. Workers start cold with only the Brief.
+- Canonicalize every path; refuse anything outside the worktree.
+- `tokio::process` with timeouts for `git` and `gh`. No raw shell tool in M1–M3.
+- Later: bubblewrap / landlock or a container.
+
+### Approvals
+
+- `approvals` table: id, task, step, kind, proposed_input, status, edited_input, created_at, decided_at.
+- M2: inline `y / n / e` in the terminal; `e` opens `$EDITOR`.
+- M4: `agent inbox`, `agent approve <id> [--edit]`, push via ntfy linking to a small axum page over Tailscale.
+
+## Milestones
+
+Each ends in something runnable with one metric.
+
+| # | Run | Scope | Metric |
+|---|---|---|---|
+| M0 | `agent ping` | Messages client, auth, prints text + usage | Works live; recorded-response test passes offline |
+| M1 | `agent plan "ask"` | Planner via structured outputs, Plan validated in Rust, stored in SQLite | ≥ 9/10 real asks give a valid plan first try |
+| M2 | `agent run <task>` | Own tool loop, `git.commit_branch` + `gh.open_pr`, gate on every call, terminal y/n/e, outcomes in `trust_event` | 0 ungated tool calls; every outcome recorded |
+| M3 | `agent ledger` | Trust levels, edit ratio, promotion/demotion; 2 weeks real use | Approval rate, median edit ratio, time to approve, approvals per task trending down |
+| M4 | `agent inbox`, `agent approve` | Persisted pause/resume, push notification | Median request→approve time; 0 lost tasks across restarts |
+| M5 | `agent` (coordinator) | Haiku 5.5 coordinator, daily digest, optional TUI | Asks handled without opening the plan |
+| M6 | `--worker claude-code` | Claude Code CLI backend, `agent gate` as PreToolUse hook | Same gate decisions as native loop on a parity set |
+
+Stop after M3 and decide from the numbers whether M4+ is worth it.
+
+## Testing
+
+- `proptest`: `effective_gate` never looser than either input; `read` always `none`; `irreversible` always `always_human`.
+- Registry table tests: kinds map to expected risk and ceiling; unknown tool denied.
+- Tool loop with a scripted fake `Model`: unregistered tool → `needs_replan`; draft level → approval row; `refusal` / `max_tokens` → no tool runs; approve → resume same transcript.
+- Request snapshots (`wiremock` + `insta`): thinking blocks echoed unchanged, `output_config.effort` set, `cache_control` placed, no forced `tool_choice`.
+- Ledger: sqlx migrations on in-memory SQLite; promotion/demotion against hand-built histories.
+- Tools: temp git repos as fixtures; `gh` behind a trait.
+- Live eval: ~15 real asks through `agent plan`, run by hand (spends API credit), never in CI.
+
+## Risks and open questions
+
+- API drift with no official SDK → pin `anthropic-version`, snapshot requests, keep unknown fields as raw JSON.
+- Preserved thinking → history append-only, never re-serialize stored blocks.
+- Schema limits → validate the Plan in Rust.
+- Own coding tools are a big job → keep M1–M3 to two action kinds; use the M6 backend before writing an edit tool.
+- Claude Code backend caveats → no `--bare` with hooks; non-bare loads repo hooks/MCP.
+- Cold-worker cost → cache system prompt and tools; watch `cache_read_input_tokens`.
+- Scope creep → use M2 daily for two weeks before M4+.
+
+Still to verify: community Rust crate quality; schemars output vs API schema limits; ntfy action buttons; `ask` / `defer` under `-p`.
