@@ -80,6 +80,16 @@ Report { status: done | needs_approval | needs_replan | blocked,
 - `--bare` skips hooks, so it can't be used with the gate hook. Without `--bare`, the repo's own hooks and `.mcp.json` servers also run: only point it at our own worktrees.
 - Unverified: exact `ask` / `defer` behavior under `-p`.
 
+## Why Rust, and Electron vs Tauri
+
+I already have a working version at work: Electron, xterm.js and the Claude CLI behind a UI wrapper. So the real question is whether to rewrite it in Rust.
+
+- **Not a full rewrite.** Rust won't make the agent faster: nearly all the waiting is on the model and the Claude CLI, not on Electron.
+- **What Rust gains:** one small binary and far less memory than Electron; trust and approval checks in typed, tested core code instead of UI glue; sturdier handling of PTYs, child sessions and cancellation.
+- **What it costs:** the UI. A terminal plus chat UI is much slower to build in native Rust than with React and xterm.js.
+- **Middle path: Tauri.** Keep the web UI and xterm.js, and move the coordinator, workers and gate checks into a Rust backend. agent-rs is that core library, wrapped in Tauri once `agent run` works in the terminal.
+- **When a full rewrite makes sense:** only if the Electron app's memory use or startup time is actually a problem.
+
 ## Architecture
 
 ```text
@@ -104,7 +114,7 @@ crates/
   engine/     planner, step runner, gate, worktrees, promotion review        (M1–M3)
   tools/      read.repo, git.commit_branch, gh.open_pr                       (M2)
   cli/        `agent` binary: ping, plan, run, inbox, approve, ledger
-later: tui/, notify/, cc-worker/
+later: desktop/ (Tauri), tui/, notify/, cc-worker/
 ```
 
 ### Crates
@@ -154,6 +164,8 @@ Each ends in something runnable with one metric.
 | M6 | `--worker claude-code` | Claude Code CLI backend, `agent gate` as PreToolUse hook | Same gate decisions as native loop on a parity set |
 
 Stop after M3 and decide from the numbers whether M4+ is worth it.
+
+**Desktop app:** once `agent run` works in the terminal (M2 or later), wrap the core crates in a Tauri app that reuses your React and xterm.js UI. That makes the M5 TUI optional.
 
 ## Testing
 
