@@ -11,6 +11,13 @@ Build a single `agent` binary that owns its own tool loop on the Claude Messages
 - **First build (M0–M2):** one CLI, two action kinds (`git.commit_branch`, `gh.open_pr`), a SQLite ledger, terminal approvals.
 - **Later, optional (M6):** a Claude Code CLI worker backend, gated by the same Rust function through a `PreToolUse` hook.
 
+## What inspired this plan
+
+- **Work first.** I built something similar at work. Handling complex tasks from one session was tricky: I kept switching context, and one session had to hold everything.
+- **How my assistant works.** My Claude assistant (Claude Duet) runs a coordinator that answers fast and hands heavy work to separate worker sessions that report back. It keeps short, dated notes instead of the full history, which keeps context and token use small and makes it clear what relates to what.
+- **Speed versus thought.** A slow first responder feels laggy, so the quick reply and the deep thinking should come from different parts. That became the "Fast coordinator, slow workers" sketch.
+- **The part I want to improve.** Decide in the plan, up front, where each step stops for my approval, then let trust grow from the output instead of setting it once. That became "Plan-first agent with trust gates", and this plan builds it as a personal app in Rust.
+
 ## Design (ported unchanged)
 
 Coordinator → planner → gate engine → cold workers → approvals inbox → store.
