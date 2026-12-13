@@ -1,0 +1,79 @@
+import type { Level, Risk, Task } from "./api";
+
+export const LEVELS: { value: Level; label: string; hint: string }[] = [
+  { value: "draft", label: "Ask for every change", hint: "Every edit and command waits for you." },
+  { value: "ask", label: "Ask before changes", hint: "Reads run; edits and commands wait for you. You can allow a tool for the rest of the task." },
+  { value: "act_then_report", label: "Act, then flag", hint: "Edits and commands run and are marked for review." },
+  { value: "autonomous", label: "Act freely", hint: "Runs on its own. Deleting, force-pushing and similar still wait for you." },
+];
+
+export const levelLabel = (l: Level) => LEVELS.find((x) => x.value === l)?.label ?? l;
+
+export const RISK_LABEL: Record<Risk, string> = {
+  read: "Reads only",
+  reversible: "Changes local files",
+  external: "Reaches outside this machine",
+  irreversible: "Can't be undone",
+};
+
+/** One line that says what a tool call will do. */
+export function toolSummary(tool: string, input: Record<string, any>): string {
+  const i = input ?? {};
+  switch (tool) {
+    case "Bash":
+    case "PowerShell":
+      return i.command ?? "";
+    case "Edit":
+    case "MultiEdit":
+    case "Write":
+    case "Read":
+    case "NotebookEdit":
+      return i.file_path ?? i.notebook_path ?? "";
+    case "Glob":
+    case "Grep":
+      return [i.pattern, i.path].filter(Boolean).join(" in ");
+    case "WebFetch":
+      return i.url ?? "";
+    case "WebSearch":
+      return i.query ?? "";
+    case "Task":
+    case "Agent":
+      return i.description ?? i.prompt ?? "";
+    case "TodoWrite":
+      return `${(i.todos ?? []).length} items`;
+    default: {
+      const first = Object.values(i).find((v) => typeof v === "string");
+      return typeof first === "string" ? first : "";
+    }
+  }
+}
+
+export function toolTitle(tool: string): string {
+  if (tool.startsWith("mcp__")) {
+    const [, server, name] = tool.split("__");
+    return `${name ?? tool} (${server})`;
+  }
+  return tool;
+}
+
+export function folderName(p: string): string {
+  const parts = p.replace(/[\\/]+$/, "").split(/[\\/]/);
+  return parts[parts.length - 1] || p;
+}
+
+export function backendLabel(t: Pick<Task, "backend">): string {
+  return t.backend.kind === "wsl" ? `WSL${t.backend.distro ? ` (${t.backend.distro})` : ""}` : "Native";
+}
+
+export function money(usd: number): string {
+  if (!usd) return "";
+  return usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`;
+}
+
+export function ago(ms: number): string {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return new Date(ms).toLocaleDateString();
+}

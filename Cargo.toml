@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/cc", "crates/store", "crates/cli"]
+members = ["crates/core", "crates/cc", "crates/store", "crates/cli", "apps/desktop/src-tauri"]
 # The desktop app needs WebView system libraries; keep `cargo test` at the root fast and portable.
-default-members = ["crates/core", "crates/cc", "crates/store", "crates/cli"]
+default-members = ["crates/core", "crates/cc", "crates/store", "crates/cli", "apps/desktop/src-tauri"]
 
 [workspace.package]
 edition = "2021"

@@ -1,0 +1,111 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export type Mode = "chat" | "terminal";
+export type Level = "draft" | "ask" | "act_then_report" | "autonomous";
+export type Gate = "none" | "review_after" | "approve_before" | "always_human";
+export type Risk = "read" | "reversible" | "external" | "irreversible";
+export type Backend = { kind: "native" } | { kind: "wsl"; distro?: string | null };
+
+export interface Task {
+  id: string;
+  name: string;
+  cwd: string;
+  mode: Mode;
+  backend: Backend;
+  model: string | null;
+  level: Level;
+  floor: Gate;
+  claudeSessionId: string | null;
+  alwaysAllow: string[];
+  started: boolean;
+  archived: boolean;
+  totalCostUsd: number;
+  lastResult: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface Ask {
+  taskId: string;
+  requestId: string;
+  toolName: string;
+  input: Record<string, unknown>;
+  toolUseId: string | null;
+  title: string | null;
+  description: string | null;
+  risk: Risk;
+  verdict: "ask" | "ask_every_time" | "allow" | "allow_and_flag";
+}
+
+export type LiveState = "idle" | "starting" | "running" | "waiting" | "stopped" | "error";
+
+export interface Live {
+  taskId: string;
+  state: LiveState;
+  pending: Ask[];
+  error: string | null;
+}
+
+export interface ClaudePaths {
+  nativeProgram?: string | null;
+  wslCommand?: string | null;
+}
+
+export interface Settings {
+  paths: ClaudePaths;
+  defaultBackend: Backend;
+  defaultModel: string | null;
+  defaultLevel: Level;
+  theme: "system" | "dark" | "light";
+}
+
+/** One line of a task's log, as written by the Rust side. */
+export type LogEntry = { kind: string; ts: number } & Record<string, any>;
+
+export type Decision = "allow" | "always" | "deny" | "deny_and_stop";
+
+export const api = {
+  appInfo: () => invoke<{ build: string; dataDir: string; os: string }>("app_info"),
+  listTasks: () => invoke<Task[]>("list_tasks"),
+  liveStates: () => invoke<Live[]>("live_states"),
+  createTask: (task: {
+    name: string;
+    cwd: string;
+    mode: Mode;
+    backend: Backend;
+    model: string | null;
+    level: Level;
+  }) => invoke<Task>("create_task", { task }),
+  renameTask: (taskId: string, name: string) => invoke<void>("rename_task", { taskId, name }),
+  setLevel: (taskId: string, level: Level) => invoke<void>("set_task_level", { taskId, level }),
+  forgetAlwaysAllow: (taskId: string) => invoke<void>("forget_always_allow", { taskId }),
+  archiveTask: (taskId: string, archived: boolean) => invoke<void>("archive_task", { taskId, archived }),
+  deleteTask: (taskId: string) => invoke<void>("delete_task", { taskId }),
+  history: (taskId: string) => invoke<LogEntry[]>("task_history", { taskId }),
+  getSettings: () => invoke<Settings>("get_settings"),
+  saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
+  probeClaude: (backend: Backend, paths: ClaudePaths) => invoke<string>("probe_claude", { backend, paths }),
+  wslAvailable: () => invoke<boolean>("wsl_available"),
+  send: (taskId: string, text: string) => invoke<void>("send_message", { taskId, text }),
+  respond: (taskId: string, requestId: string, decision: Decision, message?: string) =>
+    invoke<void>("respond_permission", { taskId, requestId, decision, message: message ?? null, editedInput: null }),
+  interrupt: (taskId: string) => invoke<void>("interrupt_task", { taskId }),
+  stop: (taskId: string) => invoke<void>("stop_task", { taskId }),
+  ptyOpen: (taskId: string, cols: number, rows: number) =>
+    invoke<{ attached: boolean; replay: string }>("pty_open", { taskId, cols, rows }),
+  ptyWrite: (taskId: string, data: string) => invoke<void>("pty_write", { taskId, data }),
+  ptyResize: (taskId: string, cols: number, rows: number) => invoke<void>("pty_resize", { taskId, cols, rows }),
+  ptyKill: (taskId: string) => invoke<void>("pty_kill", { taskId }),
+};
+
+export function on<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
+  return listen<T>(event, (e) => handler(e.payload));
+}
+
+export function decodeBase64(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}

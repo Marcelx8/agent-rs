@@ -1,0 +1,126 @@
+import { useMemo, useState } from "react";
+import { selectTask, useApp } from "../state";
+import { ago, folderName, money } from "../format";
+import { AskCard } from "./AskCard";
+import { Button, Lamp } from "./ui";
+
+export function Rail({ onNew, onSettings }: { onNew: () => void; onSettings: () => void }) {
+  const tasks = useApp((s) => s.tasks);
+  const live = useApp((s) => s.live);
+  const selected = useApp((s) => s.selected);
+  const [showArchived, setShowArchived] = useState(false);
+
+  const { active, archived } = useMemo(() => {
+    // Lanes keep their place; Ctrl+1..9 follow this order.
+    const all = Object.values(tasks).sort((a, b) => a.createdAt - b.createdAt);
+    return { active: all.filter((t) => !t.archived), archived: all.filter((t) => t.archived) };
+  }, [tasks]);
+
+  const asks = useMemo(
+    () => Object.values(live).flatMap((l) => (tasks[l.taskId] ? l.pending : [])),
+    [live, tasks],
+  );
+
+  return (
+    <aside className="w-[280px] flex-none flex flex-col border-r border-line bg-panel min-h-0">
+      <div className="flex items-center justify-between px-4 pt-4 pb-3">
+        <span className="font-semibold text-[15px] tracking-tight">agent-rs</span>
+        <Button small tone="primary" onClick={onNew} title="New task (Ctrl+N)">
+          New task
+        </Button>
+      </div>
+
+      {asks.length > 0 && (
+        <section aria-label="Needs you" className="px-3 pb-3">
+          <h2 className="flex items-center gap-2 px-1 pb-2 text-[13px] font-medium text-wait">
+            <Lamp state="waiting" />
+            Needs you ({asks.length})
+          </h2>
+          <div className="space-y-2 max-h-[45vh] overflow-y-auto pr-0.5">
+            {asks.map((a) => (
+              <AskCard
+                key={a.requestId}
+                ask={a}
+                compact
+                taskName={tasks[a.taskId]?.name}
+                onOpen={() => selectTask(a.taskId)}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
+      <nav aria-label="Tasks" className="flex-1 min-h-0 overflow-y-auto px-2 pb-2">
+        {active.length === 0 && (
+          <p className="px-2 py-3 text-muted text-[13px]">No tasks yet. Start one for each thing you're working on.</p>
+        )}
+        {active.map((t, i) => {
+          const l = live[t.id];
+          const state = l?.state ?? "idle";
+          const isSel = selected === t.id;
+          return (
+            <button
+              type="button"
+              key={t.id}
+              onClick={() => selectTask(t.id)}
+              className={`w-full text-left rounded-md px-2.5 py-2 mb-0.5 flex gap-2.5 items-start ${
+                isSel ? "bg-raised" : "hover:bg-raised/60"
+              }`}
+              title={i < 9 ? `Ctrl+${i + 1}` : undefined}
+            >
+              <span className="pt-[6px]">
+                <Lamp state={state} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-baseline gap-2">
+                  <span className={`truncate ${isSel ? "font-medium" : ""}`}>{t.name}</span>
+                  {t.mode === "terminal" && <span className="text-[11px] text-muted border border-line rounded px-1">Terminal</span>}
+                </span>
+                <span className="block text-[12px] text-muted truncate">
+                  {state === "waiting"
+                    ? `Waiting on you: ${l?.pending.length ?? 0}`
+                    : state === "running"
+                      ? "Working"
+                      : state === "error"
+                        ? "Stopped with an error"
+                        : `${folderName(t.cwd)}, ${ago(t.updatedAt)}`}
+                  {money(t.totalCostUsd) && state !== "waiting" ? `, ${money(t.totalCostUsd)}` : ""}
+                </span>
+              </span>
+            </button>
+          );
+        })}
+        {archived.length > 0 && (
+          <div className="mt-3">
+            <button
+              type="button"
+              className="px-2.5 py-1 text-[12px] text-muted hover:text-text"
+              onClick={() => setShowArchived((v) => !v)}
+            >
+              {showArchived ? "Hide" : "Show"} archived ({archived.length})
+            </button>
+            {showArchived &&
+              archived.map((t) => (
+                <button
+                  type="button"
+                  key={t.id}
+                  onClick={() => selectTask(t.id)}
+                  className={`w-full text-left rounded-md px-2.5 py-1.5 text-muted truncate ${
+                    selected === t.id ? "bg-raised text-text" : "hover:bg-raised/60"
+                  }`}
+                >
+                  {t.name}
+                </button>
+              ))}
+          </div>
+        )}
+      </nav>
+
+      <div className="border-t border-line px-2 py-2">
+        <Button tone="quiet" small onClick={onSettings} className="w-full justify-start">
+          Settings
+        </Button>
+      </div>
+    </aside>
+  );
+}

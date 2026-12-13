@@ -79,6 +79,7 @@ Report { status: done | needs_approval | needs_replan | blocked,
 - `--resume <session_id>` continues after approval. `--max-budget-usd` caps spend.
 - `--bare` skips hooks, so it can't be used with the gate hook. Without `--bare`, the repo's own hooks and `.mcp.json` servers also run: only point it at our own worktrees.
 - Unverified: exact `ask` / `defer` behavior under `-p`.
+- Host-driven sessions (checked against the claude-agent-sdk 0.2 source, used by the desktop app): `-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-prompt-tool stdio`. The host sends `{"type":"control_request","request":{"subtype":"initialize"}}`, then `{"type":"user","message":{"role":"user","content":...}}` lines. Claude Code asks with `control_request` subtype `can_use_tool` (`tool_name`, `input`, `tool_use_id`); the host answers `control_response` with `{"behavior":"allow","updatedInput":...}` or `{"behavior":"deny","message":...,"interrupt":bool}`. `control_request` subtype `interrupt` stops a turn. `--session-id <uuid>` fixes the id of a new session so it can be resumed later.
 
 ## Why Rust, and Electron vs Tauri
 
@@ -166,6 +167,19 @@ Each ends in something runnable with one metric.
 Stop after M3 and decide from the numbers whether M4+ is worth it.
 
 **Desktop app:** once `agent run` works in the terminal (M2 or later), wrap the core crates in a Tauri app that reuses your React and xterm.js UI. That makes the M5 TUI optional.
+
+## Desktop app on Claude Code (D1, built ahead of M0)
+
+Asked for on 2026-12-13: a Rust app that runs several Claude Code tasks side by side on the Claude Code login, so work no longer needs a Warp tab per task. This pulls the M6 idea (Claude Code as the worker) and the Tauri wrapper forward, without the planner or ledger. M0 to M5 are unchanged and still to do.
+
+- **What it is:** `apps/desktop`, Tauri 2 + React + xterm.js. Each task is a folder plus one Claude Code session. Tasks run at the same time and survive app restarts (the session id is stored and resumed).
+- **Two ways to show a task:**
+  - *Chat:* headless stream-json (see Verified CLI details). Permission asks come to the app, go through `core::tools::verdict` (the same `effective_gate` rules, with the task's level and floor), and wait in one "Needs you" queue across tasks. Always-allow is per task and, for shell commands, per risk, so allowing `npm test` doesn't allow `git push`. Irreversible commands always ask.
+  - *Terminal:* Claude Code's own screen in a PTY (portable-pty, ConPTY on Windows). Started with `--session-id <uuid>`, later `--resume <uuid>`. Claude Code's own permission prompts apply.
+- **Crates:** `crates/cc` (launch native or WSL, stream-json protocol, `ChatSession`, Windows job object so sessions die with the app), `crates/store` (tasks, settings, per-task JSONL logs in the app data folder), `core::tools` (tool call → risk → verdict). `agent cc` and `agent doctor` in the CLI use the same crates.
+- **Windows:** `claude` from PATH; an npm `.cmd` shim is run as `node cli.js` so arguments aren't re-parsed by cmd.exe. WSL runs `wsl.exe --cd <dir> --exec bash -lc 'exec "$0" "$@"' claude ...`, and `\\wsl$\Distro\...` folders are turned into Linux paths. Single-instance, no tray: closing the window ends every session.
+- **Known gaps:** answers to permission asks that are waiting when the app closes are lost (Claude Code gets no answer; sending again resumes the conversation). Edited tool input isn't exposed in the UI yet. No cost cap per task yet (`--max-budget-usd` would fit). Gate decisions aren't written to a trust ledger yet; that waits for M3.
+- **Metric:** Marcel runs his daily Claude Code work from it instead of Warp for a week.
 
 ## Testing
 

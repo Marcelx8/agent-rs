@@ -10,6 +10,7 @@ Personal plan-first agent with trust gates, written in Rust. A single `agent` bi
 ## Where we are
 
 - Done: workspace skeleton, `crates/core` types with `policy_gate` / `effective_gate` and tests, `crates/cli` with stubbed subcommands.
+- Done (D1, see PLAN.md): `core::tools` (Claude Code tool call → risk → verdict), `crates/cc` (drives the `claude` CLI: stream-json protocol, native/WSL launch, Windows job object, `fake-claude` test binary), `crates/store` (tasks, settings, JSONL logs), `agent cc` / `agent doctor`, and the Tauri desktop app in `apps/desktop`.
 - Next: **M0, `agent ping`** — add `crates/llm` with a Messages API client (reqwest + serde), auth from `ANTHROPIC_API_KEY` (or a bearer token from `ant auth print-credentials --access-token`), print text + usage, plus an offline test against a recorded response.
 
 ## Conventions
@@ -29,7 +30,12 @@ cargo build
 cargo test
 cargo clippy --all-targets -- -D warnings
 cargo run -p agent-cli -- --help
+cd apps/desktop && npm install && npm run tauri dev   # desktop app
+cd apps/desktop && npm run typecheck
 ```
+
+- `cargo test` at the root skips the desktop crate (it needs WebView libraries); use `cargo test --workspace` where they're installed.
+- Test against `target/debug/fake-claude` (set it as the Claude Code path in the app's Settings, or `agent cc --claude`), never the live CLI in tests.
 
 ## Small steps
 
