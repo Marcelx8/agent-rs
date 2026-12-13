@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useLayoutEffect, useSyncExternalStore } from "react";
 import {
   api,
   on,
@@ -107,9 +107,22 @@ export async function selectTask(id: string | null) {
   // Reopen on the same session next time.
   if (id) localStorage.setItem("agentrs.selected", id);
   if (id && !state.logs[id]) {
+    const t0 = performance.now();
     const entries = await api.history(id);
+    const loaded = performance.now();
     set((s) => ({ logs: { ...s.logs, [id]: entries } }));
+    afterPaint(() =>
+      api.perfMark(
+        "opened a session",
+        `${entries.length} entries, read ${Math.round(loaded - t0)} ms, drawn ${Math.round(performance.now() - loaded)} ms`,
+      ),
+    );
   }
+}
+
+/** Run once the browser has painted what was just rendered. */
+function afterPaint(fn: () => void) {
+  requestAnimationFrame(() => setTimeout(fn, 0));
 }
 
 export function setSettings(settings: Settings) {
@@ -228,7 +241,36 @@ export function boot(): Promise<void> {
   return booting;
 }
 
+/** Set when the app was started with AGENTRS_PERF, to print timings. */
+let perfOn = false;
+/** Render time per part since the last timing was printed (perf mode only). */
+const perfTimes: Record<string, number> = {};
+
+/** Time a component's render and commit, including its children (perf mode only). */
+export function useRenderTimer(name: string) {
+  const t0 = performance.now();
+  useLayoutEffect(() => {
+    if (perfOn) perfTimes[name] = (perfTimes[name] ?? 0) + performance.now() - t0;
+  });
+}
+
+/** Run `fn`, adding its time to the next printed timing (perf mode only). */
+export function timed<T>(name: string, fn: () => T): T {
+  if (!perfOn) return fn();
+  const t0 = performance.now();
+  const out = fn();
+  perfTimes[name] = (perfTimes[name] ?? 0) + performance.now() - t0;
+  return out;
+}
+
+function takeTimes() {
+  const parts = Object.entries(perfTimes).map(([k, v]) => `${k} ${Math.round(v)}`);
+  for (const k of Object.keys(perfTimes)) delete perfTimes[k];
+  return parts.length ? `; render ms: ${parts.join(", ")}` : "";
+}
+
 async function start() {
+  perfOn = await api.perfMark("page loaded");
   await Promise.all([
     on<Task>("task-updated", (t) => set((s) => ({ tasks: { ...s.tasks, [t.id]: t } }))),
     on<{ taskId: string }>("task-deleted", ({ taskId }) =>
@@ -240,6 +282,11 @@ async function start() {
     ),
     on<Live>("task-live", (l) => set((s) => ({ live: { ...s.live, [l.taskId]: l } }))),
     on<{ taskId: string; entry: LogEntry }>("task-log", ({ taskId, entry }) => {
+      if (perfOn && taskId === state.selected) {
+        const t0 = performance.now();
+        const n = state.logs[taskId]?.length ?? 0;
+        afterPaint(() => api.perfMark("drew a new entry", `${Math.round(performance.now() - t0)} ms with ${n} entries${takeTimes()}`));
+      }
       // A local turn just ended, well or badly: llama-server may have come or
       // gone, so bring the connections icon up to date.
       if (state.tasks[taskId]?.agent === "local" && (entry.kind === "result" || entry.tone === "err")) void refreshConnections();
@@ -305,6 +352,7 @@ async function start() {
   const remembered = tasks.find((t) => t.id === localStorage.getItem("agentrs.selected") && !t.archived);
   const first = remembered ?? tasks.find((t) => t.role === "main" && !t.archived) ?? tasks.find((t) => !t.archived);
   if (first) await selectTask(first.id);
+  afterPaint(() => api.perfMark("ready", `page started ${Math.round(performance.now())} ms before this`));
   void refreshAgents();
   void refreshConnections();
   // Re-check when the network comes or goes, and now and then while the

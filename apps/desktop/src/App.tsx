@@ -1,18 +1,20 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { boot, getState, requestSignIn, selectTask, toggleContext, toggleRail, useApp } from "./state";
 import { Rail } from "./components/Rail";
 import { TaskView } from "./components/TaskView";
 import { NewTask } from "./components/NewTask";
-import { SettingsDialog } from "./components/SettingsDialog";
-import { AgentsDialog } from "./components/AgentsDialog";
 import { AgentMark } from "./components/AgentMark";
 import { ContextPanel } from "./components/ContextPanel";
-import { PreviewModal } from "./components/PreviewModal";
-import { GuideDialog } from "./components/GuideDialog";
 import { Button, Dialog } from "./components/ui";
 import { AGENTS, api } from "./api";
 import { AGENT_INFO, statusLine } from "./agents";
 import { Keyboard, Network, Plus } from "lucide-react";
+
+// Loaded the first time they open, to keep start-up light.
+const SettingsDialog = lazy(() => import("./components/SettingsDialog").then((m) => ({ default: m.SettingsDialog })));
+const AgentsDialog = lazy(() => import("./components/AgentsDialog").then((m) => ({ default: m.AgentsDialog })));
+const PreviewModal = lazy(() => import("./components/PreviewModal").then((m) => ({ default: m.PreviewModal })));
+const GuideDialog = lazy(() => import("./components/GuideDialog").then((m) => ({ default: m.GuideDialog })));
 
 type DialogName = "new" | "settings" | "agents" | "shortcuts" | "guide";
 
@@ -216,20 +218,22 @@ export default function App() {
         </main>
       )}
       {dialog === "new" && <NewTask onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} />}
-      {dialog === "settings" && <SettingsDialog onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} />}
-      {dialog === "agents" && (
-        <AgentsDialog
-          onClose={() => {
-            setDialog(null);
-            requestSignIn(null);
-          }}
-          themeKey={theme}
-          focus={signIn ?? undefined}
-          signIn={signIn ?? undefined}
-        />
-      )}
-      {dialog === "guide" && <GuideDialog onClose={() => setDialog(null)} />}
-      {preview && <PreviewModal preview={preview} />}
+      <Suspense fallback={null}>
+        {dialog === "settings" && <SettingsDialog onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} />}
+        {dialog === "agents" && (
+          <AgentsDialog
+            onClose={() => {
+              setDialog(null);
+              requestSignIn(null);
+            }}
+            themeKey={theme}
+            focus={signIn ?? undefined}
+            signIn={signIn ?? undefined}
+          />
+        )}
+        {dialog === "guide" && <GuideDialog onClose={() => setDialog(null)} />}
+        {preview && <PreviewModal preview={preview} />}
+      </Suspense>
       {quickError && (
         <div role="alert" className="fixed bottom-4 right-4 max-w-[420px] rounded-md border border-err/40 bg-panel px-3 py-2 text-[13px] text-err shadow-lg">
           {quickError}

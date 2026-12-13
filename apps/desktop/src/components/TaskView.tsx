@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Archive,
   ArchiveRestore,
@@ -22,9 +22,11 @@ import { backendLabel, LEVELS, money } from "../format";
 import { AgentMark } from "./AgentMark";
 import { Composer } from "./Composer";
 import { ModelPicker } from "./ModelPicker";
-import { TerminalPane } from "./TerminalPane";
 import { Transcript } from "./Transcript";
 import { Button, IconButton, inputClass, Lamp } from "./ui";
+
+// The terminal (and xterm) loads only when a terminal session opens.
+const TerminalPane = lazy(() => import("./TerminalPane").then((m) => ({ default: m.TerminalPane })));
 
 const EMPTY: never[] = [];
 
@@ -39,7 +41,9 @@ export function TaskView({ task, themeKey }: { task: Task; themeKey: string }) {
     <section className="flex-1 min-w-0 flex flex-col">
       <Header task={task} state={state} error={live?.error ?? null} />
       {task.mode === "terminal" ? (
-        <TerminalPane key={task.id} task={task} running={state === "running"} themeKey={themeKey} />
+        <Suspense fallback={<div className="flex-1" />}>
+          <TerminalPane key={task.id} task={task} running={state === "running"} themeKey={themeKey} />
+        </Suspense>
       ) : (
         <>
           {entries.length === 0 && !streaming ? (

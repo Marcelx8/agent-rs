@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowUpRight,
   Bot,
@@ -24,7 +24,7 @@ import {
 import { api, type Ask, type LogEntry, type Task } from "../api";
 import { AGENT_INFO } from "../agents";
 import { money, toolSummary, toolTitle } from "../format";
-import { BOOTED_AT, refreshConnections, requestSignIn, saveSettings, selectTask, showPreview, useApp } from "../state";
+import { BOOTED_AT, refreshConnections, requestSignIn, saveSettings, selectTask, showPreview, timed, useApp, useRenderTimer } from "../state";
 import { canPreview, isRich, parseReply, REACTIONS, scVar } from "../session";
 import { serviceFor, ServiceIcon } from "../services";
 import { AskCard } from "./AskCard";
@@ -35,7 +35,8 @@ type Block = Record<string, any>;
 type Result = { text: string; isError: boolean };
 
 /** Rows drawn at first; older ones come in with "Show earlier". */
-const WINDOW = 160;
+/** Items drawn at first; more load as you scroll up. */
+const WINDOW = 60;
 
 interface Ctx {
   taskId: string;
@@ -74,6 +75,17 @@ function userText(e: LogEntry): string | null {
   return t || null;
 }
 
+/** One result object per tool_result block, so rows drawn from it can skip redrawing. */
+const resultCache = new WeakMap<Block, Result>();
+function resultOf(b: Block): Result {
+  let r = resultCache.get(b);
+  if (!r) {
+    r = { text: resultText(b.content), isError: !!b.is_error };
+    resultCache.set(b, r);
+  }
+  return r;
+}
+
 function analyse(entries: LogEntry[]) {
   const results = new Map<string, Result>();
   const decisions = new Map<string, LogEntry>();
@@ -102,7 +114,7 @@ function analyse(entries: LogEntry[]) {
     }
     if (e.kind === "tool_result") {
       for (const b of (Array.isArray(e.message?.content) ? e.message.content : []) as Block[]) {
-        if (b.type === "tool_result") results.set(b.tool_use_id, { text: resultText(b.content), isError: !!b.is_error });
+        if (b.type === "tool_result") results.set(b.tool_use_id, resultOf(b));
       }
     } else if (e.kind === "decision") decisions.set(e.requestId, e);
     else if (e.kind === "auto_allowed") autos.push(e);
@@ -166,8 +178,9 @@ export function Transcript({
   pending: Ask[];
   active: boolean;
 }) {
-  const a = useMemo(() => analyse(entries), [entries]);
-  const items = useMemo(() => itemize(entries), [entries]);
+  useRenderTimer("transcript");
+  const a = useMemo(() => timed("analyse", () => analyse(entries)), [entries]);
+  const items = useMemo(() => timed("itemize", () => itemize(entries)), [entries]);
   const pendingIds = useMemo(() => new Set(pending.map((p) => p.requestId)), [pending]);
   const [shown, setShown] = useState(WINDOW);
   useEffect(() => setShown(WINDOW), [task.id]);
@@ -231,6 +244,19 @@ export function Transcript({
     if (stick.current) end.current?.scrollIntoView({ block: "end" });
   }, [entries.length, streaming, pending.length]);
 
+  // Loading earlier items keeps what you were reading where it was.
+  const scroller = useRef<HTMLDivElement>(null);
+  const heightBefore = useRef<number | null>(null);
+  const showEarlier = () => {
+    heightBefore.current = scroller.current?.scrollHeight ?? null;
+    setShown((s) => s + WINDOW);
+  };
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && heightBefore.current != null) el.scrollTop += el.scrollHeight - heightBefore.current;
+    heightBefore.current = null;
+  }, [shown]);
+
   const hidden = Math.max(0, items.length - shown);
   const visible = hidden ? items.slice(hidden) : items;
   // Streaming text starts a new turn unless a reply already opened this one.
@@ -255,16 +281,18 @@ export function Transcript({
 
   return (
     <div
+      ref={scroller}
       onScroll={(e) => {
         const el = e.currentTarget;
         stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        if (el.scrollTop < 300 && hidden > 0 && heightBefore.current == null) showEarlier();
       }}
       className="flex-1 min-h-0 overflow-y-auto"
     >
       <div className="max-w-[880px] mx-auto px-6 py-5 space-y-2.5">
         {hidden > 0 && (
           <div className="text-center">
-            <Button small tone="quiet" onClick={() => setShown((s) => s + WINDOW)}>
+            <Button small tone="quiet" onClick={showEarlier}>
               Show earlier ({hidden})
             </Button>
           </div>
@@ -579,7 +607,15 @@ const EntryRow = memo(function EntryRow({ e, ctx, current, quiet }: { e: LogEntr
     default:
       return null;
   }
-});
+}, sameEntryRow);
+
+/** A row redraws only when what it shows changed, not on every new log line. */
+function sameEntryRow(p: { e: LogEntry; ctx: Ctx; current: boolean; quiet: boolean }, n: typeof p) {
+  if (p.e !== n.e || p.current !== n.current || p.quiet !== n.quiet || p.ctx.taskId !== n.ctx.taskId) return false;
+  if (n.e.kind === "prompt") return p.ctx.aiReacts.get(n.e.ts) === n.ctx.aiReacts.get(n.e.ts);
+  if (n.e.kind === "ask") return p.ctx === n.ctx;
+  return true;
+}
 
 /** Text Claude Code put in the user's turn: a slash command's output, or the summary after compaction. */
 function UserLine({ text }: { text: string }) {
@@ -621,7 +657,7 @@ function SystemLine({ text, tone, icon }: { text: string; tone?: "err"; icon?: R
 
 // ---- Tool calls ----
 
-function ToolItem({ b, ctx, settled }: { b: Block; ctx: Ctx; settled: boolean }) {
+const ToolItem = memo(function ToolItem({ b, ctx, settled }: { b: Block; ctx: Ctx; settled: boolean }) {
   const result = ctx.results.get(b.id);
   switch (b.name) {
     case "Task":
@@ -638,9 +674,16 @@ function ToolItem({ b, ctx, settled }: { b: Block; ctx: Ctx; settled: boolean })
       return <ToolRow name={b.name} input={b.input} result={result} settled={settled} flagged={!!auto?.flagged} taskId={ctx.taskId} />;
     }
   }
+}, sameToolItem);
+
+/** Settled tool calls don't change; only the newest to-do list folding up does. */
+function sameToolItem(p: { b: Block; ctx: Ctx; settled: boolean }, n: typeof p) {
+  if (p.b !== n.b || !p.settled || !n.settled || p.ctx.taskId !== n.ctx.taskId) return p.ctx === n.ctx && p.b === n.b && p.settled === n.settled;
+  return (p.b.id === p.ctx.lastTodo) === (n.b.id === n.ctx.lastTodo);
 }
 
-function ToolRow({
+// Most rows of a long session; they redraw only when their own call or result changes.
+const ToolRow = memo(function ToolRow({
   name,
   input,
   result,
@@ -703,7 +746,7 @@ function ToolRow({
       )}
     </div>
   );
-}
+});
 
 /** A subagent: its brief, its own steps folded inside, and what it came back with. */
 function SubagentCard({ b, ctx, result, settled }: { b: Block; ctx: Ctx; result?: Result; settled: boolean }) {

@@ -212,6 +212,12 @@ What carries across sessions: the preferences it keeps (above), the main session
 - **Previews and diagrams:** mocks run in a sandbox with scripts off; diagrams render in strict mode.
 - **Local models:** the default address is 127.0.0.1, and the app warns you if the address points at another computer. Start `llama-server` with `--host 127.0.0.1`.
 
+## Speed
+
+Long sessions open with their newest part; scroll up and earlier messages load in place. Only the last 3,000 log lines are read when a session opens, and they're read from the end of the file, so a session that ran for days opens as fast as a new one. The terminal and the larger dialogs load the first time you open them.
+
+If something feels slow, start the app with `AGENTRS_PERF=1` set (in PowerShell: `$env:AGENTRS_PERF=1; npm run tauri dev`) and it prints timings for start-up, opening a session and each new message.
+
 ## Settings
 
 - **Send with Enter** (the default): Enter sends and Shift+Enter starts a new line. Turn it off to send with Ctrl+Enter instead.

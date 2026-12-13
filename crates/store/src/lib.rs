@@ -12,7 +12,7 @@ use agent_core::{Gate, Level};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -463,10 +463,14 @@ impl Store {
     }
 
     pub fn append_event(&self, id: &str, event: &Value) -> Result<()> {
-        let mut f = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.log_path(id))?;
+        let mut opts = OpenOptions::new();
+        opts.create(true).append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(self.log_path(id))?;
         let mut event = event.clone();
         redact(&mut event);
         let mut line = serde_json::to_vec(&event)?;
@@ -475,25 +479,66 @@ impl Store {
         Ok(())
     }
 
-    /// The last `limit` events of a task, oldest first.
+    /// The last `limit` events of a task, oldest first. Reads the file
+    /// backwards, so a long history costs only the lines it returns.
     pub fn read_events(&self, id: &str, limit: usize) -> Result<Vec<Value>> {
-        let f = match File::open(self.log_path(id)) {
+        let mut f = match File::open(self.log_path(id)) {
             Ok(f) => f,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(e) => return Err(e.into()),
         };
-        let mut all: std::collections::VecDeque<Value> = std::collections::VecDeque::new();
-        for line in BufReader::new(f).lines() {
-            let line = line?;
-            if let Ok(v) = serde_json::from_str(&line) {
-                all.push_back(v);
-                if all.len() > limit {
-                    all.pop_front();
+        let lines = tail_lines(&mut f, limit)?;
+        let mut out: Vec<Value> = lines
+            .iter()
+            .filter_map(|l| serde_json::from_slice(l).ok())
+            .take(limit)
+            .collect();
+        out.reverse();
+        Ok(out)
+    }
+}
+
+/// Up to `limit` + a few non-empty lines from the end of a file, newest
+/// first, without reading the rest. A few spare lines make up for any that
+/// don't parse.
+fn tail_lines(f: &mut File, limit: usize) -> std::io::Result<Vec<Vec<u8>>> {
+    use std::io::{Read, Seek, SeekFrom};
+    const CHUNK: u64 = 64 * 1024;
+    let want = limit + 16;
+    let mut pos = f.seek(SeekFrom::End(0))?;
+    let mut lines: Vec<Vec<u8>> = Vec::new();
+    // Bytes after the last newline seen so far, read back to front.
+    let mut carry: Vec<u8> = Vec::new();
+    let mut buf = vec![0u8; CHUNK as usize];
+    while pos > 0 && lines.len() < want {
+        let step = CHUNK.min(pos);
+        pos -= step;
+        f.seek(SeekFrom::Start(pos))?;
+        let chunk = &mut buf[..step as usize];
+        f.read_exact(chunk)?;
+        let mut end = chunk.len();
+        for i in (0..chunk.len()).rev() {
+            if chunk[i] == b'\n' {
+                let mut line = chunk[i + 1..end].to_vec();
+                line.extend_from_slice(&carry);
+                carry.clear();
+                if !line.iter().all(u8::is_ascii_whitespace) {
+                    lines.push(line);
+                    if lines.len() >= want {
+                        return Ok(lines);
+                    }
                 }
+                end = i;
             }
         }
-        Ok(all.into())
+        let mut rest = chunk[..end].to_vec();
+        rest.extend_from_slice(&carry);
+        carry = rest;
     }
+    if !carry.iter().all(u8::is_ascii_whitespace) && lines.len() < want {
+        lines.push(carry);
+    }
+    Ok(lines)
 }
 
 /// Only this user may open the folder (on Windows, the app's data folder
@@ -625,6 +670,25 @@ fn redact(v: &mut Value) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn long_logs_read_from_the_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path()).unwrap();
+        let t = s.create(new(Mode::Chat)).unwrap();
+        for i in 0..5000 {
+            let pad = "x".repeat(i % 300);
+            s.append_event(&t.id, &serde_json::json!({ "n": i, "pad": pad }))
+                .unwrap();
+        }
+        let tail = s.read_events(&t.id, 1200).unwrap();
+        assert_eq!(tail.len(), 1200);
+        assert_eq!(tail[0]["n"], 3800);
+        assert_eq!(tail[1199]["n"], 4999);
+        let all = s.read_events(&t.id, 10_000).unwrap();
+        assert_eq!(all.len(), 5000);
+        assert_eq!(all[0]["n"], 0);
+    }
+
     #[test]
     fn secrets_are_hidden_in_logs() {
         let s = "key sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAA and ghp_0123456789abcdefghij0123 ok";

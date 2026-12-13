@@ -220,7 +220,15 @@ Asked for on 2026-12-13: a Rust app that runs several Claude Code tasks side by 
   - Tauri: capabilities trimmed (dialog open, opener for http(s)/mailto only), CSP adds `script-src 'self'`, `object-src 'none'`, `base-uri 'none'`, `form-action 'none'`; nav guard opens outside links in the browser. `freezePrototype` breaks mermaid, so it's off.
   - Audits: `cargo audit` clean (3 unmaintained Linux dbus crates from Tauri, no fix); `npm audit` clean after a katex override.
 - **Round 4, main session like Duet.** Prompt: one session per separate ask, reuse for the same work, stay lean (goal/state/last reply from `list_sessions`, `read_session` on demand, a Sessions index in NOTES.md). `Task.goal` stored on start. **Start fresh** (`fresh_start`) replaces compaction for the main session.
-- Next: speed pass with measured numbers (start-up, first token, long transcripts, bundle).
+- **Round 4, speed pass (2026-12-13).** Measured on a release build under Xvfb with software rendering (a real Windows machine with a GPU should be faster), with a 20,000-line, 4.9 MB session log.
+  - History reads the log backwards (`tail_lines`) instead of parsing every line: opening that session went from 70 to 140 ms to read to 25 to 40 ms.
+  - Start-up code split: xterm (terminal sessions and sign-in only), Settings, Agents, Guide and Preview load on first use. Main chunk 909 kB to 569 kB (272 to 184 kB gzipped).
+  - Transcript draws the newest 60 items and loads more as you scroll up, keeping your place. Drawing the long session went from 210 to 350 ms to 160 to 280 ms.
+  - Rows skip redrawing when a new log line arrives: tool results are cached per block, `ToolRow` is memoised, settled tool calls and entries compare by what they show. Transcript work per new entry went from about 57 ms to about 30 to 36 ms with 3,000 entries loaded.
+  - Launch to ready: about 1.0 s warm on both builds (about 0.6 s of it is the window and web view starting).
+  - `AGENTRS_PERF=1` prints these timings to stderr (`[perf] ...`); off by default.
+  - Not done: incremental `analyse`/`itemize` (about 11 ms of the 30 ms per entry at 3,000 entries); first-token time is the CLI's, the app adds no wait once the session is warm.
+- Next: Marcel's Windows run of the security, main-session and speed changes.
 - **Metric:** Marcel runs his daily agent work from it instead of Warp for a week.
 
 ## Testing

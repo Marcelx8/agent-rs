@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { AGENTS, type Task } from "../api";
 import { AGENT_INFO, statusLine } from "../agents";
-import { selectTask, toggleRail, useApp } from "../state";
+import { selectTask, toggleRail, useApp, useRenderTimer } from "../state";
 import { ago, folderName, money } from "../format";
 import { scVar } from "../session";
 import { AgentMark } from "./AgentMark";
@@ -46,6 +46,7 @@ function useLanes() {
 }
 
 export function Rail(props: Props) {
+  useRenderTimer("rail");
   const open = useApp((s) => s.railOpen);
   const [width, setWidth, initial] = useStoredWidth("rail", 276, 220, 440);
   if (!open) return <Strip {...props} />;

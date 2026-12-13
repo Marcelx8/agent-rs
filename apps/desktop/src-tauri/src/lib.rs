@@ -551,7 +551,26 @@ fn nav_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .build()
 }
 
+/// When this process started, for the start-up timings below.
+static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// Print a timing when `AGENTRS_PERF` is set, so start-up and big
+/// transcripts can be measured on a real machine. Does nothing otherwise.
+#[tauri::command]
+fn perf_mark(label: String, detail: Option<String>) -> bool {
+    if std::env::var_os("AGENTRS_PERF").is_none() {
+        return false;
+    }
+    let since = STARTED.get().map(|t| t.elapsed().as_millis()).unwrap_or(0);
+    eprintln!(
+        "[perf] {label}: {since} ms after launch{}",
+        detail.map(|d| format!(" ({d})")).unwrap_or_default()
+    );
+    true
+}
+
 pub fn run() {
+    STARTED.get_or_init(std::time::Instant::now);
     let mut builder = tauri::Builder::default();
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
     {
@@ -599,6 +618,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            perf_mark,
             app_info,
             list_tasks,
             live_states,
