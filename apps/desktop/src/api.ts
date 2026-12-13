@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type Mode = "chat" | "terminal";
+export type Agent = "claude" | "codex" | "gemini";
+export const AGENTS: Agent[] = ["claude", "codex", "gemini"];
 export type Level = "draft" | "ask" | "act_then_report" | "autonomous";
 export type Gate = "none" | "review_after" | "approve_before" | "always_human";
 export type Risk = "read" | "reversible" | "external" | "irreversible";
@@ -11,12 +13,13 @@ export interface Task {
   id: string;
   name: string;
   cwd: string;
+  agent: Agent;
   mode: Mode;
   backend: Backend;
   model: string | null;
   level: Level;
   floor: Gate;
-  claudeSessionId: string | null;
+  sessionId: string | null;
   alwaysAllow: string[];
   started: boolean;
   archived: boolean;
@@ -47,15 +50,35 @@ export interface Live {
   error: string | null;
 }
 
-export interface ClaudePaths {
+export interface ProgramPaths {
   nativeProgram?: string | null;
   wslCommand?: string | null;
 }
 
+export interface AgentConfig extends ProgramPaths {
+  defaultModel?: string | null;
+}
+
+export type AuthState = "missing" | "signed_out" | "signed_in" | "unknown";
+
+export interface AgentStatus {
+  agent: Agent;
+  state: AuthState;
+  version: string | null;
+  account: string | null;
+  detail: string | null;
+}
+
+export interface ModelOption {
+  id: string;
+  label: string;
+  hint?: string | null;
+}
+
 export interface Settings {
-  paths: ClaudePaths;
+  agents: Record<Agent, AgentConfig>;
+  defaultAgent: Agent;
   defaultBackend: Backend;
-  defaultModel: string | null;
   defaultLevel: Level;
   theme: "system" | "dark" | "light";
 }
@@ -72,11 +95,13 @@ export const api = {
   createTask: (task: {
     name: string;
     cwd: string;
+    agent: Agent;
     mode: Mode;
     backend: Backend;
     model: string | null;
     level: Level;
   }) => invoke<Task>("create_task", { task }),
+  setModel: (taskId: string, model: string | null) => invoke<void>("set_task_model", { taskId, model }),
   renameTask: (taskId: string, name: string) => invoke<void>("rename_task", { taskId, name }),
   setLevel: (taskId: string, level: Level) => invoke<void>("set_task_level", { taskId, level }),
   forgetAlwaysAllow: (taskId: string) => invoke<void>("forget_always_allow", { taskId }),
@@ -85,7 +110,13 @@ export const api = {
   history: (taskId: string) => invoke<LogEntry[]>("task_history", { taskId }),
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
-  probeClaude: (backend: Backend, paths: ClaudePaths) => invoke<string>("probe_claude", { backend, paths }),
+  probeAgent: (agent: Agent, backend: Backend, paths: ProgramPaths) =>
+    invoke<AgentStatus>("probe_agent", { agent, backend, paths }),
+  agentStatuses: (backend: Backend) => invoke<AgentStatus[]>("agent_statuses", { backend }),
+  listModels: (agent: Agent, backend: Backend) => invoke<ModelOption[]>("list_models", { agent, backend }),
+  signOut: (agent: Agent, backend: Backend) => invoke<void>("sign_out", { agent, backend }),
+  loginOpen: (agent: Agent, backend: Backend, deviceCode: boolean, cols: number, rows: number) =>
+    invoke<{ attached: boolean; replay: string; generation: number }>("login_open", { agent, backend, deviceCode, cols, rows }),
   wslAvailable: () => invoke<boolean>("wsl_available"),
   send: (taskId: string, text: string) => invoke<void>("send_message", { taskId, text }),
   respond: (taskId: string, requestId: string, decision: Decision, message?: string) =>

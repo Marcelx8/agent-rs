@@ -1,4 +1,5 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { useEffect, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { X } from "lucide-react";
 
 type Tone = "plain" | "primary" | "quiet" | "danger" | "wait";
 
@@ -20,9 +21,26 @@ export function Button({
     <button
       type="button"
       {...rest}
-      className={`inline-flex items-center gap-1.5 rounded-md border transition-colors disabled:opacity-40 disabled:pointer-events-none ${
-        small ? "px-2 py-0.5 text-[13px]" : "px-3 py-1.5"
+      className={`inline-flex items-center justify-center gap-1.5 rounded-md border transition-colors disabled:opacity-40 disabled:pointer-events-none [&_svg]:size-[15px] [&_svg]:shrink-0 ${
+        small ? "h-7 px-2 text-[13px]" : "h-8 px-3"
       } ${tones[tone]} ${className}`}
+    />
+  );
+}
+
+/** A square icon button with a tooltip. */
+export function IconButton({
+  label,
+  className = "",
+  ...rest
+}: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      {...rest}
+      className={`inline-grid place-items-center size-7 rounded-md text-muted hover:text-text hover:bg-raised transition-colors disabled:opacity-40 [&_svg]:size-4 ${className}`}
     />
   );
 }
@@ -38,29 +56,48 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
 }
 
 export const inputClass =
-  "w-full rounded-md border border-line bg-base px-2.5 py-1.5 text-text placeholder:text-muted focus:border-accent outline-none";
+  "w-full h-8 rounded-md border border-line bg-base px-2.5 text-text placeholder:text-muted focus:border-accent outline-none";
 
 export function Dialog({
   title,
+  icon,
   onClose,
   children,
   footer,
+  wide,
 }: {
   title: string;
+  icon?: ReactNode;
   onClose: () => void;
   children: ReactNode;
-  footer: ReactNode;
+  footer?: ReactNode;
+  wide?: boolean;
 }) {
+  useEffect(() => {
+    const f = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", f);
+    return () => window.removeEventListener("keydown", f);
+  }, [onClose]);
   return (
     <div
       className="fixed inset-0 z-50 grid place-items-center bg-black/45 p-6"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
-      onKeyDown={(e) => e.key === "Escape" && onClose()}
     >
-      <div role="dialog" aria-label={title} className="w-full max-w-[520px] rounded-xl border border-line bg-panel shadow-2xl">
-        <h2 className="px-5 pt-4 pb-2 text-[16px] font-semibold">{title}</h2>
-        <div className="px-5 py-2 space-y-4 max-h-[70vh] overflow-y-auto">{children}</div>
-        <div className="flex justify-end gap-2 px-5 py-4">{footer}</div>
+      <div
+        role="dialog"
+        aria-label={title}
+        className={`rise w-full ${wide ? "max-w-[780px]" : "max-w-[540px]"} rounded-xl border border-line bg-panel`}
+        style={{ boxShadow: "var(--c-shadow)" }}
+      >
+        <div className="flex items-center gap-2.5 px-5 pt-4 pb-2">
+          {icon && <span className="text-muted [&_svg]:size-[18px]">{icon}</span>}
+          <h2 className="flex-1 text-[16px] font-semibold">{title}</h2>
+          <IconButton label="Close" onClick={onClose}>
+            <X />
+          </IconButton>
+        </div>
+        <div className="px-5 py-2 space-y-4 max-h-[74vh] overflow-y-auto">{children}</div>
+        {footer ? <div className="flex justify-end gap-2 px-5 py-4">{footer}</div> : <div className="h-4" />}
       </div>
     </div>
   );
@@ -68,4 +105,19 @@ export function Dialog({
 
 export function Lamp({ state }: { state?: string }) {
   return <span className="lamp" data-state={state ?? "idle"} aria-hidden />;
+}
+
+/** A pill that names a state, with its own small icon. */
+export function Pill({ tone = "muted", children }: { tone?: "muted" | "run" | "wait" | "err"; children: ReactNode }) {
+  const c = {
+    muted: "text-muted border-line",
+    run: "text-run border-run/40",
+    wait: "text-wait border-wait/40",
+    err: "text-err border-err/40",
+  }[tone];
+  return (
+    <span className={`inline-flex items-center gap-1 rounded-full border px-2 h-[22px] text-[12px] whitespace-nowrap [&_svg]:size-3 ${c}`}>
+      {children}
+    </span>
+  );
 }

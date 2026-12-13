@@ -5,6 +5,7 @@
 //! - For each prompt: streams a little text, and if the prompt starts with
 //!   `bash: <cmd>`, asks permission to run `<cmd>` and reports the answer.
 //! - Exits when stdin closes.
+//! - `auth status --json` says a stand-in account is signed in.
 
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
@@ -19,6 +20,18 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") {
         println!("0.0.0 (fake-claude)");
+        return;
+    }
+    if args.first().map(String::as_str) == Some("auth") {
+        // `auth status --json` reports a signed-in stand-in account; login and
+        // logout just say what they would do.
+        match args.get(1).map(String::as_str) {
+            Some("status") => println!(
+                r#"{{"loggedIn":true,"authMethod":"claude.ai","email":"you@example.com"}}"#
+            ),
+            Some(other) => println!("fake-claude: auth {other} does nothing here."),
+            None => {}
+        }
         return;
     }
     let session_id = args

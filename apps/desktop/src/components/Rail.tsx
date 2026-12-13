@@ -1,11 +1,27 @@
 import { useMemo, useState } from "react";
+import { BellRing, ChevronRight, Keyboard, Plus, Settings2, SquareTerminal } from "lucide-react";
+import { AGENTS } from "../api";
+import { AGENT_INFO, statusLine } from "../agents";
 import { selectTask, useApp } from "../state";
 import { ago, folderName, money } from "../format";
+import { AgentMark } from "./AgentMark";
 import { AskCard } from "./AskCard";
-import { Button, Lamp } from "./ui";
+import { Button, IconButton, Lamp } from "./ui";
 
-export function Rail({ onNew, onSettings }: { onNew: () => void; onSettings: () => void }) {
+export function Rail({
+  onNew,
+  onSettings,
+  onAgents,
+  onShortcuts,
+}: {
+  onNew: () => void;
+  onSettings: () => void;
+  onAgents: () => void;
+  onShortcuts: () => void;
+}) {
   const tasks = useApp((s) => s.tasks);
+  const statuses = useApp((s) => s.agents);
+  const checking = useApp((s) => s.checkingAgents);
   const live = useApp((s) => s.live);
   const selected = useApp((s) => s.selected);
   const [showArchived, setShowArchived] = useState(false);
@@ -26,6 +42,7 @@ export function Rail({ onNew, onSettings }: { onNew: () => void; onSettings: () 
       <div className="flex items-center justify-between px-4 pt-4 pb-3">
         <span className="font-semibold text-[15px] tracking-tight">agent-rs</span>
         <Button small tone="primary" onClick={onNew} title="New task (Ctrl+N)">
+          <Plus />
           New task
         </Button>
       </div>
@@ -33,7 +50,7 @@ export function Rail({ onNew, onSettings }: { onNew: () => void; onSettings: () 
       {asks.length > 0 && (
         <section aria-label="Needs you" className="px-3 pb-3">
           <h2 className="flex items-center gap-2 px-1 pb-2 text-[13px] font-medium text-wait">
-            <Lamp state="waiting" />
+            <BellRing className="size-3.5" />
             Needs you ({asks.length})
           </h2>
           <div className="space-y-2 max-h-[45vh] overflow-y-auto pr-0.5">
@@ -68,22 +85,29 @@ export function Rail({ onNew, onSettings }: { onNew: () => void; onSettings: () 
               }`}
               title={i < 9 ? `Ctrl+${i + 1}` : undefined}
             >
-              <span className="pt-[6px]">
-                <Lamp state={state} />
+              <span className="relative shrink-0 mt-0.5">
+                <AgentMark agent={t.agent} size={22} />
+                <span className="absolute -right-1 -bottom-1 rounded-full ring-2 ring-panel leading-none">
+                  <Lamp state={state} />
+                </span>
               </span>
               <span className="min-w-0 flex-1">
-                <span className="flex items-baseline gap-2">
+                <span className="flex items-center gap-1.5">
                   <span className={`truncate ${isSel ? "font-medium" : ""}`}>{t.name}</span>
-                  {t.mode === "terminal" && <span className="text-[11px] text-muted border border-line rounded px-1">Terminal</span>}
+                  {t.mode === "terminal" && (
+                    <SquareTerminal className="size-3.5 shrink-0 text-muted" aria-label="Terminal task" />
+                  )}
                 </span>
                 <span className="block text-[12px] text-muted truncate">
                   {state === "waiting"
                     ? `Waiting on you: ${l?.pending.length ?? 0}`
                     : state === "running"
-                      ? "Working"
+                      ? t.mode === "terminal"
+                        ? `Terminal open, ${t.model ?? "default model"}`
+                        : "Working"
                       : state === "error"
                         ? "Stopped with an error"
-                        : `${folderName(t.cwd)}, ${ago(t.updatedAt)}`}
+                        : [folderName(t.cwd), t.model, ago(t.updatedAt)].filter(Boolean).join(", ")}
                   {money(t.totalCostUsd) && state !== "waiting" ? `, ${money(t.totalCostUsd)}` : ""}
                 </span>
               </span>
@@ -94,10 +118,12 @@ export function Rail({ onNew, onSettings }: { onNew: () => void; onSettings: () 
           <div className="mt-3">
             <button
               type="button"
-              className="px-2.5 py-1 text-[12px] text-muted hover:text-text"
+              className="flex items-center gap-1 px-2.5 py-1 text-[12px] text-muted hover:text-text"
               onClick={() => setShowArchived((v) => !v)}
+              aria-expanded={showArchived}
             >
-              {showArchived ? "Hide" : "Show"} archived ({archived.length})
+              <ChevronRight className={`size-3.5 transition-transform ${showArchived ? "rotate-90" : ""}`} />
+              Archived ({archived.length})
             </button>
             {showArchived &&
               archived.map((t) => (
@@ -116,10 +142,33 @@ export function Rail({ onNew, onSettings }: { onNew: () => void; onSettings: () 
         )}
       </nav>
 
-      <div className="border-t border-line px-2 py-2">
-        <Button tone="quiet" small onClick={onSettings} className="w-full justify-start">
-          Settings
-        </Button>
+      <div className="border-t border-line px-2 py-2 flex items-center gap-1">
+        <button
+          type="button"
+          onClick={onAgents}
+          className="flex-1 flex items-center gap-2 rounded-md px-2 h-8 hover:bg-raised text-[13px] text-muted hover:text-text"
+          title={AGENTS.map((a) => `${AGENT_INFO[a].label}: ${statusLine(statuses[a], checking)}`).join("\n")}
+        >
+          <span className="flex gap-0.5">
+            {AGENTS.map((a) => (
+              <span key={a} className="relative">
+                <AgentMark agent={a} size={20} off={statuses[a]?.state !== "signed_in"} />
+              </span>
+            ))}
+          </span>
+          Agents
+          <span className="ml-auto text-[12px] whitespace-nowrap">
+            {checking && Object.keys(statuses).length === 0
+              ? "Checking"
+              : `${AGENTS.filter((a) => statuses[a]?.state === "signed_in").length} of ${AGENTS.length} ready`}
+          </span>
+        </button>
+        <IconButton label="Keyboard shortcuts (Ctrl+/)" onClick={onShortcuts}>
+          <Keyboard />
+        </IconButton>
+        <IconButton label="Settings" onClick={onSettings}>
+          <Settings2 />
+        </IconButton>
       </div>
     </aside>
   );

@@ -1,12 +1,13 @@
-//! Build the command line that starts Claude Code.
+//! Build the command line that starts an agent CLI.
 //!
-//! Two backends: the `claude` on this machine's PATH (Windows, macOS or Linux),
-//! or `claude` inside WSL, started from Windows through `wsl.exe`.
+//! Two backends: the CLI on this machine's PATH (Windows, macOS or Linux),
+//! or the CLI inside WSL, started from Windows through `wsl.exe`.
 
+use crate::agent::{Agent, Start};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// Where Claude Code runs.
+/// Where the agent runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Backend {
@@ -20,17 +21,20 @@ pub enum Backend {
     },
 }
 
-/// Optional overrides from the app's settings.
+/// Optional overrides from the app's settings, per agent.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ClaudePaths {
-    /// Full path to `claude` (or `claude.exe` / `claude.cmd`) on this machine.
+pub struct ProgramPaths {
+    /// Full path to the CLI (e.g. `claude.exe` or `codex.cmd`) on this machine.
     #[serde(default)]
     pub native_program: Option<PathBuf>,
-    /// Command to run inside WSL. Defaults to `claude`.
+    /// Command to run inside WSL. Defaults to the agent's command name.
     #[serde(default)]
     pub wsl_command: Option<String>,
 }
+
+/// The name these overrides had when agent-rs only ran Claude Code.
+pub type ClaudePaths = ProgramPaths;
 
 /// How the session talks to us.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +50,8 @@ pub enum Mode {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LaunchSpec {
+    #[serde(default)]
+    pub agent: Agent,
     pub backend: Backend,
     pub mode: Mode,
     /// Working folder. For WSL this may be a Windows path, a `\\wsl$\...`
@@ -53,7 +59,7 @@ pub struct LaunchSpec {
     pub cwd: PathBuf,
     #[serde(default)]
     pub model: Option<String>,
-    /// Continue this Claude Code session id.
+    /// Continue this session id (Codex: the folder's most recent session).
     #[serde(default)]
     pub resume: Option<String>,
     /// Start a new session with this id (Terminal mode, so it can be resumed).
@@ -75,17 +81,17 @@ pub struct Launch {
 
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchError {
-    #[error(
-        "couldn't find `claude` on PATH. Install Claude Code, or set its path in Settings ({0})"
-    )]
-    NotFound(String),
+    #[error("couldn't find `{0}` on PATH. Install it, or set its path in Settings ({1})")]
+    NotFound(&'static str, String),
+    #[error("{0} has no chat mode in agent-rs; use a terminal task")]
+    NoChat(&'static str),
     #[error("couldn't find wsl.exe; is WSL installed?")]
     NoWsl,
     #[error("the folder {0} doesn't exist")]
     NoFolder(String),
 }
 
-/// The CLI flags for a mode, without the program.
+/// Claude Code's flags for a mode, without the program.
 pub fn claude_args(spec: &LaunchSpec) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
     match spec.mode {
@@ -131,20 +137,41 @@ pub fn build(spec: &LaunchSpec, paths: &ClaudePaths) -> Result<Launch, LaunchErr
     if matches!(spec.backend, Backend::Native) && !spec.cwd.is_dir() {
         return Err(LaunchError::NoFolder(spec.cwd.display().to_string()));
     }
-    let mut launch = base(&spec.backend, paths, &spec.cwd)?;
-    launch.args.extend(claude_args(spec));
+    let mut launch = base(spec.agent, &spec.backend, paths, &spec.cwd)?;
+    launch.args.extend(agent_args(spec)?);
     Ok(launch)
 }
 
-/// The command that starts `claude` with no flags yet, in `cwd`.
-pub fn base(backend: &Backend, paths: &ClaudePaths, cwd: &Path) -> Result<Launch, LaunchError> {
+/// The agent's flags for a spec.
+pub fn agent_args(spec: &LaunchSpec) -> Result<Vec<String>, LaunchError> {
+    match (spec.agent, spec.mode) {
+        (Agent::Claude, _) => Ok(claude_args(spec)),
+        (a, Mode::Chat) => Err(LaunchError::NoChat(a.label())),
+        (a, Mode::Terminal) => {
+            let start = match &spec.resume {
+                Some(id) => Start::Resume(id),
+                None => Start::New(spec.session_id.as_deref()),
+            };
+            Ok(a.terminal_args(spec.model.as_deref(), start))
+        }
+    }
+}
+
+/// The command that starts the agent's CLI with no flags yet, in `cwd`.
+pub fn base(
+    agent: Agent,
+    backend: &Backend,
+    paths: &ProgramPaths,
+    cwd: &Path,
+) -> Result<Launch, LaunchError> {
     match backend {
         Backend::Native => {
             let program = match &paths.native_program {
                 Some(p) => p.clone(),
-                None => which::which("claude").map_err(|e| LaunchError::NotFound(e.to_string()))?,
+                None => which::which(agent.command())
+                    .map_err(|e| LaunchError::NotFound(agent.command(), e.to_string()))?,
             };
-            let (program, args) = unwrap_script_shim(&program);
+            let (program, args) = unwrap_script_shim(agent, &program);
             Ok(Launch {
                 program,
                 args,
@@ -153,7 +180,11 @@ pub fn base(backend: &Backend, paths: &ClaudePaths, cwd: &Path) -> Result<Launch
         }
         Backend::Wsl { distro } => {
             let wsl = which::which("wsl").map_err(|_| LaunchError::NoWsl)?;
-            let cmd = paths.wsl_command.clone().unwrap_or_else(|| "claude".into());
+            let cmd = paths
+                .wsl_command
+                .clone()
+                .filter(|c| !c.trim().is_empty())
+                .unwrap_or_else(|| agent.command().into());
             Ok(Launch {
                 program: wsl,
                 args: wsl_args(distro.as_deref(), cwd, &cmd, Vec::new()),
@@ -163,7 +194,7 @@ pub fn base(backend: &Backend, paths: &ClaudePaths, cwd: &Path) -> Result<Launch
     }
 }
 
-/// `wsl.exe` arguments that start `claude` in a login shell (so ~/.local/bin
+/// `wsl.exe` arguments that start a command in a login shell (so ~/.local/bin
 /// and the like are on PATH) in the right folder.
 pub fn wsl_args(
     distro: Option<&str>,
@@ -210,10 +241,10 @@ pub fn wsl_cd_path(cwd: &Path) -> String {
     s
 }
 
-/// npm installs `claude` as a `.cmd` shim on Windows. Running a `.cmd` needs
+/// npm installs each CLI as a `.cmd` shim on Windows. Running a `.cmd` needs
 /// `cmd.exe`, and killing `cmd.exe` leaves node running. Prefer starting the
-/// package's `cli.js` with node directly; fall back to `cmd /c`.
-fn unwrap_script_shim(program: &Path) -> (PathBuf, Vec<String>) {
+/// package's entry script with node directly; fall back to `cmd /c`.
+fn unwrap_script_shim(agent: Agent, program: &Path) -> (PathBuf, Vec<String>) {
     let ext = program
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
@@ -222,11 +253,10 @@ fn unwrap_script_shim(program: &Path) -> (PathBuf, Vec<String>) {
         return (program.to_path_buf(), Vec::new());
     }
     if let Some(dir) = program.parent() {
-        let cli = dir
-            .join("node_modules")
-            .join("@anthropic-ai")
-            .join("claude-code")
-            .join("cli.js");
+        let cli = agent
+            .npm_entry()
+            .iter()
+            .fold(dir.to_path_buf(), |p, part| p.join(part));
         if cli.is_file() {
             let node = dir.join("node.exe");
             let node = if node.is_file() {
@@ -253,6 +283,7 @@ mod tests {
 
     fn spec(mode: Mode) -> LaunchSpec {
         LaunchSpec {
+            agent: Agent::Claude,
             backend: Backend::Native,
             mode,
             cwd: ".".into(),

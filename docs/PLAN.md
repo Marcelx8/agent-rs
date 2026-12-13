@@ -172,14 +172,21 @@ Stop after M3 and decide from the numbers whether M4+ is worth it.
 
 Asked for on 2026-12-13: a Rust app that runs several Claude Code tasks side by side on the Claude Code login, so work no longer needs a Warp tab per task. This pulls the M6 idea (Claude Code as the worker) and the Tauri wrapper forward, without the planner or ledger. M0 to M5 are unchanged and still to do.
 
-- **What it is:** `apps/desktop`, Tauri 2 + React + xterm.js. Each task is a folder plus one Claude Code session. Tasks run at the same time and survive app restarts (the session id is stored and resumed).
+- **What it is:** `apps/desktop`, Tauri 2 + React + xterm.js + lucide icons. Each task is a folder plus one agent session (Claude Code first; Codex and Gemini CLI since round 2). Tasks run at the same time and survive app restarts (the session id is stored and resumed).
 - **Two ways to show a task:**
   - *Chat:* headless stream-json (see Verified CLI details). Permission asks come to the app, go through `core::tools::verdict` (the same `effective_gate` rules, with the task's level and floor), and wait in one "Needs you" queue across tasks. Always-allow is per task and, for shell commands, per risk, so allowing `npm test` doesn't allow `git push`. Irreversible commands always ask.
   - *Terminal:* Claude Code's own screen in a PTY (portable-pty, ConPTY on Windows). Started with `--session-id <uuid>`, later `--resume <uuid>`. Claude Code's own permission prompts apply.
 - **Crates:** `crates/cc` (launch native or WSL, stream-json protocol, `ChatSession`, Windows job object so sessions die with the app), `crates/store` (tasks, settings, per-task JSONL logs in the app data folder), `core::tools` (tool call → risk → verdict). `agent cc` and `agent doctor` in the CLI use the same crates.
 - **Windows:** `claude` from PATH; an npm `.cmd` shim is run as `node cli.js` so arguments aren't re-parsed by cmd.exe. WSL runs `wsl.exe --cd <dir> --exec bash -lc 'exec "$0" "$@"' claude ...`, and `\\wsl$\Distro\...` folders are turned into Linux paths. Single-instance, no tray: closing the window ends every session.
 - **Known gaps:** answers to permission asks that are waiting when the app closes are lost (Claude Code gets no answer; sending again resumes the conversation). Edited tool input isn't exposed in the UI yet. No cost cap per task yet (`--max-budget-usd` would fit). Gate decisions aren't written to a trust ledger yet; that waits for M3.
-- **Metric:** Marcel runs his daily Claude Code work from it instead of Warp for a week.
+- **Other agents (round 2, 2026-12-13):** Marcel asked for in-app sign-in, a model picker and other agents. `crates/cc::agent::Agent` is `Claude | Codex | Gemini`, each run on its own CLI login:
+  - Status: `claude auth status --json`; `codex login status` (exit code + "Logged in using ..."); Gemini has no status command, so its credential files and env vars are read (`~/.gemini/oauth_creds.json`, `google_accounts.json`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_GENAI_USE_VERTEXAI`).
+  - Sign-in runs the CLI's own login in an app PTY (`login:<agent>` key): `claude auth login`, `codex login` or `codex login --device-auth`, and plain `gemini` in an empty folder for its auth picker. Sign-out: `claude auth logout`, `codex logout`; Gemini has none.
+  - Models: `codex debug models` (JSON catalog) and `gemini --list-models` are read live; Claude Code has no list command, so its aliases (fable, opus, sonnet) are offered plus any name. Per task (`--model` / `-m`) and a default per agent in settings. Changing a chat task's model ends the idle session; the next message resumes on the new model.
+  - Sessions: Claude and Gemini take `--session-id` then `--resume <id>`. Codex can't set an id at start, so it resumes with `codex resume --last` (latest in the folder).
+  - Chat mode stays Claude-only: Codex and Gemini have no permission hook the app can answer, so they run as Terminal tasks with their own prompts. Codex's `app-server` or Gemini's `--acp` could give them chat mode later.
+  - Settings moved to `agents.{claude,codex,gemini}` with paths and default model; old settings files are migrated on load.
+- **Metric:** Marcel runs his daily agent work from it instead of Warp for a week.
 
 ## Testing
 

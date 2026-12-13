@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { CircleStop, Hand, SendHorizontal } from "lucide-react";
 import { api, type LiveState } from "../api";
 import { Button } from "./ui";
 
@@ -48,17 +49,22 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
         />
         <div className="flex items-center gap-2 mt-2">
           <Button tone="primary" onClick={send} disabled={!text.trim() || sending}>
+            <SendHorizontal />
             Send
           </Button>
-          <span className="text-[12px] text-muted">Ctrl+Enter</span>
+          <span className="text-[12px] text-muted">
+            <kbd>Ctrl</kbd> <kbd>Enter</kbd>
+          </span>
           <span className="flex-1" />
           {busy && (
             <Button tone="quiet" small onClick={() => api.interrupt(taskId)}>
+              <Hand />
               Interrupt
             </Button>
           )}
           {live && (
             <Button tone="quiet" small onClick={() => api.stop(taskId)} title="End the Claude Code process. Sending again resumes the conversation.">
+              <CircleStop />
               End session
             </Button>
           )}

@@ -60,8 +60,9 @@ fn ensure_session(app: &AppHandle, core: &Arc<Core>, task_id: &str) -> Result<Ch
     }
     let task = core.task(task_id)?;
     let settings = core.settings();
-    let spec = spec_for(&task, Mode::Chat, task.claude_session_id.clone(), None);
-    let launch = agent_cc::launch::build(&spec, &settings.paths).map_err(|e| e.to_string())?;
+    let spec = spec_for(&task, Mode::Chat, task.session_id.clone(), None);
+    let launch =
+        agent_cc::launch::build(&spec, settings.paths(task.agent)).map_err(|e| e.to_string())?;
     core.set_live(app, task_id, |l| {
         l.state = "starting".into();
         l.error = None;
@@ -79,7 +80,7 @@ fn ensure_session(app: &AppHandle, core: &Arc<Core>, task_id: &str) -> Result<Ch
     core.record(
         app,
         task_id,
-        json!({ "kind": "session_start", "resume": task.claude_session_id, "program": launch.program }),
+        json!({ "kind": "session_start", "resume": task.session_id, "program": launch.program }),
     );
     let app2 = app.clone();
     let id = task_id.to_string();
@@ -102,7 +103,7 @@ async fn pump(
                 session_id, model, ..
             }) => {
                 core.update_task(&app, &task_id, false, |t| {
-                    t.claude_session_id = Some(session_id.clone())
+                    t.session_id = Some(session_id.clone())
                 });
                 core.record(
                     &app,
@@ -155,7 +156,7 @@ async fn pump(
                         t.last_result = Some(text.chars().take(280).collect());
                     }
                     if let Some(id) = &r.session_id {
-                        t.claude_session_id = Some(id.clone());
+                        t.session_id = Some(id.clone());
                     }
                 });
                 core.record(&app, &task_id, json!({ "kind": "result", "result": r }));

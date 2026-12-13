@@ -1,12 +1,20 @@
 import { useEffect, useState } from "react";
-import { api, type Backend, type Settings } from "../api";
+import { Monitor, Moon, Settings2, Sun, UsersRound } from "lucide-react";
+import { AGENTS, api, type Settings } from "../api";
+import { AGENT_INFO } from "../agents";
+import { LEVELS } from "../format";
 import { setSettings, useApp } from "../state";
 import { Button, Dialog, Field, inputClass } from "./ui";
 
-export function SettingsDialog({ onClose }: { onClose: () => void }) {
+const THEMES = [
+  { value: "system", label: "System", icon: Monitor },
+  { value: "dark", label: "Dark", icon: Moon },
+  { value: "light", label: "Light", icon: Sun },
+] as const;
+
+export function SettingsDialog({ onClose, onAgents }: { onClose: () => void; onAgents: () => void }) {
   const current = useApp((s) => s.settings);
   const [s, setS] = useState<Settings | null>(current);
-  const [probe, setProbe] = useState<Record<string, string>>({});
   const [wsl, setWsl] = useState(false);
   const [info, setInfo] = useState<{ build: string; dataDir: string } | null>(null);
 
@@ -15,16 +23,6 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     api.appInfo().then(setInfo).catch(() => {});
   }, []);
   if (!s) return null;
-
-  const test = async (key: string, backend: Backend) => {
-    setProbe((p) => ({ ...p, [key]: "Checking..." }));
-    try {
-      const v = await api.probeClaude(backend, s.paths);
-      setProbe((p) => ({ ...p, [key]: `Found Claude Code ${v}` }));
-    } catch (e) {
-      setProbe((p) => ({ ...p, [key]: `Not found: ${e}` }));
-    }
-  };
 
   const save = async () => {
     await api.saveSettings(s);
@@ -35,6 +33,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog
       title="Settings"
+      icon={<Settings2 />}
       onClose={onClose}
       footer={
         <>
@@ -47,50 +46,82 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
         </>
       }
     >
-      <Field label="Theme">
-        <select className={inputClass} value={s.theme} onChange={(e) => setS({ ...s, theme: e.target.value as Settings["theme"] })}>
-          <option value="system">Match the system</option>
-          <option value="dark">Dark</option>
-          <option value="light">Light</option>
-        </select>
-      </Field>
-      <Field label="Claude Code on this machine" hint="Leave empty to find claude on PATH. You can point at claude.exe, claude.cmd or cli.js.">
-        <div className="flex gap-2">
-          <input
-            className={inputClass}
-            value={s.paths.nativeProgram ?? ""}
-            onChange={(e) => setS({ ...s, paths: { ...s.paths, nativeProgram: e.target.value || null } })}
-            placeholder="claude"
-          />
-          <Button onClick={() => test("native", { kind: "native" })}>Test</Button>
+      <fieldset>
+        <legend className="text-[13px] font-medium mb-1.5">Theme</legend>
+        <div className="inline-flex rounded-md border border-line p-0.5 bg-base" role="radiogroup" aria-label="Theme">
+          {THEMES.map(({ value, label, icon: Icon }) => (
+            <button
+              key={value}
+              type="button"
+              role="radio"
+              aria-checked={s.theme === value}
+              onClick={() => setS({ ...s, theme: value })}
+              className={`h-7 px-3 rounded inline-flex items-center gap-1.5 text-[13px] [&_svg]:size-[14px] ${
+                s.theme === value ? "bg-raised text-text" : "text-muted hover:text-text"
+              }`}
+            >
+              <Icon />
+              {label}
+            </button>
+          ))}
         </div>
-        {probe.native && <span className="block text-[12px] mt-1 text-muted">{probe.native}</span>}
-      </Field>
+      </fieldset>
+
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Agent for new tasks">
+          <select
+            className={inputClass}
+            value={s.defaultAgent}
+            onChange={(e) => setS({ ...s, defaultAgent: e.target.value as Settings["defaultAgent"] })}
+          >
+            {AGENTS.map((a) => (
+              <option key={a} value={a}>
+                {AGENT_INFO[a].label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Trust level for new chats">
+          <select
+            className={inputClass}
+            value={s.defaultLevel}
+            onChange={(e) => setS({ ...s, defaultLevel: e.target.value as Settings["defaultLevel"] })}
+          >
+            {LEVELS.map((l) => (
+              <option key={l.value} value={l.value}>
+                {l.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+
       {wsl && (
-        <Field
-          label="Claude Code inside WSL"
-          hint="Runs through a login shell so your PATH loads. If claude lives under nvm and isn't found, give its full path."
-        >
-          <div className="flex gap-2">
-            <input
-              className={inputClass}
-              value={s.paths.wslCommand ?? ""}
-              onChange={(e) => setS({ ...s, paths: { ...s.paths, wslCommand: e.target.value || null } })}
-              placeholder="claude"
-            />
-            <Button onClick={() => test("wsl", { kind: "wsl", distro: null })}>Test</Button>
-          </div>
-          {probe.wsl && <span className="block text-[12px] mt-1 text-muted">{probe.wsl}</span>}
+        <Field label="Run new tasks in">
+          <select
+            className={inputClass}
+            value={s.defaultBackend.kind}
+            onChange={(e) =>
+              setS({
+                ...s,
+                defaultBackend: e.target.value === "wsl" ? { kind: "wsl", distro: null } : { kind: "native" },
+              })
+            }
+          >
+            <option value="native">Windows</option>
+            <option value="wsl">WSL</option>
+          </select>
         </Field>
       )}
-      <Field label="Default model for new tasks">
-        <input
-          className={inputClass}
-          value={s.defaultModel ?? ""}
-          onChange={(e) => setS({ ...s, defaultModel: e.target.value || null })}
-          placeholder="Claude Code's default"
-        />
-      </Field>
+
+      <div className="rounded-lg border border-line px-3 py-2.5 flex items-center gap-3">
+        <UsersRound className="size-4 text-muted shrink-0" />
+        <p className="flex-1 text-[13px] text-muted">Sign-in, default models and where each agent is installed live in Agents.</p>
+        <Button small onClick={onAgents}>
+          Open Agents
+        </Button>
+      </div>
+
       {info && (
         <p className="text-[12px] text-muted">
           Build {info.build}. Tasks and logs are kept in {info.dataDir}.

@@ -4,7 +4,22 @@ import { Rail } from "./components/Rail";
 import { TaskView } from "./components/TaskView";
 import { NewTask } from "./components/NewTask";
 import { SettingsDialog } from "./components/SettingsDialog";
-import { Button } from "./components/ui";
+import { AgentsDialog } from "./components/AgentsDialog";
+import { AgentMark } from "./components/AgentMark";
+import { Button, Dialog } from "./components/ui";
+import { AGENTS } from "./api";
+import { AGENT_INFO, statusLine } from "./agents";
+import { Keyboard, Plus } from "lucide-react";
+
+type DialogName = "new" | "settings" | "agents" | "shortcuts";
+
+const SHORTCUTS: [string[], string][] = [
+  [["Ctrl", "N"], "Start a new task"],
+  [["Ctrl", "1"], "Switch to a task by its place in the list, 1 to 9"],
+  [["Ctrl", "Enter"], "Send a message in a chat task"],
+  [["Esc"], "Close a dialog or menu"],
+  [["Ctrl", "/"], "Show these shortcuts"],
+];
 
 function useTheme(pref: string | undefined): string {
   const [sys, setSys] = useState(() => (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"));
@@ -27,7 +42,9 @@ export default function App() {
   const selected = useApp((s) => s.selected);
   const pref = useApp((s) => s.settings?.theme);
   const theme = useTheme(pref);
-  const [dialog, setDialog] = useState<"new" | "settings" | null>(null);
+  const [dialog, setDialog] = useState<DialogName | null>(null);
+  const statuses = useApp((s) => s.agents);
+  const checking = useApp((s) => s.checkingAgents);
   const [bootError, setBootError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -45,6 +62,9 @@ export default function App() {
       if (e.key.toLowerCase() === "n") {
         e.preventDefault();
         setDialog("new");
+      } else if (e.key === "/") {
+        e.preventDefault();
+        setDialog((d) => (d === "shortcuts" ? null : "shortcuts"));
       } else if (/^[1-9]$/.test(e.key)) {
         const id = order[Number(e.key) - 1];
         if (id) {
@@ -64,26 +84,77 @@ export default function App() {
 
   return (
     <div className="h-full flex">
-      <Rail onNew={() => setDialog("new")} onSettings={() => setDialog("settings")} />
+      <Rail
+        onNew={() => setDialog("new")}
+        onSettings={() => setDialog("settings")}
+        onAgents={() => setDialog("agents")}
+        onShortcuts={() => setDialog("shortcuts")}
+      />
       {task ? (
         <TaskView key={task.id} task={task} themeKey={theme} />
       ) : (
         <main className="flex-1 grid place-items-center px-8">
-          <div className="max-w-[460px] text-center">
-            <h1 className="text-[20px] font-semibold mb-2">One lane per piece of work</h1>
-            <p className="text-muted mb-5">
-              Each task runs its own Claude Code session in its own folder, on your Claude login. Anything that wants your
-              approval shows up under Needs you, whichever task it came from.
+          <div className="max-w-[520px] w-full">
+            <h1 className="text-[22px] font-semibold tracking-tight mb-2">One lane per piece of work</h1>
+            <p className="text-muted mb-6">
+              Each task runs its own agent in its own folder, on your own login. Anything that wants your approval shows up
+              under Needs you, whichever task it came from.
             </p>
-            <Button tone="primary" onClick={() => setDialog("new")}>
-              New task
-            </Button>
-            <p className="text-[12px] text-muted mt-3">Ctrl+N for a new task, Ctrl+1 to 9 to switch.</p>
+            <div className="grid grid-cols-3 gap-2 mb-6">
+              {AGENTS.map((a) => {
+                const st = statuses[a];
+                return (
+                  <button
+                    key={a}
+                    type="button"
+                    onClick={() => setDialog("agents")}
+                    className="text-left rounded-lg border border-line bg-panel px-3 py-3 hover:border-muted transition-colors"
+                  >
+                    <AgentMark agent={a} size={34} off={st?.state === "missing"} />
+                    <span className="block font-medium mt-2.5 leading-tight">{AGENT_INFO[a].label}</span>
+                    <span
+                      className={`block text-[12px] truncate ${
+                        st?.state === "signed_in" ? "text-run" : st?.state === "missing" ? "text-err" : "text-muted"
+                      }`}
+                    >
+                      {statusLine(st, checking)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex items-center gap-3">
+              <Button tone="primary" onClick={() => setDialog("new")}>
+                <Plus />
+                New task
+              </Button>
+              <Button tone="quiet" onClick={() => setDialog("shortcuts")}>
+                <Keyboard />
+                Shortcuts
+              </Button>
+            </div>
           </div>
         </main>
       )}
-      {dialog === "new" && <NewTask onClose={() => setDialog(null)} />}
-      {dialog === "settings" && <SettingsDialog onClose={() => setDialog(null)} />}
+      {dialog === "new" && <NewTask onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} />}
+      {dialog === "settings" && <SettingsDialog onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} />}
+      {dialog === "agents" && <AgentsDialog onClose={() => setDialog(null)} themeKey={theme} />}
+      {dialog === "shortcuts" && (
+        <Dialog title="Keyboard shortcuts" icon={<Keyboard />} onClose={() => setDialog(null)}>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-2.5 items-center">
+            {SHORTCUTS.map(([keys, what]) => (
+              <div key={what} className="contents">
+                <dt className="flex gap-1">
+                  {keys.map((k) => (
+                    <kbd key={k}>{k}</kbd>
+                  ))}
+                </dt>
+                <dd className="text-[13px]">{what}</dd>
+              </div>
+            ))}
+          </dl>
+        </Dialog>
+      )}
     </div>
   );
 }

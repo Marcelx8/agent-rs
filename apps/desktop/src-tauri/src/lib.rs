@@ -1,10 +1,11 @@
-//! agent-rs desktop: several Claude Code tasks side by side, each in its own
-//! folder, with permission asks answered in one place.
+//! agent-rs desktop: several coding-agent tasks side by side (Claude Code,
+//! Codex, Gemini CLI), each in its own folder, with Claude's permission asks
+//! answered in one place.
 
 mod chat;
 mod pty;
 
-use agent_cc::{Backend, ClaudePaths, Mode};
+use agent_cc::{Agent, AgentStatus, Backend, Mode, ModelOption, ProgramPaths};
 use agent_core::{Gate, Level};
 use agent_store::{NewTask, Settings, Store, Task};
 use serde::Serialize;
@@ -14,6 +15,13 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 
 pub const BUILD: &str = env!("AGENT_BUILD");
+
+pub fn home_dir() -> std::path::PathBuf {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| ".".into())
+}
 
 /// Shared state. Locks are held briefly and never across an await.
 pub struct Core {
@@ -101,6 +109,9 @@ fn live_states(core: CoreState<'_>) -> Vec<Live> {
 
 #[tauri::command]
 fn create_task(app: AppHandle, core: CoreState<'_>, task: NewTask) -> Result<Task, String> {
+    if task.mode == Mode::Chat && !task.agent.supports_chat() {
+        return Err(format!("{} runs in a terminal task.", task.agent.label()));
+    }
     if matches!(task.backend, Backend::Native) && !task.cwd.is_dir() {
         return Err(format!("The folder {} doesn't exist.", task.cwd.display()));
     }
@@ -217,18 +228,109 @@ fn save_settings(core: CoreState<'_>, settings: Settings) -> Result<(), String> 
         .map_err(|e| e.to_string())
 }
 
-/// Try `claude --version` with the given backend and paths.
 #[tauri::command]
-async fn probe_claude(backend: Backend, paths: ClaudePaths) -> Result<String, String> {
-    agent_cc::probe_version(&backend, &paths).await
+fn set_task_model(
+    app: AppHandle,
+    core: CoreState<'_>,
+    task_id: String,
+    model: Option<String>,
+) -> Result<(), String> {
+    let model = model
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty());
+    // A running chat keeps its model until it restarts; stop it between turns
+    // so the next message resumes the same conversation on the new model.
+    let idle_chat = {
+        let chats = core.chats.lock().unwrap();
+        match chats.get(&task_id) {
+            Some(run) if !run.pending.is_empty() => {
+                return Err("Answer the waiting question first, then change the model.".into())
+            }
+            Some(_) => true,
+            None => false,
+        }
+    };
+    let busy = core
+        .live
+        .lock()
+        .unwrap()
+        .get(&task_id)
+        .is_some_and(|l| l.state == "running" || l.state == "starting");
+    if idle_chat && busy {
+        return Err("Wait for the current turn to finish, then change the model.".into());
+    }
+    if idle_chat {
+        if let Some(run) = core.chats.lock().unwrap().remove(&task_id) {
+            let s = run.session.clone();
+            tauri::async_runtime::spawn(async move { s.kill().await });
+        }
+        core.set_live(&app, &task_id, |l| l.state = "idle".into());
+    }
+    let shown = model.clone().unwrap_or_else(|| "the default model".into());
+    core.update_task(&app, &task_id, false, |t| t.model = model);
+    core.record(
+        &app,
+        &task_id,
+        json!({ "kind": "notice", "text": format!("Model set to {shown}. It applies from the next start.") }),
+    );
+    Ok(())
+}
+
+/// Is one agent installed and signed in, with the given overrides?
+#[tauri::command]
+async fn probe_agent(agent: Agent, backend: Backend, paths: ProgramPaths) -> AgentStatus {
+    agent_cc::probe_status(agent, &backend, &paths).await
+}
+
+/// Status of every agent on a backend, using the saved overrides.
+#[tauri::command]
+async fn agent_statuses(core: CoreState<'_>, backend: Backend) -> Result<Vec<AgentStatus>, String> {
+    let settings = core.settings();
+    let checks = Agent::ALL.map(|a| {
+        let paths = settings.paths(a).clone();
+        let backend = backend.clone();
+        async move { agent_cc::probe_status(a, &backend, &paths).await }
+    });
+    let [a, b, c] = checks;
+    let (a, b, c) = tokio::join!(a, b, c);
+    Ok(vec![a, b, c])
+}
+
+/// The models an agent offers on a backend.
+#[tauri::command]
+async fn list_models(
+    core: CoreState<'_>,
+    agent: Agent,
+    backend: Backend,
+) -> Result<Vec<ModelOption>, String> {
+    let paths = core.settings().paths(agent).clone();
+    Ok(agent_cc::list_models(agent, &backend, &paths).await)
+}
+
+/// Run the agent's own sign-out.
+#[tauri::command]
+async fn sign_out(core: CoreState<'_>, agent: Agent, backend: Backend) -> Result<(), String> {
+    let args = agent
+        .logout_args()
+        .ok_or_else(|| format!("{} signs out from inside its own screen.", agent.label()))?;
+    let paths = core.settings().paths(agent).clone();
+    let out = agent_cc::run_agent(agent, &backend, &paths, &args, 30).await?;
+    if out.success {
+        Ok(())
+    } else {
+        Err(format!("{} {}", out.stdout.trim(), out.stderr.trim())
+            .trim()
+            .to_string())
+    }
 }
 
 #[tauri::command]
 fn wsl_available() -> bool {
     cfg!(windows)
         && agent_cc::launch::base(
+            Agent::Claude,
             &Backend::Wsl { distro: None },
-            &ClaudePaths::default(),
+            &ProgramPaths::default(),
             ".".as_ref(),
         )
         .is_ok()
@@ -242,6 +344,7 @@ pub fn spec_for(
     session_id: Option<String>,
 ) -> agent_cc::LaunchSpec {
     agent_cc::LaunchSpec {
+        agent: task.agent,
         backend: task.backend.clone(),
         mode,
         cwd: task.cwd.clone(),
@@ -268,6 +371,7 @@ pub fn run() {
     }
     let app = builder
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let store = Store::open(dir)?;
@@ -294,7 +398,11 @@ pub fn run() {
             task_history,
             get_settings,
             save_settings,
-            probe_claude,
+            set_task_model,
+            probe_agent,
+            agent_statuses,
+            list_models,
+            sign_out,
             wsl_available,
             chat::send_message,
             chat::respond_permission,
@@ -304,6 +412,7 @@ pub fn run() {
             pty::pty_write,
             pty::pty_resize,
             pty::pty_kill,
+            pty::login_open,
         ])
         .build(tauri::generate_context!())
         .expect("error while building agent-rs");

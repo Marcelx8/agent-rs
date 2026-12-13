@@ -7,7 +7,7 @@
 //!   logs/<task>.jsonl one line per event, append-only
 //! ```
 
-use agent_cc::{Backend, ClaudePaths, Mode};
+use agent_cc::{Agent, Backend, ClaudePaths, Mode, ProgramPaths};
 use agent_core::{Gate, Level};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -35,13 +35,16 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// One piece of work: a folder, a Claude Code session and its settings.
+/// One piece of work: a folder, an agent session and its settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
     pub id: String,
     pub name: String,
     pub cwd: PathBuf,
+    /// Which CLI runs the task. Tasks saved before agents existed are Claude.
+    #[serde(default)]
+    pub agent: Agent,
     pub mode: Mode,
     #[serde(default)]
     pub backend: Backend,
@@ -52,9 +55,9 @@ pub struct Task {
     /// The task's own minimum gate for anything that isn't a read.
     #[serde(default = "default_floor")]
     pub floor: Gate,
-    /// Claude Code's session id, used with `--resume`.
-    #[serde(default)]
-    pub claude_session_id: Option<String>,
+    /// The agent's session id, used with `--resume` (Claude, Gemini).
+    #[serde(default, alias = "claudeSessionId")]
+    pub session_id: Option<String>,
     /// Tools the person allowed for the rest of this task.
     #[serde(default)]
     pub always_allow: Vec<String>,
@@ -81,6 +84,8 @@ fn default_floor() -> Gate {
 pub struct NewTask {
     pub name: String,
     pub cwd: PathBuf,
+    #[serde(default)]
+    pub agent: Agent,
     pub mode: Mode,
     #[serde(default)]
     pub backend: Backend,
@@ -89,14 +94,52 @@ pub struct NewTask {
     pub level: Level,
 }
 
+/// Per-agent settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentConfig {
+    #[serde(default, flatten)]
+    pub paths: ProgramPaths,
+    /// Model for new tasks. None means the agent's own default.
+    #[serde(default)]
+    pub default_model: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentsConfig {
+    #[serde(default)]
+    pub claude: AgentConfig,
+    #[serde(default)]
+    pub codex: AgentConfig,
+    #[serde(default)]
+    pub gemini: AgentConfig,
+}
+
+impl AgentsConfig {
+    pub fn get(&self, agent: Agent) -> &AgentConfig {
+        match agent {
+            Agent::Claude => &self.claude,
+            Agent::Codex => &self.codex,
+            Agent::Gemini => &self.gemini,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     #[serde(default)]
-    pub paths: ClaudePaths,
+    pub agents: AgentsConfig,
+    #[serde(default)]
+    pub default_agent: Agent,
     #[serde(default)]
     pub default_backend: Backend,
-    #[serde(default)]
+    /// Claude's overrides from before agents existed; moved into `agents`.
+    #[serde(default, skip_serializing)]
+    pub paths: ClaudePaths,
+    /// Claude's default model from before agents existed; moved into `agents`.
+    #[serde(default, skip_serializing)]
     pub default_model: Option<String>,
     #[serde(default = "default_level")]
     pub default_level: Level,
@@ -115,12 +158,34 @@ fn default_theme() -> String {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            paths: ClaudePaths::default(),
+            agents: AgentsConfig::default(),
+            default_agent: Agent::Claude,
             default_backend: Backend::Native,
+            paths: ClaudePaths::default(),
             default_model: None,
             default_level: Level::Ask,
             theme: default_theme(),
         }
+    }
+}
+
+impl Settings {
+    /// Move settings saved by older versions into their current place.
+    fn migrate(mut self) -> Self {
+        if self.agents.claude == AgentConfig::default() {
+            self.agents.claude = AgentConfig {
+                paths: std::mem::take(&mut self.paths),
+                default_model: self.default_model.take(),
+            };
+        }
+        self.paths = ClaudePaths::default();
+        self.default_model = None;
+        self
+    }
+
+    /// Overrides for one agent's program.
+    pub fn paths(&self, agent: Agent) -> &ProgramPaths {
+        &self.agents.get(agent).paths
     }
 }
 
@@ -154,7 +219,7 @@ impl Store {
         let dir = dir.into();
         fs::create_dir_all(dir.join("logs"))?;
         let tasks: Vec<Task> = read_json(&dir.join("tasks.json"))?;
-        let settings: Settings = read_json(&dir.join("settings.json"))?;
+        let settings: Settings = read_json::<Settings>(&dir.join("settings.json"))?.migrate();
         Ok(Store {
             dir,
             tasks,
@@ -183,7 +248,7 @@ impl Store {
             &self.dir.join("settings.json"),
             &serde_json::to_vec_pretty(&s)?,
         )?;
-        self.settings = s;
+        self.settings = s.migrate();
         Ok(())
     }
 
@@ -213,8 +278,8 @@ impl Store {
         } else {
             new.name.trim().to_string()
         };
-        // Terminal sessions get their Claude Code id up front so a restart can resume them.
-        let claude_session_id = match new.mode {
+        // Terminal sessions get their id up front so a restart can resume them.
+        let session_id = match new.mode {
             Mode::Terminal => Some(uuid::Uuid::new_v4().to_string()),
             Mode::Chat => None,
         };
@@ -222,12 +287,18 @@ impl Store {
             id,
             name,
             cwd: new.cwd,
-            mode: new.mode,
+            agent: new.agent,
+            // Only Claude Code has a chat mode.
+            mode: if new.agent.supports_chat() {
+                new.mode
+            } else {
+                Mode::Terminal
+            },
             backend: new.backend,
             model: new.model.filter(|m| !m.trim().is_empty()),
             level: new.level,
             floor: Gate::None,
-            claude_session_id,
+            session_id,
             always_allow: Vec::new(),
             started: false,
             archived: false,
@@ -315,6 +386,7 @@ mod tests {
         NewTask {
             name: "".into(),
             cwd: "/work/agent-rs".into(),
+            agent: Agent::Claude,
             mode,
             backend: Backend::Native,
             model: Some(" ".into()),
@@ -330,16 +402,13 @@ mod tests {
             let t = s.create(new(Mode::Chat)).unwrap();
             assert_eq!(t.name, "agent-rs", "name falls back to the folder");
             assert_eq!(t.model, None, "blank model is dropped");
-            assert!(t.claude_session_id.is_none());
-            s.update(&t.id, true, |t| t.claude_session_id = Some("abc".into()))
+            assert!(t.session_id.is_none());
+            s.update(&t.id, true, |t| t.session_id = Some("abc".into()))
                 .unwrap();
             t.id
         };
         let s = Store::open(dir.path()).unwrap();
-        assert_eq!(
-            s.get(&id).unwrap().claude_session_id.as_deref(),
-            Some("abc")
-        );
+        assert_eq!(s.get(&id).unwrap().session_id.as_deref(), Some("abc"));
     }
 
     #[test]
@@ -347,8 +416,48 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut s = Store::open(dir.path()).unwrap();
         let t = s.create(new(Mode::Terminal)).unwrap();
-        let id = t.claude_session_id.unwrap();
+        let id = t.session_id.unwrap();
         assert_eq!(id.len(), 36);
+    }
+
+    #[test]
+    fn other_agents_get_terminal_tasks() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path()).unwrap();
+        let mut n = new(Mode::Chat);
+        n.agent = Agent::Codex;
+        let t = s.create(n).unwrap();
+        assert_eq!((t.agent, t.mode), (Agent::Codex, Mode::Terminal));
+    }
+
+    #[test]
+    fn old_files_still_load() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("tasks.json"),
+            r#"[{"id":"t1","name":"x","cwd":"/x","mode":"terminal","level":"ask","claudeSessionId":"u1","createdAt":1,"updatedAt":1}]"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("settings.json"),
+            r#"{"paths":{"nativeProgram":"/opt/claude"},"defaultModel":"opus"}"#,
+        )
+        .unwrap();
+        let s = Store::open(dir.path()).unwrap();
+        let t = s.get("t1").unwrap();
+        assert_eq!(
+            (t.agent, t.session_id.as_deref()),
+            (Agent::Claude, Some("u1"))
+        );
+        let c = &s.settings().agents.claude;
+        assert_eq!(c.default_model.as_deref(), Some("opus"));
+        assert_eq!(
+            c.paths.native_program.as_deref(),
+            Some(Path::new("/opt/claude"))
+        );
+        let saved = serde_json::to_value(s.settings()).unwrap();
+        assert!(saved.get("paths").is_none());
+        assert_eq!(saved["agents"]["claude"]["nativeProgram"], "/opt/claude");
     }
 
     #[test]

@@ -1,4 +1,7 @@
-use agent_cc::{Backend, ChatSession, ClaudePaths, Incoming, LaunchSpec, Mode, SessionEvent};
+use agent_cc::{
+    Agent, AuthState, Backend, ChatSession, ClaudePaths, Incoming, LaunchSpec, Mode, ProgramPaths,
+    SessionEvent,
+};
 use agent_core::tools::{verdict, Verdict};
 use agent_core::{Gate, Level};
 use anyhow::{bail, Context, Result};
@@ -62,7 +65,7 @@ enum Command {
         #[arg(long, value_enum, default_value = "ask")]
         level: LevelArg,
     },
-    /// Check that claude starts, and print its version.
+    /// Check which agent CLIs start and whether they are signed in.
     Doctor {
         #[arg(long)]
         wsl: bool,
@@ -121,6 +124,7 @@ async fn main() -> Result<()> {
                 None => std::env::current_dir()?,
             };
             let spec = LaunchSpec {
+                agent: Agent::Claude,
                 backend: backend(wsl, distro),
                 mode: Mode::Chat,
                 cwd,
@@ -144,12 +148,35 @@ async fn main() -> Result<()> {
                 native_program: absolute(claude),
                 wsl_command: None,
             };
-            match agent_cc::probe_version(&backend(wsl, distro), &paths).await {
-                Ok(v) => {
-                    println!("claude {v}");
-                    Ok(())
-                }
-                Err(e) => bail!("claude didn't start: {e}"),
+            let backend = backend(wsl, distro);
+            let mut any = false;
+            for agent in Agent::ALL {
+                let p = if agent == Agent::Claude {
+                    paths.clone()
+                } else {
+                    ProgramPaths::default()
+                };
+                let s = agent_cc::probe_status(agent, &backend, &p).await;
+                let state = match s.state {
+                    AuthState::Missing => "not found",
+                    AuthState::SignedOut => "signed out",
+                    AuthState::SignedIn => "signed in",
+                    AuthState::Unknown => "sign-in unknown",
+                };
+                any |= s.state != AuthState::Missing;
+                let extra = s.account.or(s.detail).unwrap_or_default();
+                println!(
+                    "{:<12} {:<16} {:<14} {}",
+                    agent.label(),
+                    state,
+                    s.version.unwrap_or_default(),
+                    extra
+                );
+            }
+            if any {
+                Ok(())
+            } else {
+                bail!("no agent CLI found")
             }
         }
         other => {

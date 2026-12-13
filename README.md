@@ -9,13 +9,32 @@ A personal, plan-first agent with trust gates, in Rust.
 
 See [docs/PLAN.md](docs/PLAN.md) for the design and milestones, and [CLAUDE.md](CLAUDE.md) for how to work on it with Claude Code.
 
-## Desktop app (Claude Code tasks side by side)
+## Desktop app (agent tasks side by side)
 
-`apps/desktop` runs several Claude Code sessions at once, each in its own folder, on your Claude Code login (no API key). Chat tasks show Claude's messages and ask you before changes, with every waiting ask from every task in one Needs you list. Terminal tasks show Claude Code's own screen. Sessions are resumed when you reopen the app.
+`apps/desktop` runs several coding-agent sessions at once, each in its own folder, on each agent's own login (no API keys). It works with Claude Code, Codex and Gemini CLI.
+
+- **Chat tasks (Claude Code):** Claude's messages in the app, and it asks you before changes. Every waiting ask from every task lands in one Needs you list.
+- **Terminal tasks (any agent):** the agent's own screen, with its own approval prompts.
+- **Models:** pick one per task when you create it, change it later from the task header (it applies from the next start and the conversation carries on), and set a default per agent in Agents.
+- Sessions are resumed when you reopen the app.
+
+### Agents and sign-in
+
+Open **Agents** (bottom of the sidebar) to see which CLIs are installed and signed in. **Sign in** runs the CLI's own login in a terminal inside the app; agent-rs never sees a password or key.
+
+| Agent | Install | Sign-in it runs |
+| --- | --- | --- |
+| Claude Code | `npm install -g @anthropic-ai/claude-code` | `claude auth login` (browser) |
+| Codex | `npm install -g @openai/codex` | `codex login` (browser), or `codex login --device-auth` with "Use a code" |
+| Gemini CLI | `npm install -g @google/gemini-cli` | Opens `gemini` in an empty folder; choose Sign in with Google, then `/quit` |
+
+Install commands are shown in the app but never run by it.
+
+Limits: chat mode with in-app approvals is Claude Code only, because it's the only CLI with a permission hook the app can answer. Codex can't be started with a chosen session id, so a Codex task resumes the latest Codex conversation in its folder; two Codex tasks in one folder can pick up each other's conversation.
 
 ### Run it on Windows
 
-You need Rust (MSVC toolchain), Node 20+, the WebView2 runtime (already on Windows 11) and Claude Code signed in (`claude` works in a terminal).
+You need Rust (MSVC toolchain), Node 20+, the WebView2 runtime (already on Windows 11) and at least one of the agents above.
 
 ```powershell
 cd apps\desktop
@@ -24,16 +43,18 @@ npm run tauri dev      # run from source with hot reload
 npm run tauri build    # installer in ..\..\target\release\bundle\nsis (and msi)
 ```
 
-It works the same from Git Bash. Only one copy runs at a time: starting it again brings the open window forward. Closing the window ends every Claude Code session it started.
+It works the same from Git Bash. Only one copy runs at a time: starting it again brings the open window forward. Closing the window ends every session it started.
 
-Check that the app can find Claude Code first:
+Check what the app can find first:
 
 ```powershell
-cargo run -p agent-cli -- doctor          # finds claude on Windows and in WSL
-cargo run -p agent-cli -- cc "say hi"     # one chat session in this terminal
+cargo run -p agent-cli -- doctor          # each agent: installed, signed in, version
+cargo run -p agent-cli -- cc "say hi"     # one Claude Code chat session in this terminal
 ```
 
-**WSL:** in the app's new-task form pick WSL, and give a Linux path (`/home/you/project`) or a `\\wsl$\Ubuntu\...` path. Claude Code is started through a login shell. If `claude` is installed with nvm and isn't found, put its full path in Settings (for example `/home/you/.nvm/versions/node/v22.0.0/bin/claude`) and press Test.
+**WSL:** in Agents, switch to WSL to see and sign in to the CLIs installed there; in the new-task form pick WSL and give a Linux path (`/home/you/project`) or a `\\wsl$\Ubuntu\...` path. Agents are started through a login shell. If one is installed with nvm and isn't found, open its row in Agents and give its full path (for example `/home/you/.nvm/versions/node/v22.0.0/bin/codex`).
+
+Shortcuts: Ctrl+N new task, Ctrl+1 to 9 switch task, Ctrl+Enter send, Ctrl+/ list them.
 
 Tasks, settings and logs live in `%APPDATA%\dev.marcel.agent-rs`.
 

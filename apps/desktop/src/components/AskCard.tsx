@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Check, X } from "lucide-react";
 import { api, type Ask, type Decision } from "../api";
 import { RISK_LABEL, toolSummary, toolTitle } from "../format";
 import { Button, inputClass } from "./ui";
@@ -92,6 +93,7 @@ export function AskCard({ ask, taskName, compact, onOpen }: { ask: Ask; taskName
       ) : (
         <div className="mt-2 flex gap-2 flex-wrap">
           <Button small tone="wait" disabled={busy} onClick={() => answer("allow")}>
+            <Check />
             Allow
           </Button>
           {canAlways && (
@@ -100,6 +102,7 @@ export function AskCard({ ask, taskName, compact, onOpen }: { ask: Ask; taskName
             </Button>
           )}
           <Button small tone="danger" disabled={busy} onClick={() => setDenying(true)}>
+            <X />
             Deny
           </Button>
         </div>

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { api, on, type Live, type LogEntry, type Settings, type Task } from "./api";
+import { api, on, type Agent, type AgentStatus, type Backend, type Live, type LogEntry, type ModelOption, type Settings, type Task } from "./api";
 
 interface State {
   tasks: Record<string, Task>;
@@ -10,10 +10,26 @@ interface State {
   streaming: Record<string, string>;
   selected: string | null;
   settings: Settings | null;
+  /** Sign-in state per agent, for the default backend. */
+  agents: Partial<Record<Agent, AgentStatus>>;
+  checkingAgents: boolean;
+  /** Model lists, keyed "agent:backend". */
+  models: Record<string, ModelOption[]>;
   ready: boolean;
 }
 
-let state: State = { tasks: {}, live: {}, logs: {}, streaming: {}, selected: null, settings: null, ready: false };
+let state: State = {
+  tasks: {},
+  live: {},
+  logs: {},
+  streaming: {},
+  selected: null,
+  settings: null,
+  agents: {},
+  checkingAgents: false,
+  models: {},
+  ready: false,
+};
 const subs = new Set<() => void>();
 
 function set(patch: Partial<State> | ((s: State) => Partial<State>)) {
@@ -45,6 +61,32 @@ export async function selectTask(id: string | null) {
 export function setSettings(settings: Settings) {
   set({ settings });
 }
+
+const backendKey = (b: Backend) => (b.kind === "wsl" ? `wsl:${b.distro ?? ""}` : "native");
+
+/** Check every agent's install and sign-in on a backend. */
+export async function refreshAgents(backend?: Backend) {
+  const b = backend ?? state.settings?.defaultBackend ?? { kind: "native" };
+  set({ checkingAgents: true });
+  try {
+    const list = await api.agentStatuses(b);
+    set({ agents: Object.fromEntries(list.map((s) => [s.agent, s])) });
+  } finally {
+    set({ checkingAgents: false });
+  }
+}
+
+/** The agent's models on a backend, fetched once per session. */
+export async function loadModels(agent: Agent, backend: Backend): Promise<ModelOption[]> {
+  const key = `${agent}:${backendKey(backend)}`;
+  const have = state.models[key];
+  if (have) return have;
+  const list = await api.listModels(agent, backend);
+  set((s) => ({ models: { ...s.models, [key]: list } }));
+  return list;
+}
+
+export const modelsKey = (agent: Agent, backend: Backend) => `${agent}:${backendKey(backend)}`;
 
 let booting: Promise<void> | null = null;
 
@@ -88,4 +130,5 @@ async function start() {
   });
   const first = tasks.find((t) => !t.archived);
   if (first) await selectTask(first.id);
+  void refreshAgents();
 }
