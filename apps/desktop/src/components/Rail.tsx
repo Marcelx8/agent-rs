@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { BellRing, ChevronRight, Keyboard, Plus, Settings2, SquareTerminal } from "lucide-react";
+import { BellRing, ChevronRight, Keyboard, Network, Plus, Settings2, SquareTerminal } from "lucide-react";
 import { AGENTS } from "../api";
 import { AGENT_INFO, statusLine } from "../agents";
 import { selectTask, useApp } from "../state";
@@ -13,11 +13,13 @@ export function Rail({
   onSettings,
   onAgents,
   onShortcuts,
+  onMain,
 }: {
   onNew: () => void;
   onSettings: () => void;
   onAgents: () => void;
   onShortcuts: () => void;
+  onMain: () => void;
 }) {
   const tasks = useApp((s) => s.tasks);
   const statuses = useApp((s) => s.agents);
@@ -26,11 +28,19 @@ export function Rail({
   const selected = useApp((s) => s.selected);
   const [showArchived, setShowArchived] = useState(false);
 
-  const { active, archived } = useMemo(() => {
+  const { main, active, archived } = useMemo(() => {
     // Lanes keep their place; Ctrl+1..9 follow this order.
     const all = Object.values(tasks).sort((a, b) => a.createdAt - b.createdAt);
-    return { active: all.filter((t) => !t.archived), archived: all.filter((t) => t.archived) };
+    return {
+      main: all.find((t) => t.role === "main" && !t.archived),
+      active: all.filter((t) => !t.archived && t.role !== "main"),
+      archived: all.filter((t) => t.archived),
+    };
   }, [tasks]);
+  const mainLive = main ? live[main.id] : undefined;
+  const busyKids = main
+    ? active.filter((t) => t.parent === main.id && ["running", "starting", "waiting"].includes(live[t.id]?.state ?? "")).length
+    : 0;
 
   const asks = useMemo(
     () => Object.values(live).flatMap((l) => (tasks[l.taskId] ? l.pending : [])),
@@ -41,7 +51,7 @@ export function Rail({
     <aside className="w-[280px] flex-none flex flex-col border-r border-line bg-panel min-h-0">
       <div className="flex items-center justify-between px-4 pt-4 pb-3">
         <span className="font-semibold text-[15px] tracking-tight">agent-rs</span>
-        <Button small tone="primary" onClick={onNew} title="New task (Ctrl+N)">
+        <Button small tone="primary" onClick={onNew} title="New task (Ctrl+N). Ctrl+T opens a Claude session in your last folder.">
           <Plus />
           New task
         </Button>
@@ -66,6 +76,46 @@ export function Rail({
           </div>
         </section>
       )}
+
+      <div className="px-2 pb-2">
+        {main ? (
+          <button
+            type="button"
+            onClick={() => selectTask(main.id)}
+            className={`w-full text-left rounded-md px-2.5 py-2 flex gap-2.5 items-center border ${
+              selected === main.id ? "bg-raised border-accent/50" : "border-line hover:bg-raised/60"
+            }`}
+            title="Main session (Ctrl+M)"
+          >
+            <span className="relative shrink-0 grid place-items-center size-[22px] rounded-md bg-accent/15 text-accent">
+              <Network className="size-3.5" />
+              <span className="absolute -right-1 -bottom-1 rounded-full ring-2 ring-panel leading-none">
+                <Lamp state={mainLive?.state ?? "idle"} />
+              </span>
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className={`block ${selected === main.id ? "font-medium" : ""}`}>Main session</span>
+              <span className="block text-[12px] text-muted truncate">
+                {mainLive?.state === "running"
+                  ? "Working"
+                  : busyKids
+                    ? `${busyKids} session${busyKids > 1 ? "s" : ""} working for it`
+                    : "Hands out work and keeps track"}
+              </span>
+            </span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onMain}
+            className="w-full text-left rounded-md px-2.5 py-2 flex gap-2.5 items-center border border-dashed border-line text-muted hover:text-text hover:border-muted"
+            title="Ctrl+M"
+          >
+            <Network className="size-4 shrink-0" />
+            <span className="text-[13px]">Open the main session</span>
+          </button>
+        )}
+      </div>
 
       <nav aria-label="Tasks" className="flex-1 min-h-0 overflow-y-auto px-2 pb-2">
         {active.length === 0 && (
@@ -97,9 +147,16 @@ export function Rail({
                   {t.mode === "terminal" && (
                     <SquareTerminal className="size-3.5 shrink-0 text-muted" aria-label="Terminal task" />
                   )}
+                  {main && t.parent === main.id && (
+                    <span title="Started by the main session" className="shrink-0 text-accent">
+                      <Network className="size-3" aria-label="Started by the main session" />
+                    </span>
+                  )}
                 </span>
                 <span className="block text-[12px] text-muted truncate">
-                  {state === "waiting"
+                  {l?.authError
+                    ? "Sign in again to carry on"
+                    : state === "waiting"
                     ? `Waiting on you: ${l?.pending.length ?? 0}`
                     : state === "running"
                       ? t.mode === "terminal"

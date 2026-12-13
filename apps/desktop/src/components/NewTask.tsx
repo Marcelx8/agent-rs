@@ -3,7 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, MessageSquareText, Plus, SquareTerminal } from "lucide-react";
 import { AGENTS, api, type Agent, type Backend, type Level, type Mode } from "../api";
 import { AGENT_INFO, statusLine } from "../agents";
-import { refreshAgents, selectTask, useApp } from "../state";
+import { refreshAgents, requestSignIn, selectTask, useApp } from "../state";
 import { folderName, LEVELS } from "../format";
 import { AgentMark } from "./AgentMark";
 import { ModelPicker } from "./ModelPicker";
@@ -113,9 +113,17 @@ export function NewTask({ onClose, onAgents }: { onClose: () => void; onAgents: 
         </div>
         {status && status.state !== "signed_in" && status.state !== "unknown" && (
           <p className="text-[12.5px] text-wait mt-2">
-            {status.state === "missing" ? `${info.label} isn't installed here. ` : `${info.label} isn't signed in yet. `}
-            <button type="button" className="underline underline-offset-2 hover:text-text" onClick={onAgents}>
-              {status.state === "missing" ? "See how to install it" : "Sign in"}
+            {status.state === "missing"
+              ? `${info.label} isn't installed here. `
+              : status.state === "rejected"
+                ? `${info.label} didn't accept the saved login. `
+                : `${info.label} isn't signed in yet. `}
+            <button
+              type="button"
+              className="underline underline-offset-2 hover:text-text"
+              onClick={() => (status.state === "rejected" ? requestSignIn(agent) : onAgents())}
+            >
+              {status.state === "missing" ? "See how to install it" : status.state === "rejected" ? "Sign in again" : "Sign in"}
             </button>
           </p>
         )}

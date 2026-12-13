@@ -161,6 +161,7 @@ async fn main() -> Result<()> {
                     AuthState::Missing => "not found",
                     AuthState::SignedOut => "signed out",
                     AuthState::SignedIn => "signed in",
+                    AuthState::Rejected => "login rejected",
                     AuthState::Unknown => "sign-in unknown",
                 };
                 any |= s.state != AuthState::Missing;
@@ -218,6 +219,7 @@ async fn run_cc(spec: LaunchSpec, paths: ClaudePaths, prompt: String, level: Lev
             SessionEvent::Message(Incoming::Assistant {
                 message,
                 parent_tool_use_id: None,
+                ..
             }) => {
                 for block in message["content"].as_array().into_iter().flatten() {
                     match block["type"].as_str() {

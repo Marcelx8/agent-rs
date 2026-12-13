@@ -39,6 +39,8 @@ export function statusLine(s: AgentStatus | undefined, checking: boolean): strin
       return "Signed out";
     case "signed_in":
       return s.account ? `Signed in, ${s.account}` : "Signed in";
+    case "rejected":
+      return "Sign in again";
     default:
       return "Installed, sign-in unknown";
   }

@@ -151,6 +151,14 @@ pub fn tool_risk(tool_name: &str, input: &Value) -> Risk {
     if READ_TOOLS.contains(&tool_name) {
         return Risk::Read;
     }
+    // agent-rs's own tools for the main session: they only look at or drive
+    // sessions in this app, and those sessions still ask for their own tools.
+    if let Some(t) = tool_name.strip_prefix("mcp__agentrs__") {
+        return match t {
+            "list_sessions" | "read_session" => Risk::Read,
+            _ => Risk::Reversible,
+        };
+    }
     if LOCAL_WRITE_TOOLS.contains(&tool_name) {
         return Risk::Reversible;
     }
@@ -246,6 +254,14 @@ mod tests {
             Risk::External
         );
         assert_eq!(tool_risk("SomethingNew", &json!({})), Risk::External);
+        assert_eq!(
+            tool_risk("mcp__agentrs__read_session", &json!({})),
+            Risk::Read
+        );
+        assert_eq!(
+            tool_risk("mcp__agentrs__send_to_session", &json!({})),
+            Risk::Reversible
+        );
     }
 
     #[test]

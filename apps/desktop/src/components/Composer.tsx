@@ -1,28 +1,96 @@
-import { useEffect, useRef, useState } from "react";
-import { CircleStop, Hand, SendHorizontal } from "lucide-react";
-import { api, type LiveState } from "../api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CircleStop, Hand, SendHorizontal, Slash } from "lucide-react";
+import { api, type LiveState, type SlashCommand } from "../api";
+import { loadCommands, requestSignIn, useApp } from "../state";
 import { Button } from "./ui";
+
+/** Commands agent-rs handles itself; Claude's own versions only work in its terminal screen. */
+const LOCAL: (SlashCommand & { local: true })[] = [
+  { name: "model", description: "Switch this session's model, e.g. /model sonnet", argumentHint: "<alias>", local: true },
+  { name: "login", description: "Sign in to Claude again, for every session", local: true },
+  { name: "clear", description: "Start a new conversation in this session", local: true },
+];
+
+type Item = SlashCommand & { local?: boolean };
 
 export function Composer({ taskId, state }: { taskId: string; state: LiveState }) {
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [menuIndex, setMenuIndex] = useState(0);
+  const [menuClosed, setMenuClosed] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const warmed = useRef(false);
+  const remote = useApp((s) => s.commands[taskId]);
   const busy = state === "running" || state === "waiting" || state === "starting";
   const live = busy || state === "idle";
 
   useEffect(() => {
     ref.current?.focus();
     setError(null);
+    setNotice(null);
+    warmed.current = false;
+    void loadCommands(taskId).catch(() => {});
   }, [taskId]);
+
+  // "/name" with no space yet opens the menu.
+  const query = /^\/([\w:.-]*)$/.exec(text)?.[1];
+  const items = useMemo<Item[]>(() => {
+    if (query === undefined) return [];
+    const own = new Set(LOCAL.map((c) => c.name));
+    const all: Item[] = [...LOCAL, ...(remote ?? []).filter((c) => !own.has(c.name))];
+    const q = query.toLowerCase();
+    return all
+      .filter((c) => c.name.toLowerCase().includes(q))
+      .sort((a, b) => Number(!a.name.toLowerCase().startsWith(q)) - Number(!b.name.toLowerCase().startsWith(q)))
+      .slice(0, 50);
+  }, [query, remote]);
+  const menuOpen = items.length > 0 && !menuClosed;
+
+  useEffect(() => {
+    setMenuIndex(0);
+    if (query === undefined) setMenuClosed(false);
+  }, [query]);
+
+  const warm = () => {
+    // Start Claude Code in the background so commands, skills and hooks are
+    // loaded before the first message, like opening a terminal tab.
+    if (warmed.current || state !== "stopped") return;
+    warmed.current = true;
+    void api.warmSession(taskId).catch(() => {});
+  };
+
+  /** Handle agent-rs's own commands. True when the text was one of them. */
+  const runLocal = async (raw: string): Promise<boolean> => {
+    const m = /^\/(model|login|clear)\b\s*([\s\S]*)$/.exec(raw.trim());
+    if (!m) return false;
+    const [, cmd, arg] = m;
+    if (cmd === "login") {
+      requestSignIn("claude");
+    } else if (cmd === "clear") {
+      await api.newConversation(taskId);
+    } else if (!arg.trim()) {
+      setNotice("Type a model after /model, such as opus, sonnet or haiku, or use the model menu above.");
+      return true;
+    } else {
+      const v = arg.trim();
+      await api.setModel(taskId, v === "default" ? null : v);
+    }
+    setText("");
+    return true;
+  };
 
   const send = async () => {
     if (!text.trim() || sending) return;
     setSending(true);
     setError(null);
+    setNotice(null);
     try {
-      await api.send(taskId, text);
-      setText("");
+      if (!(await runLocal(text))) {
+        await api.send(taskId, text);
+        setText("");
+      }
     } catch (e) {
       setError(String(e));
     } finally {
@@ -30,21 +98,83 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
     }
   };
 
+  const pick = (c: Item) => {
+    setText(`/${c.name} `);
+    setMenuClosed(true);
+    ref.current?.focus();
+  };
+
   return (
     <div className="border-t border-line bg-panel">
-      <div className="max-w-[860px] mx-auto px-6 py-3">
+      <div className="max-w-[860px] mx-auto px-6 py-3 relative">
+        {menuOpen && (
+          <div
+            role="listbox"
+            aria-label="Commands and skills"
+            className="absolute left-6 right-6 bottom-full mb-1 max-h-[300px] overflow-y-auto rounded-lg border border-line bg-panel shadow-xl py-1 z-10"
+          >
+            {items.map((c, i) => (
+              <button
+                type="button"
+                role="option"
+                aria-selected={i === menuIndex}
+                key={c.name}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  pick(c);
+                }}
+                onMouseEnter={() => setMenuIndex(i)}
+                className={`w-full text-left px-3 py-1.5 flex items-baseline gap-3 ${i === menuIndex ? "bg-raised" : ""}`}
+              >
+                <span className="font-mono text-[13px] shrink-0">
+                  /{c.name}
+                  {c.argumentHint ? <span className="text-muted"> {c.argumentHint}</span> : null}
+                </span>
+                <span className="text-[12.5px] text-muted truncate flex-1">{c.description}</span>
+                {c.local && <span className="text-[11px] text-accent shrink-0">agent-rs</span>}
+              </button>
+            ))}
+            {!remote?.length && (
+              <p className="px-3 py-1.5 text-[12px] text-muted">
+                Your commands and skills appear once Claude Code has started in this folder.
+              </p>
+            )}
+          </div>
+        )}
         <textarea
           ref={ref}
           value={text}
+          onFocus={warm}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
+            if (menuOpen) {
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                const n = items.length;
+                setMenuIndex((i) => (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
+                return;
+              }
+              if (e.key === "Tab" || (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.shiftKey)) {
+                e.preventDefault();
+                pick(items[menuIndex]);
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                setMenuClosed(true);
+                return;
+              }
+            }
             if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
               e.preventDefault();
               void send();
             }
           }}
           rows={3}
-          placeholder={busy ? "Add a follow-up. It's sent when Claude finishes this step." : "What should Claude do here?"}
+          placeholder={
+            busy ? "Add a follow-up. It's sent when Claude finishes this step." : "What should Claude do here? Type / for commands and skills."
+          }
           className="w-full resize-y min-h-[64px] max-h-[40vh] rounded-md border border-line bg-base px-3 py-2 outline-none focus:border-accent placeholder:text-muted"
         />
         <div className="flex items-center gap-2 mt-2">
@@ -52,8 +182,11 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
             <SendHorizontal />
             Send
           </Button>
-          <span className="text-[12px] text-muted">
+          <span className="text-[12px] text-muted flex items-center gap-1">
             <kbd>Ctrl</kbd> <kbd>Enter</kbd>
+            <span className="mx-1">to send,</span>
+            <Slash className="size-3" aria-hidden />
+            <span>for commands</span>
           </span>
           <span className="flex-1" />
           {busy && (
@@ -69,6 +202,7 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
             </Button>
           )}
         </div>
+        {notice && <p className="text-muted text-[13px] mt-2">{notice}</p>}
         {error && <p className="text-err text-[13px] mt-2 whitespace-pre-wrap">{error}</p>}
       </div>
     </div>

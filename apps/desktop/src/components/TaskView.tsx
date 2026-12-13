@@ -43,15 +43,27 @@ export function TaskView({ task, themeKey }: { task: Task; themeKey: string }) {
             <div className="flex-1 grid place-items-center text-center px-8">
               <div className="max-w-[420px] flex flex-col items-center">
                 <AgentMark agent={task.agent} size={40} />
-                <p className="text-[15px] font-medium mt-3 mb-1">Ready in {task.cwd}</p>
-                <p className="text-muted">
-                  {AGENT_INFO[task.agent].label} starts when you send the first message. When it wants to change something,
-                  you'll be asked here and in the Needs you list.
-                </p>
+                {task.role === "main" ? (
+                  <>
+                    <p className="text-[15px] font-medium mt-3 mb-1">Your main session</p>
+                    <p className="text-muted">
+                      Tell it what you're working on. It starts sessions in your project folders, sends them briefs, follows
+                      their progress and reports back here. Approvals still come to you.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-[15px] font-medium mt-3 mb-1">Ready in {task.cwd}</p>
+                    <p className="text-muted">
+                      {AGENT_INFO[task.agent].label} starts when you send the first message. When it wants to change something,
+                      you'll be asked here and in the Needs you list.
+                    </p>
+                  </>
+                )}
               </div>
             </div>
           ) : (
-            <Transcript entries={entries} streaming={streaming} pending={pending} active={state === "running" || state === "waiting" || state === "starting"} />
+            <Transcript taskId={task.id} entries={entries} streaming={streaming} pending={pending} active={state === "running" || state === "waiting" || state === "starting"} />
           )}
           {!task.archived && <Composer taskId={task.id} state={state} />}
         </>
@@ -122,8 +134,9 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
           <p className="flex items-center gap-3 text-[12px] text-muted mt-0.5 min-w-0 [&_svg]:size-3 [&_svg]:shrink-0">
             <span className="inline-flex items-center gap-1 min-w-0">
               <Folder />
-              <span className="truncate">{task.cwd}</span>
+              <span className="truncate">{task.role === "main" ? "Keeps its notes in NOTES.md here" : task.cwd}</span>
             </span>
+            {task.role === "main" && <span className="shrink-0 text-accent">Hands work to your other sessions</span>}
             <span className="shrink-0">{AGENT_INFO[task.agent].label}{task.backend.kind === "wsl" ? ` in ${backendLabel(task)}` : ""}</span>
             {money(task.totalCostUsd) && <span className="shrink-0">{money(task.totalCostUsd)} so far</span>}
           </p>

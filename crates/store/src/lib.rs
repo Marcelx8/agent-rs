@@ -70,6 +70,12 @@ pub struct Task {
     pub total_cost_usd: f64,
     #[serde(default)]
     pub last_result: Option<String>,
+    /// `"main"` for the main session, which delegates to the others.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// The task that started this one (the main session), if any.
+    #[serde(default)]
+    pub parent: Option<String>,
     pub created_at: u64,
     pub updated_at: u64,
 }
@@ -92,6 +98,9 @@ pub struct NewTask {
     #[serde(default)]
     pub model: Option<String>,
     pub level: Level,
+    /// The task that starts this one (the main session), if any.
+    #[serde(default)]
+    pub parent: Option<String>,
 }
 
 /// Per-agent settings.
@@ -145,6 +154,17 @@ pub struct Settings {
     pub default_level: Level,
     #[serde(default = "default_theme")]
     pub theme: String,
+    /// Claude Code uses only the saved /login: CLAUDE_CODE_OAUTH_TOKEN and
+    /// ANTHROPIC_API_KEY are not passed on to the sessions.
+    #[serde(default = "yes")]
+    pub use_login_only: bool,
+    /// Make one tiny request when the app starts, to confirm the login works.
+    #[serde(default = "yes")]
+    pub check_login_on_start: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn default_level() -> Level {
@@ -165,6 +185,8 @@ impl Default for Settings {
             default_model: None,
             default_level: Level::Ask,
             theme: default_theme(),
+            use_login_only: true,
+            check_login_on_start: true,
         }
     }
 }
@@ -278,6 +300,16 @@ impl Store {
         } else {
             new.name.trim().to_string()
         };
+        // Like terminal tabs: a second session in the same folder is "x 2".
+        let taken = |n: &str| self.tasks.iter().any(|t| !t.archived && t.name == n);
+        let name = if taken(&name) {
+            (2..)
+                .map(|i| format!("{name} {i}"))
+                .find(|n| !taken(n))
+                .unwrap_or(name)
+        } else {
+            name
+        };
         // Terminal sessions get their id up front so a restart can resume them.
         let session_id = match new.mode {
             Mode::Terminal => Some(uuid::Uuid::new_v4().to_string()),
@@ -304,6 +336,8 @@ impl Store {
             archived: false,
             total_cost_usd: 0.0,
             last_result: None,
+            role: None,
+            parent: new.parent,
             created_at: now,
             updated_at: now,
         };
@@ -391,6 +425,7 @@ mod tests {
             backend: Backend::Native,
             model: Some(" ".into()),
             level: Level::Ask,
+            parent: None,
         }
     }
 
@@ -409,6 +444,16 @@ mod tests {
         };
         let s = Store::open(dir.path()).unwrap();
         assert_eq!(s.get(&id).unwrap().session_id.as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn sessions_in_one_folder_are_numbered_like_tabs() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path()).unwrap();
+        let names: Vec<String> = (0..3)
+            .map(|_| s.create(new(Mode::Chat)).unwrap().name)
+            .collect();
+        assert_eq!(names, ["agent-rs", "agent-rs 2", "agent-rs 3"]);
     }
 
     #[test]

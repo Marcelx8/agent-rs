@@ -27,6 +27,10 @@ export interface Task {
   lastResult: string | null;
   createdAt: number;
   updatedAt: number;
+  /** "main" for the main session. */
+  role?: string | null;
+  /** The main session that started it, if any. */
+  parent?: string | null;
 }
 
 export interface Ask {
@@ -48,6 +52,7 @@ export interface Live {
   state: LiveState;
   pending: Ask[];
   error: string | null;
+  authError?: boolean;
 }
 
 export interface ProgramPaths {
@@ -59,14 +64,35 @@ export interface AgentConfig extends ProgramPaths {
   defaultModel?: string | null;
 }
 
-export type AuthState = "missing" | "signed_out" | "signed_in" | "unknown";
+export type AuthState = "missing" | "signed_out" | "signed_in" | "rejected" | "unknown";
+
+export interface LoginCheck {
+  ok: boolean;
+  at: number;
+  message: string | null;
+}
 
 export interface AgentStatus {
   agent: Agent;
   state: AuthState;
   version: string | null;
   account: string | null;
+  source?: string | null;
+  checked?: LoginCheck | null;
   detail: string | null;
+}
+
+export interface SlashCommand {
+  name: string;
+  description: string;
+  argumentHint?: string | null;
+}
+
+export interface ClaudeLoginInfo {
+  check: LoginCheck | null;
+  checking: boolean;
+  tokenVars: string[];
+  loginOnly: boolean;
 }
 
 export interface ModelOption {
@@ -81,6 +107,8 @@ export interface Settings {
   defaultBackend: Backend;
   defaultLevel: Level;
   theme: "system" | "dark" | "light";
+  useLoginOnly: boolean;
+  checkLoginOnStart: boolean;
 }
 
 /** One line of a task's log, as written by the Rust side. */
@@ -128,6 +156,12 @@ export const api = {
   ptyWrite: (taskId: string, data: string) => invoke<void>("pty_write", { taskId, data }),
   ptyResize: (taskId: string, cols: number, rows: number) => invoke<void>("pty_resize", { taskId, cols, rows }),
   ptyKill: (taskId: string) => invoke<void>("pty_kill", { taskId }),
+  warmSession: (taskId: string) => invoke<void>("warm_session", { taskId }),
+  newConversation: (taskId: string) => invoke<void>("new_conversation", { taskId }),
+  checkClaudeLogin: () => invoke<LoginCheck>("check_claude_login"),
+  claudeLoginInfo: () => invoke<ClaudeLoginInfo>("claude_login_info"),
+  taskCommands: (taskId: string) => invoke<SlashCommand[]>("task_commands", { taskId }),
+  openMainSession: () => invoke<Task>("open_main_session"),
 };
 
 export function on<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {

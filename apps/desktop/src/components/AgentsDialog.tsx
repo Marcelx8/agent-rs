@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { Blocks, ChevronDown, LogIn, LogOut, RefreshCw, SquareTerminal, X } from "lucide-react";
+import { Blocks, ChevronDown, KeyRound, LogIn, LogOut, RefreshCw, ShieldCheck, SquareTerminal, TriangleAlert, X } from "lucide-react";
 import { AGENTS, api, on, type Agent, type AgentConfig, type Backend, type Settings } from "../api";
 import { AGENT_INFO, shortVersion, statusLine } from "../agents";
-import { refreshAgents, setSettings, useApp } from "../state";
+import { checkClaudeLogin, refreshAgents, setSettings, useApp } from "../state";
+import { ago } from "../format";
 import { useXterm } from "../useXterm";
 import { AgentMark } from "./AgentMark";
 import { ModelPicker } from "./ModelPicker";
@@ -15,7 +16,18 @@ const INSTALL: Record<Agent, string> = {
 };
 
 /** Sign in to each agent, see who it's signed in as, and set its defaults. */
-export function AgentsDialog({ onClose, themeKey, focus }: { onClose: () => void; themeKey: string; focus?: Agent }) {
+export function AgentsDialog({
+  onClose,
+  themeKey,
+  focus,
+  signIn,
+}: {
+  onClose: () => void;
+  themeKey: string;
+  focus?: Agent;
+  /** Start this agent's sign-in straight away. */
+  signIn?: Agent;
+}) {
   const settings = useApp((s) => s.settings);
   const statuses = useApp((s) => s.agents);
   const checking = useApp((s) => s.checkingAgents);
@@ -23,18 +35,26 @@ export function AgentsDialog({ onClose, themeKey, focus }: { onClose: () => void
   const [wsl, setWsl] = useState(false);
   const [draft, setDraft] = useState<Settings | null>(settings);
   const [open, setOpen] = useState<Agent | null>(focus ?? null);
-  const [login, setLogin] = useState<{ agent: Agent; deviceCode: boolean } | null>(null);
+  const [login, setLogin] = useState<{ agent: Agent; deviceCode: boolean } | null>(
+    signIn ? { agent: signIn, deviceCode: false } : null,
+  );
+  const claudeLogin = useApp((s) => s.claudeLogin);
+  const [tokenVars, setTokenVars] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     api.wslAvailable().then(setWsl).catch(() => {});
+    api.claudeLoginInfo().then((i) => setTokenVars(i.tokenVars)).catch(() => {});
   }, []);
   useEffect(() => {
     void refreshAgents(backend);
   }, [backend]);
 
   if (!draft || !settings) return null;
-  const dirty = JSON.stringify(draft.agents) !== JSON.stringify(settings.agents);
+  const dirty =
+    JSON.stringify(draft.agents) !== JSON.stringify(settings.agents) ||
+    draft.useLoginOnly !== settings.useLoginOnly ||
+    draft.checkLoginOnStart !== settings.checkLoginOnStart;
 
   const setAgent = (a: Agent, patch: Partial<AgentConfig>) =>
     setDraft({ ...draft, agents: { ...draft.agents, [a]: { ...draft.agents[a], ...patch } } });
@@ -136,8 +156,8 @@ export function AgentsDialog({ onClose, themeKey, focus }: { onClose: () => void
                     tone={s.state === "signed_in" ? "plain" : "primary"}
                     onClick={() => setLogin({ agent: a, deviceCode: false })}
                   >
-                    <LogIn />
-                    {s.state === "signed_in" ? "Switch account" : "Sign in"}
+                    {s.state === "rejected" ? <KeyRound /> : <LogIn />}
+                    {s.state === "signed_in" ? "Switch account" : s.state === "rejected" ? "Sign in again" : "Sign in"}
                   </Button>
                 )}
                 <IconButton label={expanded ? "Hide settings" : "Settings"} onClick={() => setOpen(expanded ? null : a)}>
@@ -148,6 +168,14 @@ export function AgentsDialog({ onClose, themeKey, focus }: { onClose: () => void
                 <div className="px-4 pb-3 -mt-1 pl-[62px] text-[12.5px] text-muted">
                   Install it, then check again: <code className="font-mono text-text select-all">{INSTALL[a]}</code>
                 </div>
+              )}
+              {a === "claude" && s && s.state !== "missing" && (
+                <ClaudeLoginLine
+                  source={s.source ?? null}
+                  check={claudeLogin.check}
+                  checking={claudeLogin.checking}
+                  tokenVars={draft.useLoginOnly ? [] : tokenVars}
+                />
               )}
               {expanded && (
                 <div className="grid grid-cols-2 gap-3 px-4 pb-4 pl-[62px]">
@@ -178,6 +206,26 @@ export function AgentsDialog({ onClose, themeKey, focus }: { onClose: () => void
                       />
                     </Field>
                   )}
+                  {a === "claude" && (
+                    <div className="col-span-2 space-y-2 pt-1">
+                      <Check
+                        checked={draft.useLoginOnly}
+                        onChange={(v) => setDraft({ ...draft, useLoginOnly: v })}
+                        label="Always use my /login"
+                        hint={
+                          tokenVars.length
+                            ? `Ignores ${tokenVars.join(" and ")} from the app's environment, so sessions use the account you signed in with here.`
+                            : "Ignores CLAUDE_CODE_OAUTH_TOKEN and ANTHROPIC_API_KEY if they're ever set, so sessions use the account you signed in with here."
+                        }
+                      />
+                      <Check
+                        checked={draft.checkLoginOnStart}
+                        onChange={(v) => setDraft({ ...draft, checkLoginOnStart: v })}
+                        label="Check the login when agent-rs starts"
+                        hint="Sends one tiny request with Haiku, so an expired login shows up before your first task."
+                      />
+                    </div>
+                  )}
                 </div>
               )}
             </li>
@@ -205,9 +253,93 @@ export function AgentsDialog({ onClose, themeKey, focus }: { onClose: () => void
   );
 }
 
+function Check({
+  checked,
+  onChange,
+  label,
+  hint,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  label: string;
+  hint: string;
+}) {
+  return (
+    <label className="flex gap-2.5 items-start cursor-pointer">
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="mt-[3px] size-3.5 accent-[var(--c-accent)]"
+      />
+      <span>
+        <span className="block text-[13px]">{label}</span>
+        <span className="block text-[12px] text-muted">{hint}</span>
+      </span>
+    </label>
+  );
+}
+
+/** Where Claude's credentials come from, and whether Claude accepted them. */
+function ClaudeLoginLine({
+  source,
+  check,
+  checking,
+  tokenVars,
+}: {
+  source: string | null;
+  check: { ok: boolean; at: number; message: string | null } | null;
+  checking: boolean;
+  tokenVars: string[];
+}) {
+  return (
+    <div className="px-4 pb-3 -mt-1 pl-[62px] space-y-1 text-[12.5px]">
+      {source && <p className="text-muted">Uses {source.charAt(0).toLowerCase() + source.slice(1)}.</p>}
+      <div className="flex items-center gap-2">
+        {checking ? (
+          <span className="text-muted flex items-center gap-1.5">
+            <RefreshCw className="size-3.5 animate-spin" />
+            Checking with Claude
+          </span>
+        ) : check ? (
+          check.ok ? (
+            <span className="text-run flex items-center gap-1.5">
+              <ShieldCheck className="size-3.5" />
+              Claude accepted the login {ago(check.at)}
+            </span>
+          ) : (
+            <span className="text-err flex items-center gap-1.5 min-w-0">
+              <TriangleAlert className="size-3.5 shrink-0" />
+              <span className="truncate" title={check.message ?? undefined}>
+                Claude rejected the login {ago(check.at)}
+                {check.message ? `: ${check.message}` : ""}
+              </span>
+            </span>
+          )
+        ) : (
+          <span className="text-muted">Not used yet this run.</span>
+        )}
+        {!checking && (
+          <button type="button" className="text-accent hover:underline shrink-0" onClick={() => void checkClaudeLogin()}>
+            Check now
+          </button>
+        )}
+      </div>
+      {tokenVars.length > 0 && (
+        <p className="text-wait flex items-start gap-1.5">
+          <TriangleAlert className="size-3.5 shrink-0 mt-0.5" />
+          {tokenVars.join(" and ")} {tokenVars.length > 1 ? "are" : "is"} set where agent-rs started, and Claude uses it
+          before your /login. Turn on "Always use my /login" below to ignore it.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function StatePill({ state, checking }: { state?: string; checking: boolean }) {
   if (checking || !state) return <Pill>Checking</Pill>;
   if (state === "signed_in") return <Pill tone="run">Signed in</Pill>;
+  if (state === "rejected") return <Pill tone="err">Login rejected</Pill>;
   if (state === "signed_out") return <Pill tone="wait">Signed out</Pill>;
   if (state === "missing") return <Pill tone="err">Not installed</Pill>;
   return <Pill>Unknown</Pill>;

@@ -61,8 +61,9 @@ impl ChatSession {
         if let Some(dir) = &launch.cwd {
             cmd.current_dir(dir);
         }
-        // Tell Claude Code who is driving it, as the SDKs do.
-        cmd.env("CLAUDE_CODE_ENTRYPOINT", "sdk-rs");
+        // Run as from a fresh terminal: no variables from whatever Claude Code
+        // session started the app, and (by default) only the saved /login.
+        crate::env::apply(&mut cmd, crate::Agent::Claude);
         #[cfg(windows)]
         {
             // No console window flashing up for each session.

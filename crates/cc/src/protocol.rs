@@ -55,6 +55,9 @@ pub enum Incoming {
     Assistant {
         message: Value,
         parent_tool_use_id: Option<String>,
+        /// Set when the turn failed before the model answered
+        /// (e.g. `authentication_failed`, `rate_limit`).
+        error: Option<String>,
     },
     /// A user-role message from Claude Code: tool results.
     User {
@@ -76,6 +79,8 @@ pub enum Incoming {
         request_id: String,
         ok: bool,
         error: Option<String>,
+        /// The payload (for `initialize`: commands, models, account).
+        response: Value,
     },
     Result(TurnResult),
     /// Anything else (status, hooks, compaction, ...), unchanged.
@@ -104,6 +109,7 @@ pub fn classify(v: Value) -> Incoming {
         "assistant" => Incoming::Assistant {
             message: v.get("message").cloned().unwrap_or(Value::Null),
             parent_tool_use_id: s(&v, "parent_tool_use_id"),
+            error: s(&v, "error"),
         },
         "user" => Incoming::User {
             message: v.get("message").cloned().unwrap_or(Value::Null),
@@ -149,6 +155,7 @@ pub fn classify(v: Value) -> Incoming {
                 request_id: s(r, "request_id").unwrap_or_default(),
                 ok: r.get("subtype").and_then(Value::as_str) == Some("success"),
                 error: s(r, "error"),
+                response: r.get("response").cloned().unwrap_or(Value::Null),
             }
         }
         "result" => Incoming::Result(TurnResult {
@@ -162,6 +169,88 @@ pub fn classify(v: Value) -> Incoming {
         }),
         _ => Incoming::Other(v),
     }
+}
+
+/// A slash command or skill the session offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlashCommand {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub argument_hint: String,
+}
+
+/// What Claude Code reports in its answer to `initialize`: the commands and
+/// skills it loaded (user, project and plugin), its model list and which
+/// credentials it is using. No API call is made to get this.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Capabilities {
+    pub commands: Vec<SlashCommand>,
+    pub models: Vec<crate::ModelOption>,
+    /// Where the credentials come from (`tokenSource`, `apiKeySource`, ...).
+    pub account: Value,
+}
+
+/// Read an `initialize` response payload. `None` if it isn't one.
+pub fn capabilities(response: &Value) -> Option<Capabilities> {
+    let cmds = response.get("commands")?.as_array()?;
+    let commands = cmds
+        .iter()
+        .filter_map(|c| {
+            Some(SlashCommand {
+                name: s(c, "name")?,
+                description: s(c, "description").unwrap_or_default(),
+                argument_hint: s(c, "argumentHint").unwrap_or_default(),
+            })
+        })
+        .collect();
+    let models = response
+        .get("models")
+        .and_then(Value::as_array)
+        .map(|ms| {
+            ms.iter()
+                .filter_map(|m| {
+                    let value = s(m, "value")?;
+                    Some(crate::ModelOption {
+                        // "default" means: pass no --model.
+                        id: if value == "default" {
+                            String::new()
+                        } else {
+                            value
+                        },
+                        label: s(m, "displayName").unwrap_or_default(),
+                        hint: s(m, "description"),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(Capabilities {
+        commands,
+        models,
+        account: response.get("account").cloned().unwrap_or(Value::Null),
+    })
+}
+
+/// Does this failed turn mean the login was rejected or is missing?
+pub fn is_auth_failure(error: Option<&str>, text: &str) -> bool {
+    if matches!(
+        error,
+        Some("authentication_failed" | "oauth_org_not_allowed")
+    ) {
+        return true;
+    }
+    let t = text.to_ascii_lowercase();
+    t.contains("failed to authenticate")
+        || t.contains("oauth access token")
+        || t.contains("oauth token")
+        || t.contains("invalid api key")
+        || t.contains("not logged in")
+        || t.contains("please run /login")
+        || (t.contains("401") && (t.contains("auth") || t.contains("token")))
 }
 
 /// A user prompt line.
@@ -261,6 +350,30 @@ mod tests {
             Some(Incoming::Other(_))
         ));
         assert!(parse_line("not json").is_none());
+    }
+
+    #[test]
+    fn reads_initialize_and_auth_failures() {
+        let line = r#"{"type":"control_response","response":{"subtype":"success","request_id":"rs_0","response":{"commands":[{"name":"hello","description":"Say hi (project)","argumentHint":""}],"models":[{"value":"default","displayName":"Default"},{"value":"opus","displayName":"Opus","description":"Opus 5.5"}],"account":{"tokenSource":"claude.ai"}}}}"#;
+        let Some(Incoming::ControlResponse { ok, response, .. }) = parse_line(line) else {
+            panic!()
+        };
+        assert!(ok);
+        let caps = capabilities(&response).unwrap();
+        assert_eq!(caps.commands[0].name, "hello");
+        assert_eq!(caps.models[0].id, "");
+        assert_eq!(caps.models[1].id, "opus");
+        assert_eq!(caps.account["tokenSource"], "claude.ai");
+
+        let a = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Not logged in"}]},"error":"authentication_failed"}"#;
+        assert!(
+            matches!(parse_line(a), Some(Incoming::Assistant { error: Some(e), .. }) if e == "authentication_failed")
+        );
+        assert!(is_auth_failure(
+            None,
+            "Failed to authenticate. API Error: 401 OAuth access token is invalid."
+        ));
+        assert!(!is_auth_failure(None, "Done. 3 files changed."));
     }
 
     #[test]

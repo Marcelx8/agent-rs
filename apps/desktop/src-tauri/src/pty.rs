@@ -75,6 +75,7 @@ fn spawn(
     app: &AppHandle,
     core: &Core,
     key: &str,
+    agent: Agent,
     launch: &agent_cc::Launch,
     size: PtySize,
     on_exit: impl FnOnce(&AppHandle, &Core, Option<u32>, bool, Duration) + Send + 'static,
@@ -86,6 +87,9 @@ fn spawn(
     cmd.args(&launch.args);
     if let Some(d) = &launch.cwd {
         cmd.cwd(d);
+    }
+    for k in agent_cc::env::removals(agent) {
+        cmd.env_remove(k);
     }
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
@@ -207,6 +211,7 @@ pub fn pty_open(
         &app,
         &core,
         &task_id,
+        task.agent,
         &launch,
         size,
         move |app, core, code, ok, alive| {
@@ -268,7 +273,20 @@ pub fn login_open(
     let mut launch = agent_cc::launch::base(agent, &backend, settings.paths(agent), &dir)
         .map_err(|e| e.to_string())?;
     launch.args.extend(agent.login_args(device_code));
-    let generation = spawn(&app, &core, &key, &launch, size, |_, _, _, _, _| {})?;
+    let generation = spawn(
+        &app,
+        &core,
+        &key,
+        agent,
+        &launch,
+        size,
+        move |app, core, _, _, _| {
+            if agent == Agent::Claude {
+                // A new login: sessions started with the old token must restart.
+                crate::chat::after_claude_login(app, core);
+            }
+        },
+    )?;
     Ok(json!({ "attached": false, "replay": "", "generation": generation }))
 }
 

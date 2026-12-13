@@ -3,6 +3,8 @@
 //! answered in one place.
 
 mod chat;
+mod claude;
+mod mcp;
 mod pty;
 
 use agent_cc::{Agent, AgentStatus, Backend, Mode, ModelOption, ProgramPaths};
@@ -30,6 +32,10 @@ pub struct Core {
     pub ptys: Mutex<HashMap<String, pty::PtyRun>>,
     /// What each task is doing right now, for the task list.
     pub live: Mutex<HashMap<String, Live>>,
+    /// Claude's login and what its sessions offer, as seen this run.
+    pub claude: Mutex<claude::ClaudeInfo>,
+    /// The local tools server the main session uses.
+    pub mcp: Mutex<Option<mcp::McpInfo>>,
 }
 
 /// Runtime state of a task, sent to the UI as `task-live`.
@@ -41,6 +47,8 @@ pub struct Live {
     pub state: String,
     pub pending: Vec<Value>,
     pub error: Option<String>,
+    /// Claude rejected the login in this task's last turn.
+    pub auth_error: bool,
 }
 
 type CoreState<'a> = State<'a, Arc<Core>>;
@@ -221,6 +229,7 @@ fn get_settings(core: CoreState<'_>) -> Settings {
 
 #[tauri::command]
 fn save_settings(core: CoreState<'_>, settings: Settings) -> Result<(), String> {
+    agent_cc::env::set_login_only(settings.use_login_only);
     core.store
         .lock()
         .unwrap()
@@ -293,7 +302,17 @@ async fn agent_statuses(core: CoreState<'_>, backend: Backend) -> Result<Vec<Age
     });
     let [a, b, c] = checks;
     let (a, b, c) = tokio::join!(a, b, c);
-    Ok(vec![a, b, c])
+    let mut out = vec![a, b, c];
+    // `auth status` only reads the saved login; a real request this run
+    // tells whether Claude still accepts it.
+    let check = core.claude.lock().unwrap().check.clone();
+    if let (Some(check), Some(s)) = (check, out.iter_mut().find(|s| s.agent == Agent::Claude)) {
+        if !check.ok && s.state != agent_cc::AuthState::Missing {
+            s.state = agent_cc::AuthState::Rejected;
+        }
+        s.checked = Some(check);
+    }
+    Ok(out)
 }
 
 /// The models an agent offers on a backend.
@@ -303,6 +322,13 @@ async fn list_models(
     agent: Agent,
     backend: Backend,
 ) -> Result<Vec<ModelOption>, String> {
+    if agent == Agent::Claude {
+        // The CLI's own list, from the newest session's handshake.
+        let seen = core.claude.lock().unwrap().models.clone();
+        if !seen.is_empty() {
+            return Ok(seen);
+        }
+    }
     let paths = core.settings().paths(agent).clone();
     Ok(agent_cc::list_models(agent, &backend, &paths).await)
 }
@@ -375,12 +401,28 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let store = Store::open(dir)?;
+            let settings = store.settings().clone();
+            agent_cc::env::set_login_only(settings.use_login_only);
+            let mcp = match mcp::start(app.handle()) {
+                Ok(m) => Some(m),
+                Err(e) => {
+                    eprintln!("main session tools didn't start: {e}");
+                    None
+                }
+            };
             app.manage(Arc::new(Core {
                 store: Mutex::new(store),
                 chats: Mutex::new(HashMap::new()),
                 ptys: Mutex::new(HashMap::new()),
                 live: Mutex::new(HashMap::new()),
+                claude: Mutex::new(claude::ClaudeInfo::default()),
+                mcp: Mutex::new(mcp),
             }));
+            if settings.check_login_on_start {
+                // Use the saved /login once, so a stale token shows up as
+                // "Sign in again" before the first task fails on it.
+                claude::recheck(app.handle());
+            }
             eprintln!("agent-rs desktop, build {BUILD}");
             Ok(())
         })
@@ -408,6 +450,12 @@ pub fn run() {
             chat::respond_permission,
             chat::interrupt_task,
             chat::stop_task,
+            chat::warm_session,
+            chat::new_conversation,
+            claude::check_claude_login,
+            claude::claude_login_info,
+            claude::task_commands,
+            mcp::open_main_session,
             pty::pty_open,
             pty::pty_write,
             pty::pty_resize,

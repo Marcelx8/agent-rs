@@ -39,6 +39,10 @@ export function toolSummary(tool: string, input: Record<string, any>): string {
     case "Task":
     case "Agent":
       return i.description ?? i.prompt ?? "";
+    case "mcp__agentrs__start_session":
+      return [i.folder, i.brief].filter(Boolean).join(": ");
+    case "mcp__agentrs__send_to_session":
+      return i.message ?? "";
     case "TodoWrite":
       return `${(i.todos ?? []).length} items`;
     default: {
@@ -48,7 +52,16 @@ export function toolSummary(tool: string, input: Record<string, any>): string {
   }
 }
 
+const OWN_TOOLS: Record<string, string> = {
+  list_sessions: "Looked at sessions",
+  start_session: "Started a session",
+  send_to_session: "Sent to a session",
+  read_session: "Read a session",
+  stop_session: "Interrupted a session",
+};
+
 export function toolTitle(tool: string): string {
+  if (tool.startsWith("mcp__agentrs__")) return OWN_TOOLS[tool.slice(14)] ?? tool.slice(14);
   if (tool.startsWith("mcp__")) {
     const [, server, name] = tool.split("__");
     return `${name ?? tool} (${server})`;

@@ -7,14 +7,15 @@
 //! - [`job`] makes child processes die with the app on Windows.
 
 pub mod agent;
+pub mod env;
 pub mod job;
 pub mod launch;
 pub mod protocol;
 pub mod session;
 
-pub use agent::{Agent, AgentStatus, AuthState, ModelOption};
+pub use agent::{Agent, AgentStatus, AuthState, LoginCheck, ModelOption};
 pub use launch::{Backend, ClaudePaths, Launch, LaunchSpec, Mode, ProgramPaths};
-pub use protocol::{Incoming, PermissionRequest, TurnResult};
+pub use protocol::{Capabilities, Incoming, PermissionRequest, SlashCommand, TurnResult};
 pub use session::{ChatSession, SessionError, SessionEvent};
 
 fn home_dir() -> std::path::PathBuf {
@@ -32,7 +33,12 @@ pub struct Captured {
     pub stderr: String,
 }
 
-async fn capture(launch: &Launch, extra: &[String], secs: u64) -> Result<Captured, String> {
+async fn capture(
+    agent: Agent,
+    launch: &Launch,
+    extra: &[String],
+    secs: u64,
+) -> Result<Captured, String> {
     let mut cmd = tokio::process::Command::new(&launch.program);
     cmd.args(&launch.args)
         .args(extra)
@@ -41,6 +47,7 @@ async fn capture(launch: &Launch, extra: &[String], secs: u64) -> Result<Capture
     if let Some(d) = &launch.cwd {
         cmd.current_dir(d);
     }
+    env::apply(&mut cmd, agent);
     // Keep the CLIs from opening pagers or colouring output we parse.
     cmd.env("NO_COLOR", "1").env("TERM", "dumb");
     #[cfg(windows)]
@@ -71,7 +78,7 @@ pub async fn run_agent(
         Backend::Wsl { .. } => "~".into(),
     };
     let launch = launch::base(agent, backend, paths, &dir).map_err(|e| e.to_string())?;
-    capture(&launch, args, secs).await
+    capture(agent, &launch, args, secs).await
 }
 
 /// What `<agent> --version` says for a backend, or why it couldn't run.
@@ -101,6 +108,8 @@ pub async fn probe_status(agent: Agent, backend: &Backend, paths: &ProgramPaths)
         state: AuthState::Missing,
         version: None,
         account: None,
+        source: None,
+        checked: None,
         detail: None,
     };
     match probe_version(agent, backend, paths).await {
@@ -121,7 +130,10 @@ pub async fn probe_status(agent: Agent, backend: &Backend, paths: &ProgramPaths)
             )
             .await
             {
-                Ok(out) => agent::parse_claude_auth(&out.stdout),
+                Ok(out) => {
+                    status.source = agent::parse_claude_source(&out.stdout);
+                    agent::parse_claude_auth(&out.stdout)
+                }
                 Err(e) => {
                     status.detail = Some(e);
                     (AuthState::Unknown, None)
@@ -197,7 +209,7 @@ async fn gemini_auth_facts(backend: &Backend) -> Result<String, String> {
                 args,
                 cwd: None,
             };
-            Ok(capture(&l, &[], 30).await?.stdout)
+            Ok(capture(Agent::Gemini, &l, &[], 30).await?.stdout)
         }
     }
 }
@@ -214,5 +226,52 @@ pub async fn list_models(
     match run_agent(agent, backend, paths, &args, 30).await {
         Ok(out) if out.success => agent.parse_models(&out.stdout),
         _ => agent.fallback_models(),
+    }
+}
+
+/// Use Claude Code's login for real: one tiny request on the smallest model,
+/// no tools, no MCP servers, not saved as a session. `claude auth status`
+/// only reads the saved login; this is how an expired or revoked token shows.
+pub async fn check_claude_login(backend: &Backend, paths: &ProgramPaths) -> LoginCheck {
+    let args: Vec<String> = [
+        "-p",
+        "Reply with the single word OK.",
+        "--model",
+        "haiku",
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        "--output-format",
+        "json",
+    ]
+    .map(String::from)
+    .to_vec();
+    let at = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+    };
+    match run_agent(Agent::Claude, backend, paths, &args, 90).await {
+        Ok(out) => {
+            let v: serde_json::Value =
+                serde_json::from_str(out.stdout.trim()).unwrap_or(serde_json::Value::Null);
+            let is_error = v["is_error"].as_bool().unwrap_or(!out.success);
+            let text = v["result"]
+                .as_str()
+                .map(String::from)
+                .unwrap_or_else(|| format!("{} {}", out.stdout.trim(), out.stderr.trim()));
+            LoginCheck {
+                ok: !is_error,
+                at: at(),
+                message: is_error.then(|| text.trim().chars().take(300).collect()),
+            }
+        }
+        Err(e) => LoginCheck {
+            ok: false,
+            at: at(),
+            message: Some(e),
+        },
     }
 }

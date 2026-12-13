@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { boot, getState, selectTask, useApp } from "./state";
+import { boot, getState, requestSignIn, selectTask, useApp } from "./state";
 import { Rail } from "./components/Rail";
 import { TaskView } from "./components/TaskView";
 import { NewTask } from "./components/NewTask";
@@ -7,16 +7,19 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { AgentsDialog } from "./components/AgentsDialog";
 import { AgentMark } from "./components/AgentMark";
 import { Button, Dialog } from "./components/ui";
-import { AGENTS } from "./api";
+import { AGENTS, api } from "./api";
 import { AGENT_INFO, statusLine } from "./agents";
-import { Keyboard, Plus } from "lucide-react";
+import { Keyboard, Network, Plus } from "lucide-react";
 
 type DialogName = "new" | "settings" | "agents" | "shortcuts";
 
 const SHORTCUTS: [string[], string][] = [
-  [["Ctrl", "N"], "Start a new task"],
+  [["Ctrl", "T"], "New Claude session in the folder you used last"],
+  [["Ctrl", "N"], "Start a new task, choosing folder and agent"],
+  [["Ctrl", "M"], "Open the main session"],
   [["Ctrl", "1"], "Switch to a task by its place in the list, 1 to 9"],
   [["Ctrl", "Enter"], "Send a message in a chat task"],
+  [["/"], "Commands and skills, at the start of a message"],
   [["Esc"], "Close a dialog or menu"],
   [["Ctrl", "/"], "Show these shortcuts"],
 ];
@@ -46,6 +49,13 @@ export default function App() {
   const statuses = useApp((s) => s.agents);
   const checking = useApp((s) => s.checkingAgents);
   const [bootError, setBootError] = useState<string | null>(null);
+  const signIn = useApp((s) => s.signIn);
+  const [quickError, setQuickError] = useState<string | null>(null);
+
+  // "Sign in again" anywhere opens the Agents dialog on Claude's sign-in.
+  useEffect(() => {
+    if (signIn) setDialog("agents");
+  }, [signIn]);
 
   useEffect(() => {
     boot().catch((e) => setBootError(String(e)));
@@ -59,7 +69,13 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey)) return;
-      if (e.key.toLowerCase() === "n") {
+      if (e.key.toLowerCase() === "t") {
+        e.preventDefault();
+        void quickSession();
+      } else if (e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        void openMain();
+      } else if (e.key.toLowerCase() === "n") {
         e.preventDefault();
         setDialog("new");
       } else if (e.key === "/") {
@@ -77,6 +93,42 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [order]);
 
+  /** Like a new terminal tab: a Claude chat in the last folder, no questions. */
+  async function quickSession() {
+    const st = getState();
+    const recent = Object.values(st.tasks)
+      .filter((t) => !t.archived && t.role !== "main" && t.backend.kind === (st.settings?.defaultBackend.kind ?? "native"))
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (!recent || !st.settings) {
+      setDialog("new");
+      return;
+    }
+    setQuickError(null);
+    try {
+      const t = await api.createTask({
+        name: "",
+        cwd: recent.cwd,
+        agent: "claude",
+        mode: "chat",
+        backend: recent.backend,
+        model: st.settings.agents.claude?.defaultModel ?? null,
+        level: st.settings.defaultLevel,
+      });
+      await selectTask(t.id);
+    } catch (e) {
+      setQuickError(String(e));
+    }
+  }
+
+  async function openMain() {
+    try {
+      const t = await api.openMainSession();
+      await selectTask(t.id);
+    } catch (e) {
+      setQuickError(String(e));
+    }
+  }
+
   const task = selected ? tasks[selected] : undefined;
 
   if (bootError) return <p className="p-6 text-err">agent-rs couldn't start: {bootError}</p>;
@@ -89,6 +141,7 @@ export default function App() {
         onSettings={() => setDialog("settings")}
         onAgents={() => setDialog("agents")}
         onShortcuts={() => setDialog("shortcuts")}
+        onMain={openMain}
       />
       {task ? (
         <TaskView key={task.id} task={task} themeKey={theme} />
@@ -107,14 +160,18 @@ export default function App() {
                   <button
                     key={a}
                     type="button"
-                    onClick={() => setDialog("agents")}
+                    onClick={() => (st?.state === "rejected" ? requestSignIn(a) : setDialog("agents"))}
                     className="text-left rounded-lg border border-line bg-panel px-3 py-3 hover:border-muted transition-colors"
                   >
                     <AgentMark agent={a} size={34} off={st?.state === "missing"} />
                     <span className="block font-medium mt-2.5 leading-tight">{AGENT_INFO[a].label}</span>
                     <span
                       className={`block text-[12px] truncate ${
-                        st?.state === "signed_in" ? "text-run" : st?.state === "missing" ? "text-err" : "text-muted"
+                        st?.state === "signed_in"
+                          ? "text-run"
+                          : st?.state === "missing" || st?.state === "rejected"
+                            ? "text-err"
+                            : "text-muted"
                       }`}
                     >
                       {statusLine(st, checking)}
@@ -128,6 +185,10 @@ export default function App() {
                 <Plus />
                 New task
               </Button>
+              <Button tone="plain" onClick={openMain}>
+                <Network />
+                Open main session
+              </Button>
               <Button tone="quiet" onClick={() => setDialog("shortcuts")}>
                 <Keyboard />
                 Shortcuts
@@ -138,7 +199,25 @@ export default function App() {
       )}
       {dialog === "new" && <NewTask onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} />}
       {dialog === "settings" && <SettingsDialog onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} />}
-      {dialog === "agents" && <AgentsDialog onClose={() => setDialog(null)} themeKey={theme} />}
+      {dialog === "agents" && (
+        <AgentsDialog
+          onClose={() => {
+            setDialog(null);
+            requestSignIn(null);
+          }}
+          themeKey={theme}
+          focus={signIn ?? undefined}
+          signIn={signIn ?? undefined}
+        />
+      )}
+      {quickError && (
+        <div role="alert" className="fixed bottom-4 right-4 max-w-[420px] rounded-md border border-err/40 bg-panel px-3 py-2 text-[13px] text-err shadow-lg">
+          {quickError}
+          <button type="button" className="ml-3 text-muted hover:text-text" onClick={() => setQuickError(null)}>
+            Close
+          </button>
+        </div>
+      )}
       {dialog === "shortcuts" && (
         <Dialog title="Keyboard shortcuts" icon={<Keyboard />} onClose={() => setDialog(null)}>
           <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-2.5 items-center">

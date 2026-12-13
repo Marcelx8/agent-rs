@@ -244,8 +244,23 @@ pub enum AuthState {
     Missing,
     SignedOut,
     SignedIn,
+    /// A login is saved, but Claude rejected it the last time it was used
+    /// (expired or revoked token). Signing in again fixes it.
+    Rejected,
     /// Installed, but we couldn't tell whether it's signed in.
     Unknown,
+}
+
+/// The result of actually using the login (a real request), not just
+/// finding it on disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoginCheck {
+    pub ok: bool,
+    /// Milliseconds since the Unix epoch.
+    pub at: u64,
+    #[serde(default)]
+    pub message: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -258,9 +273,39 @@ pub struct AgentStatus {
     /// Who it's signed in as, or how ("ChatGPT", "API key").
     #[serde(default)]
     pub account: Option<String>,
+    /// Which credentials the CLI uses: the saved /login, or a variable.
+    #[serde(default)]
+    pub source: Option<String>,
+    /// The last real use of the login, when there was one this run.
+    #[serde(default)]
+    pub checked: Option<LoginCheck>,
     /// Why it's missing or unknown.
     #[serde(default)]
     pub detail: Option<String>,
+}
+
+/// `claude auth status --json`, with where the credentials come from.
+pub fn parse_claude_source(out: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(out.trim()).ok()?;
+    if v["loggedIn"].as_bool() != Some(true) {
+        return None;
+    }
+    let dir = v["configDirectory"].as_str();
+    Some(match v["authMethod"].as_str().unwrap_or("") {
+        "claude.ai" | "claudeai" | "oauth" => match dir {
+            Some(d) => format!("Your /login, saved in {d}"),
+            None => "Your /login".into(),
+        },
+        "oauth_token" => "CLAUDE_CODE_OAUTH_TOKEN from your environment".into(),
+        "api_key" => match v["apiKeySource"].as_str() {
+            Some("/login managed key") | None => "API key from your /login".into(),
+            Some(src) if src.chars().all(|c| c.is_ascii_uppercase() || c == '_') => {
+                format!("{src} from your environment")
+            }
+            Some(src) => format!("API key ({src})"),
+        },
+        other => other.replace(['_', '-'], " "),
+    })
 }
 
 /// `claude auth status --json`.
@@ -372,6 +417,21 @@ mod tests {
 
     #[test]
     fn claude_auth_status() {
+        assert_eq!(
+            parse_claude_source(r#"{"loggedIn":true,"authMethod":"oauth_token"}"#).as_deref(),
+            Some("CLAUDE_CODE_OAUTH_TOKEN from your environment")
+        );
+        assert_eq!(
+            parse_claude_source(r#"{"loggedIn":true,"authMethod":"claude.ai","configDirectory":"C:\\Users\\m\\.claude"}"#).as_deref(),
+            Some("Your /login, saved in C:\\Users\\m\\.claude")
+        );
+        assert_eq!(
+            parse_claude_source(
+                r#"{"loggedIn":true,"authMethod":"api_key","apiKeySource":"ANTHROPIC_API_KEY"}"#
+            )
+            .as_deref(),
+            Some("ANTHROPIC_API_KEY from your environment")
+        );
         let (s, who) = parse_claude_auth(r#"{"loggedIn":false,"authMethod":"none"}"#);
         assert_eq!((s, who), (AuthState::SignedOut, None));
         let (s, who) =

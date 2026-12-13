@@ -17,6 +17,9 @@ See [docs/PLAN.md](docs/PLAN.md) for the design and milestones, and [CLAUDE.md](
 - **Terminal tasks (any agent):** the agent's own screen, with its own approval prompts.
 - **Models:** pick one per task when you create it, change it later from the task header (it applies from the next start and the conversation carries on), and set a default per agent in Agents.
 - Sessions are resumed when you reopen the app.
+- **Main session (Ctrl+M):** one Claude session that hands work to the others, watches them and keeps notes. Ask it "start a session in C:\code\shop and fix the failing test" and it starts and follows that session. Approvals still come to you.
+- **Quick session (Ctrl+T):** a new Claude chat in the folder you used last, like a new terminal tab.
+- **Your Claude Code setup applies:** your `/login`, settings, skills, slash commands (type `/`), hooks and MCP servers, as in a terminal.
 
 ### Agents and sign-in
 
@@ -29,6 +32,8 @@ Open **Agents** (bottom of the sidebar) to see which CLIs are installed and sign
 | Gemini CLI | `npm install -g @google/gemini-cli` | Opens `gemini` in an empty folder; choose Sign in with Google, then `/quit` |
 
 Install commands are shown in the app but never run by it.
+
+**If Claude says the login is invalid (401):** click **Sign in again** on the card, or run `claude auth login` in a fresh PowerShell window and press **Check now** in Agents. agent-rs checks the login on start and ignores `ANTHROPIC_API_KEY` and similar variables unless you turn off "Always use my /login" in Agents.
 
 Limits: chat mode with in-app approvals is Claude Code only, because it's the only CLI with a permission hook the app can answer. Codex can't be started with a chosen session id, so a Codex task resumes the latest Codex conversation in its folder; two Codex tasks in one folder can pick up each other's conversation.
 
@@ -54,7 +59,7 @@ cargo run -p agent-cli -- cc "say hi"     # one Claude Code chat session in this
 
 **WSL:** in Agents, switch to WSL to see and sign in to the CLIs installed there; in the new-task form pick WSL and give a Linux path (`/home/you/project`) or a `\\wsl$\Ubuntu\...` path. Agents are started through a login shell. If one is installed with nvm and isn't found, open its row in Agents and give its full path (for example `/home/you/.nvm/versions/node/v22.0.0/bin/codex`).
 
-Shortcuts: Ctrl+N new task, Ctrl+1 to 9 switch task, Ctrl+Enter send, Ctrl+/ list them.
+Shortcuts: Ctrl+N new task, Ctrl+T quick session, Ctrl+M main session, Ctrl+1 to 9 switch task, Ctrl+Enter send, Ctrl+/ list them.
 
 Tasks, settings and logs live in `%APPDATA%\dev.marcel.agent-rs`.
 

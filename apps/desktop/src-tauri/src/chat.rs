@@ -54,18 +54,26 @@ fn pending_list(core: &Core, task_id: &str) -> Vec<Value> {
 
 /// Start the task's session if it isn't running. Resumes the Claude Code
 /// session when the task has one.
-fn ensure_session(app: &AppHandle, core: &Arc<Core>, task_id: &str) -> Result<ChatSession, String> {
+pub fn ensure_session(
+    app: &AppHandle,
+    core: &Arc<Core>,
+    task_id: &str,
+) -> Result<ChatSession, String> {
     if let Some(run) = core.chats.lock().unwrap().get(task_id) {
         return Ok(run.session.clone());
     }
     let task = core.task(task_id)?;
     let settings = core.settings();
     let spec = spec_for(&task, Mode::Chat, task.session_id.clone(), None);
-    let launch =
+    let mut launch =
         agent_cc::launch::build(&spec, settings.paths(task.agent)).map_err(|e| e.to_string())?;
+    if task.role.as_deref() == Some("main") {
+        launch.args.extend(crate::mcp::main_args(app, core)?);
+    }
     core.set_live(app, task_id, |l| {
         l.state = "starting".into();
         l.error = None;
+        l.auth_error = false;
     });
     let (session, events) = ChatSession::spawn(&launch).map_err(|e| e.to_string())?;
     let generation = GENERATION.fetch_add(1, Ordering::Relaxed);
@@ -122,12 +130,17 @@ async fn pump(
             SessionEvent::Message(Incoming::Assistant {
                 message,
                 parent_tool_use_id,
+                error,
             }) => {
+                let text = message_text(&message);
                 core.record(
                     &app,
                     &task_id,
-                    json!({ "kind": "assistant", "message": message, "parent": parent_tool_use_id }),
+                    json!({ "kind": "assistant", "message": message, "parent": parent_tool_use_id, "error": error }),
                 );
+                if error.is_some() && agent_cc::protocol::is_auth_failure(error.as_deref(), &text) {
+                    auth_failed(&app, &core, &task_id, &text);
+                }
             }
             SessionEvent::Message(Incoming::User {
                 message,
@@ -150,6 +163,22 @@ async fn pump(
                 refresh_live(&app, &core, &task_id, None);
             }
             SessionEvent::Message(Incoming::Result(r)) => {
+                let text = r.result.clone().unwrap_or_default();
+                let auth = r.is_error && agent_cc::protocol::is_auth_failure(None, &text);
+                if auth {
+                    // Usually already reported by the assistant line; harmless twice.
+                    let already = core
+                        .live
+                        .lock()
+                        .unwrap()
+                        .get(&task_id)
+                        .is_some_and(|l| l.auth_error);
+                    if !already {
+                        auth_failed(&app, &core, &task_id, &text);
+                    }
+                } else if !r.is_error {
+                    crate::claude::login_worked(&app, &core);
+                }
                 core.update_task(&app, &task_id, true, |t| {
                     t.total_cost_usd += r.total_cost_usd.unwrap_or(0.0);
                     if let Some(text) = &r.result {
@@ -166,11 +195,19 @@ async fn pump(
                     &task_id,
                     Some(if r.is_error { "error" } else { "idle" }),
                 );
+                crate::mcp::report_to_main(&app, &core, &task_id, &r);
             }
             SessionEvent::Message(Incoming::ControlResponse {
                 ok: false, error, ..
             }) => {
                 core.record(&app, &task_id, json!({ "kind": "notice", "text": error.unwrap_or_else(|| "A control request failed.".into()) }));
+            }
+            SessionEvent::Message(Incoming::ControlResponse {
+                ok: true, response, ..
+            }) => {
+                if let Some(caps) = agent_cc::protocol::capabilities(&response) {
+                    crate::claude::got_capabilities(&app, &core, &task_id, caps);
+                }
             }
             SessionEvent::Message(_) => {}
             SessionEvent::Stderr { line } => {
@@ -290,10 +327,12 @@ fn on_permission(app: &AppHandle, core: &Arc<Core>, task_id: &str, req: Permissi
         task_id,
         json!({ "kind": "ask", "ask": p.to_json(task_id) }),
     );
+    let (tool, input) = (p.request.tool_name.clone(), p.request.input.clone());
     if let Some(run) = core.chats.lock().unwrap().get_mut(task_id) {
         run.pending.insert(p.request.request_id.clone(), p);
     }
     refresh_live(app, core, task_id, None);
+    crate::mcp::ask_to_main(app, core, task_id, &tool, &input);
     // Flash the taskbar so a waiting task is noticed from another window.
     if let Some(w) = app.get_webview_window("main") {
         if !w.is_focused().unwrap_or(true) {
@@ -331,11 +370,138 @@ pub async fn send_message(
         return Err("Type a message first.".into());
     }
     let core = core.inner().clone();
-    let session = ensure_session(&app, &core, &task_id)?;
-    core.record(&app, &task_id, json!({ "kind": "prompt", "text": text }));
-    session.send_prompt(&text).map_err(|e| e.to_string())?;
-    core.update_task(&app, &task_id, true, |_| {});
-    refresh_live(&app, &core, &task_id, Some("running"));
+    send_text(
+        &app,
+        &core,
+        &task_id,
+        &text,
+        json!({ "kind": "prompt", "text": text }),
+    )
+}
+
+/// Send `text` as the next user message of a chat task, starting or resuming
+/// its session if needed. `entry` is what the log shows for it.
+pub fn send_text(
+    app: &AppHandle,
+    core: &Arc<Core>,
+    task_id: &str,
+    text: &str,
+    entry: Value,
+) -> Result<(), String> {
+    let session = ensure_session(app, core, task_id)?;
+    core.record(app, task_id, entry);
+    session.send_prompt(text).map_err(|e| e.to_string())?;
+    core.update_task(app, task_id, true, |_| {});
+    core.set_live(app, task_id, |l| l.auth_error = false);
+    refresh_live(app, core, task_id, Some("running"));
+    Ok(())
+}
+
+/// The plain text of an assistant message.
+pub fn message_text(message: &Value) -> String {
+    message["content"]
+        .as_array()
+        .map(|blocks| {
+            blocks
+                .iter()
+                .filter_map(|b| b["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default()
+}
+
+fn auth_failed(app: &AppHandle, core: &Arc<Core>, task_id: &str, text: &str) {
+    core.record(app, task_id, json!({ "kind": "auth_error", "text": text }));
+    core.set_live(app, task_id, |l| l.auth_error = true);
+    crate::claude::login_rejected(app, core, text);
+}
+
+/// After a new Claude sign-in: sessions started with the old token can't
+/// use the new one, so end the ones that aren't mid-turn. Their next message
+/// resumes the same conversation with the new login.
+pub fn after_claude_login(app: &AppHandle, core: &Core) {
+    let idle: Vec<(String, ChatSession)> = {
+        let live = core.live.lock().unwrap();
+        let mut chats = core.chats.lock().unwrap();
+        let ids: Vec<String> = chats
+            .iter()
+            .filter(|(id, run)| {
+                run.pending.is_empty()
+                    && !live
+                        .get(*id)
+                        .is_some_and(|l| l.state == "running" || l.state == "starting")
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        ids.into_iter()
+            .filter_map(|id| chats.remove(&id).map(|r| (id, r.session)))
+            .collect()
+    };
+    for (id, s) in idle {
+        tauri::async_runtime::spawn(async move { s.kill().await });
+        core.set_live(app, &id, |l| {
+            l.state = "stopped".into();
+            l.auth_error = false;
+            l.error = None;
+        });
+    }
+    crate::claude::recheck(app);
+}
+
+/// Start the task's session without sending anything, so its commands,
+/// skills and models are known before the first message.
+#[tauri::command]
+pub async fn warm_session(
+    app: AppHandle,
+    core: CoreState<'_>,
+    task_id: String,
+) -> Result<(), String> {
+    let core = core.inner().clone();
+    let task = core.task(&task_id)?;
+    if task.mode != Mode::Chat || task.archived {
+        return Ok(());
+    }
+    ensure_session(&app, &core, &task_id)?;
+    let starting = core
+        .live
+        .lock()
+        .unwrap()
+        .get(&task_id)
+        .is_some_and(|l| l.state == "starting");
+    if starting {
+        core.set_live(&app, &task_id, |l| l.state = "idle".into());
+    }
+    Ok(())
+}
+
+/// Start a fresh conversation in the same task (like /clear).
+#[tauri::command]
+pub async fn new_conversation(
+    app: AppHandle,
+    core: CoreState<'_>,
+    task_id: String,
+) -> Result<(), String> {
+    let core = core.inner().clone();
+    let run = core.chats.lock().unwrap().remove(&task_id);
+    if let Some(run) = run {
+        if !run.pending.is_empty() {
+            core.chats.lock().unwrap().insert(task_id, run);
+            return Err("Answer the waiting question first.".into());
+        }
+        run.session.kill().await;
+    }
+    core.update_task(&app, &task_id, false, |t| t.session_id = None);
+    core.record(
+        &app,
+        &task_id,
+        json!({ "kind": "notice", "text": "Started a new conversation. The next message begins fresh." }),
+    );
+    core.set_live(&app, &task_id, |l| {
+        l.state = "idle".into();
+        l.error = None;
+        l.auth_error = false;
+    });
     Ok(())
 }
 
