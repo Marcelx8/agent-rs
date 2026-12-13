@@ -24,3 +24,34 @@ export const canPreview = (path: string) => PREVIEWABLE.test(path);
 export function localModelName(id: string) {
   return id.split(/[\\/]/).pop()!.replace(/\.gguf$/i, "");
 }
+
+/** A reply split into what the app shows and the lines meant for it: a leading `react: 👍` and a trailing `learn: …`. */
+export function parseReply(text: string, streaming = false): { body: string; react: string | null; learn: string | null } {
+  let lines = text.split("\n");
+  while (lines.length && !lines[0].trim()) lines = lines.slice(1);
+  let react: string | null = null;
+  const first = lines[0]?.trim() ?? "";
+  if (first.startsWith("react:")) {
+    react = first.slice(6).trim().slice(0, 8) || null;
+    lines = lines.slice(1);
+  } else if (streaming && lines.length === 1 && first && "react:".startsWith(first)) {
+    // Still streaming the reaction line.
+    return { body: "", react: null, learn: null };
+  }
+  while (lines.length && !lines[lines.length - 1].trim()) lines = lines.slice(0, -1);
+  let learn: string | null = null;
+  const last = lines[lines.length - 1]?.trim() ?? "";
+  if (last.startsWith("learn:")) {
+    learn = last.slice(6).trim() || null;
+    lines = lines.slice(0, -1);
+  }
+  return { body: lines.join("\n").trim(), react, learn };
+}
+
+/** The reactions you can put on a reply, and what each tells the session. */
+export const REACTIONS = [
+  { emoji: "👍", label: "Yes, go ahead", short: "Go ahead" },
+  { emoji: "🙏", label: "Thanks (goes with your next message)", short: "Thanks" },
+  { emoji: "👎", label: "Not this: try another way", short: "Not this" },
+  { emoji: "❓", label: "Explain that more plainly", short: "Explain" },
+] as const;

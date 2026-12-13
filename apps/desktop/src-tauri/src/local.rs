@@ -225,6 +225,12 @@ pub fn history(events: &[Value]) -> Vec<Value> {
     for e in &events[from..] {
         match e["kind"].as_str().unwrap_or("") {
             "prompt" | "update" => {
+                // `sent` is what actually went out when it differs (a 🙏 rode along).
+                if let Some(t) = e["sent"].as_str().or(e["text"].as_str()) {
+                    out.push(json!({ "role": "user", "content": t }));
+                }
+            }
+            "reaction" if e["sent"] == true => {
                 if let Some(t) = e["text"].as_str() {
                     out.push(json!({ "role": "user", "content": t }));
                 }
@@ -540,10 +546,11 @@ async fn turn(
             .unwrap()
             .read_events(task_id, 4000)
             .map_err(|e| e.to_string())?;
+        let style = crate::style::prompt(&core.settings());
         let system = if main {
-            MAIN_PROMPT.to_string()
+            format!("{MAIN_PROMPT}\n\n{style}")
         } else {
-            format!("{SESSION_PROMPT}{}", task.cwd.display())
+            format!("{SESSION_PROMPT}{}\n\n{style}", task.cwd.display())
         };
         let mut messages = vec![json!({ "role": "system", "content": system })];
         messages.extend(history(&events));
@@ -639,7 +646,7 @@ async fn turn(
         num_turns: Some(rounds as u64),
     };
     core.update_task(app, task_id, true, |t| {
-        t.last_result = Some(last_text.chars().take(280).collect());
+        t.last_result = Some(crate::style::clean(&last_text).chars().take(280).collect());
     });
     core.record(
         app,

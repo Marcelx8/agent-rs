@@ -8,6 +8,7 @@ import {
   CircleDot,
   Eye,
   FoldVertical,
+  Lightbulb,
   History,
   KeyRound,
   ListChecks,
@@ -23,8 +24,8 @@ import {
 import { api, type Ask, type LogEntry, type Task } from "../api";
 import { AGENT_INFO } from "../agents";
 import { money, toolSummary, toolTitle } from "../format";
-import { BOOTED_AT, refreshConnections, requestSignIn, selectTask, showPreview, useApp } from "../state";
-import { canPreview, isRich, scVar } from "../session";
+import { BOOTED_AT, refreshConnections, requestSignIn, saveSettings, selectTask, showPreview, useApp } from "../state";
+import { canPreview, isRich, parseReply, REACTIONS, scVar } from "../session";
 import { serviceFor, ServiceIcon } from "../services";
 import { AskCard } from "./AskCard";
 import { Md } from "./Rich";
@@ -47,6 +48,8 @@ interface Ctx {
   flagged: Map<string, LogEntry>;
   /** The id of the newest to-do list; older ones fold up. */
   lastTodo: string | null;
+  /** The AI's reaction to a message of yours, by that message's ts. */
+  aiReacts: Map<number, string>;
 }
 
 /** One thing to draw: a log entry, or one block of an assistant message. */
@@ -79,7 +82,17 @@ function analyse(entries: LogEntry[]) {
   let settledBefore = -1;
   let sessionFrom = 0;
   let lastTodo: string | null = null;
+  const aiReacts = new Map<number, string>();
+  const userReacts = new Map<number, string[]>();
+  let lastPromptTs: number | null = null;
   entries.forEach((e, i) => {
+    if (e.kind === "prompt") lastPromptTs = e.ts;
+    if (e.kind === "reaction") userReacts.set(e.target, [...(userReacts.get(e.target) ?? []), e.emoji]);
+    if (e.kind === "assistant" && !e.parent && lastPromptTs != null && !aiReacts.has(lastPromptTs)) {
+      const first = ((e.message?.content ?? []) as Block[]).find((b) => b.type === "text" && b.text?.trim());
+      const r = first ? parseReply(first.text).react : null;
+      if (r) aiReacts.set(lastPromptTs, r);
+    }
     if (e.kind === "result" || e.kind === "session_end") settledBefore = i;
     if (e.kind === "session_start") sessionFrom = i;
     if (e.parent && (e.kind === "assistant" || e.kind === "tool_result")) {
@@ -100,7 +113,7 @@ function analyse(entries: LogEntry[]) {
   const flagged = new Map<string, LogEntry>();
   // auto_allowed entries don't carry the tool_use id; match by tool and input.
   autos.forEach((a) => flagged.set(a.toolName + JSON.stringify(a.input), a));
-  return { results, decisions, children, flagged, settledBefore, sessionFrom, lastTodo };
+  return { results, decisions, children, flagged, settledBefore, sessionFrom, lastTodo, aiReacts, userReacts };
 }
 
 /** Flatten the log into drawable items, top level only (subagents nest under their call). */
@@ -125,7 +138,7 @@ function itemize(entries: LogEntry[]): Item[] {
       // An API error comes back as an assistant line; the result row or a card says it once.
       if (e.error) return;
       ((e.message?.content ?? []) as Block[]).forEach((b, j) => {
-        if (b.type === "text" && b.text?.trim()) {
+        if (b.type === "text" && b.text?.trim() && (parseReply(b.text).body || parseReply(b.text).learn)) {
           out.push({ key: `${i}.${j}`, type: "text", text: b.text, head, i });
           head = false;
         } else if (b.type === "thinking" && b.thinking) out.push({ key: `${i}.${j}`, type: "thinking", text: b.thinking, i });
@@ -207,6 +220,7 @@ export function Transcript({
       pending,
       flagged: a.flagged,
       lastTodo: a.lastTodo,
+      aiReacts: a.aiReacts,
     }),
     [task.id, a, pendingIds, pending],
   );
@@ -230,6 +244,8 @@ export function Transcript({
     if (it.type === "entry" && (it.e.kind === "prompt" || it.e.kind === "update")) break;
   }
   const settledAt = (i: number) => !active || i < a.settledBefore || i < a.sessionFrom;
+  // Reactions sit under the newest reply; older replies show them on hover.
+  const lastTextKey = [...items].reverse().find((it) => it.type === "text")?.key;
   // Sent, and nothing back yet: say so, so a slow start doesn't look stuck.
   const lastItem = items[items.length - 1];
   const waitingSince =
@@ -265,11 +281,22 @@ export function Transcript({
             if (e.kind === "system" && e.subtype === "compacting" && compactingDone.has(it.i)) return null;
             return <EntryRow key={it.key} e={e} ctx={ctx} current={it.i >= a.sessionFrom} quiet={quietResults.has(it.i)} />;
           }
-          if (it.type === "text") return <Reply key={it.key} task={task} text={it.text} head={it.head} />;
+          if (it.type === "text")
+            return (
+              <Reply
+                key={it.key}
+                task={task}
+                text={it.text}
+                head={it.head}
+                target={entries[it.i].ts}
+                reacts={a.userReacts.get(entries[it.i].ts)}
+                showBar={!active && it.key === lastTextKey}
+              />
+            );
           if (it.type === "thinking") return <Thinking key={it.key} text={it.text} />;
           return <ToolItem key={it.key} b={it.b} ctx={ctx} settled={settledAt(it.i)} />;
         })}
-        {streaming && <Reply task={task} text={streaming} head={streamingHead} />}
+        {streaming && <Reply task={task} text={streaming} head={streamingHead} streaming />}
         {waitingSince != null && <Waiting task={task} since={waitingSince} />}
         {!active && !streaming && <Restored task={task} entries={entries} hasProblem={lastProblem >= 0} />}
         <div ref={end} />
@@ -281,10 +308,28 @@ export function Transcript({
 // ---- Bubbles ----
 
 /** A reply from the session, in its colour. Rich replies use the full width. */
-const Reply = memo(function Reply({ task, text, head }: { task: Task; text: string; head: boolean }) {
-  const wide = isRich(text);
+const Reply = memo(function Reply({
+  task,
+  text,
+  head,
+  streaming,
+  target,
+  reacts,
+  showBar,
+}: {
+  task: Task;
+  text: string;
+  head: boolean;
+  streaming?: boolean;
+  target?: number;
+  reacts?: string[];
+  showBar?: boolean;
+}) {
+  const { body, learn } = parseReply(text, streaming);
+  if (!body && !learn) return null;
+  const wide = isRich(body);
   return (
-    <div className="row flex flex-col items-start" style={scVar(task)}>
+    <div className="row group/reply flex flex-col items-start" style={scVar(task)}>
       {head && (
         <p className="flex items-center gap-1.5 text-[12px] text-muted mb-1 ml-1">
           <span className="swatch size-2 rounded-full" />
@@ -292,17 +337,129 @@ const Reply = memo(function Reply({ task, text, head }: { task: Task; text: stri
           <span>{AGENT_INFO[task.agent].label}</span>
         </p>
       )}
-      <div className={`bubble rounded-2xl rounded-tl-md px-4 py-2.5 ${wide ? "w-full" : "max-w-[min(680px,88%)]"}`}>
-        <Md text={text} />
-      </div>
+      {body && (
+        <div className={`bubble relative rounded-2xl rounded-tl-md px-4 py-2.5 ${wide ? "w-full" : "max-w-[min(680px,88%)]"}`}>
+          <Md text={body} />
+          {!!reacts?.length && (
+            <span className="absolute -bottom-2.5 right-3 flex gap-0.5 rounded-full border border-line bg-panel px-1.5 text-[13px] leading-5" aria-label="Your reactions">
+              {[...new Set(reacts)].join("")}
+            </span>
+          )}
+        </div>
+      )}
+      {learn && !streaming && <KeepChip text={learn} />}
+      {target != null && !streaming && body && <ReactionBar taskId={task.id} target={target} chosen={reacts} always={!!showBar} />}
     </div>
   );
 });
 
-function UserBubble({ text }: { text: string }) {
+/** Quick feedback on a reply: each one tells the session what you mean, without typing. */
+function ReactionBar({ taskId, target, chosen, always }: { taskId: string; target: number; chosen?: string[]; always: boolean }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <div
+      className={`mt-1.5 ml-1 flex items-center gap-0.5 transition-opacity ${
+        always ? "opacity-70 hover:opacity-100" : "opacity-0 group-hover/reply:opacity-100 focus-within:opacity-100"
+      }`}
+    >
+      {REACTIONS.map((r) => {
+        const on = chosen?.includes(r.emoji);
+        return (
+          <button
+            key={r.emoji}
+            title={r.label}
+            aria-label={r.label}
+            aria-pressed={on}
+            disabled={busy != null}
+            onClick={async () => {
+              setBusy(r.emoji);
+              setError(null);
+              try {
+                await api.react(taskId, r.emoji, target);
+              } catch (e) {
+                setError(String(e));
+              } finally {
+                setBusy(null);
+              }
+            }}
+            className={`size-7 grid place-items-center rounded-full text-[14px] hover:bg-raised focus-visible:outline-2 focus-visible:outline-accent ${
+              on ? "bg-raised ring-1 ring-line" : ""
+            } ${busy === r.emoji ? "animate-pulse" : ""}`}
+          >
+            {r.emoji}
+          </button>
+        );
+      })}
+      {error && <span className="ml-2 text-[12px] text-err">{error}</span>}
+    </div>
+  );
+}
+
+/** The AI noticed a lasting preference: keep it, or not. Kept ones live in Settings. */
+function KeepChip({ text }: { text: string }) {
+  const settings = useApp((s) => s.settings);
+  const key = `agentrs.learn.dismissed.${text}`;
+  const [dismissed, setDismissed] = useState(() => localStorage.getItem(key) === "1");
+  const kept = settings?.learned?.some((l) => l.text.trim().toLowerCase() === text.trim().toLowerCase());
+  if (dismissed && !kept) return null;
+  return (
+    <div className="mt-1.5 ml-1 flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-line px-3 py-1.5 text-[12.5px]">
+      <Lightbulb className="size-3.5 text-muted" aria-hidden />
+      <span className="text-muted">{kept ? "Kept:" : "Keep this for every session?"}</span>
+      <span>{text}</span>
+      {!kept && settings && (
+        <>
+          <Button
+            small
+            tone="quiet"
+            onClick={() => void saveSettings({ ...settings, learned: [...(settings.learned ?? []), { text, at: Date.now() }] })}
+          >
+            Keep
+          </Button>
+          <Button
+            small
+            tone="quiet"
+            onClick={() => {
+              localStorage.setItem(key, "1");
+              setDismissed(true);
+            }}
+          >
+            No thanks
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function UserBubble({ text, react }: { text: string; react?: string }) {
   return (
     <div className="row flex justify-end">
-      <div className="max-w-[80%] rounded-2xl rounded-br-md bg-raised border border-line px-4 py-2.5 whitespace-pre-wrap">{text}</div>
+      <div className="relative max-w-[80%] rounded-2xl rounded-br-md bg-raised border border-line px-4 py-2.5 whitespace-pre-wrap">
+        {text}
+        {react && (
+          <span
+            className="absolute -bottom-2.5 left-3 rounded-full border border-line bg-panel px-1.5 text-[13px] leading-5"
+            title="The AI's reaction"
+            aria-label={`Reacted ${react}`}
+          >
+            {react}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** A reaction you sent: shown on your side, short, like a message. */
+function ReactionSent({ emoji }: { emoji: string }) {
+  const r = REACTIONS.find((x) => x.emoji === emoji);
+  return (
+    <div className="row flex justify-end">
+      <span className="rounded-full bg-raised border border-line px-3 py-1 text-[13px]">
+        {emoji} <span className="text-muted">{r?.short}</span>
+      </span>
     </div>
   );
 }
@@ -359,7 +516,9 @@ function Thinking({ text }: { text: string }) {
 const EntryRow = memo(function EntryRow({ e, ctx, current, quiet }: { e: LogEntry; ctx: Ctx; current: boolean; quiet: boolean }) {
   switch (e.kind) {
     case "prompt":
-      return e.from === "main" ? <BriefBubble text={e.text} /> : <UserBubble text={e.text} />;
+      return e.from === "main" ? <BriefBubble text={e.text} /> : <UserBubble text={e.text} react={ctx.aiReacts.get(e.ts)} />;
+    case "reaction":
+      return e.sent ? <ReactionSent emoji={e.emoji} /> : null;
     case "update":
       return <UpdateCard e={e} />;
     case "tool_result":

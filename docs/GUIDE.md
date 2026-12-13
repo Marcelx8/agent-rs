@@ -159,9 +159,42 @@ agent-rs can talk to a model you run yourself with llama.cpp's `llama-server`. S
 
 The connections icon re-checks the local model after each local reply, so it shows straight away when llama-server stops or starts.
 
+## Reactions and feedback
+
+Under every reply there's a row of four reactions. The newest reply always shows it; older replies show it when you point at them.
+
+| Reaction | What the session hears |
+|---|---|
+| 👍 Go ahead | "Yes, go ahead." It carries on with what it proposed. |
+| 🙏 Thanks | Nothing straight away. The thanks rides along with your next message, so it never costs a turn. |
+| 👎 Not this | "Not this." It stops, then suggests a different way or asks one short question. |
+| ❓ Explain | "Explain that more plainly." It answers again, shorter and simpler. |
+
+A reaction you sent shows as a small chip in the conversation, so you can see what the session was told.
+
+The AI reacts too. When you send a go-ahead or a thanks, it puts an emoji on your message instead of repeating what you said, then gets on with it.
+
+## How the AI talks to you
+
+These are in **Settings**, under **How the AI talks to you**. They apply to Claude sessions and local sessions; Codex and Gemini sessions don't get them yet.
+
+- **Reply length.** Brief (a line or two), Balanced (the answer first, then only what changes your next step) or Detailed (reasons and trade-offs).
+- **React instead of repeating me.** On by default. A go-ahead or a thanks gets an emoji, not a restatement.
+- **Push back on ideas that look like mistakes.** On by default. If something you ask looks like it will cause a problem, it says so first, suggests a better way and asks before going ahead. It doesn't argue about matters of taste.
+- **Preferences it keeps.** When you tell a session something that sounds lasting ("use pnpm, not npm"), it offers **Keep this for every session?** under its reply. **Keep** adds it to this list, and every session sees it from then on. You can edit or remove any line here, or add your own. A line older than a month asks whether it's **Still true**, so the list doesn't go stale.
+
+Open sessions pick up a change with your next message: idle sessions restart quietly and resume their conversation.
+
+## Context and memory
+
+Each Claude session's details panel shows **Context**: how much of the conversation window is in use (200k tokens, or 1M for a `[1m]` model), read from Claude's latest reply. The bar turns amber at 70% and red at 85%. From 70% you get **Compact now**, which sends `/compact` so Claude summarises older turns at a good stopping point instead of mid-task. Claude also compacts by itself near the limit; either way a divider marks the spot.
+
+What carries across sessions: the preferences it keeps (above), the main session's notes on what it handed out, and each folder's own `CLAUDE.md`. Each session's own conversation is saved and resumed when you reopen the app.
+
 ## Settings
 
 - **Send with Enter** (the default): Enter sends and Shift+Enter starts a new line. Turn it off to send with Ctrl+Enter instead.
 - **Theme**: light, dark, or follow the system.
 - **Default trust level** and **where sessions run** (on Windows, natively or in WSL).
 - **Local model address** and **Run everything locally**.
+- **How the AI talks to you**: see above.

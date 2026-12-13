@@ -176,6 +176,32 @@ pub struct Settings {
     /// Enter sends a message (Shift+Enter for a new line). Off: Ctrl+Enter sends.
     #[serde(default = "yes")]
     pub send_with_enter: bool,
+    /// How long replies should be: "brief", "balanced" or "detailed".
+    #[serde(default = "default_reply_style")]
+    pub reply_style: String,
+    /// The AI acknowledges a message with an emoji reaction instead of
+    /// repeating it back.
+    #[serde(default = "yes")]
+    pub react_instead_of_repeating: bool,
+    /// The AI says so when an idea looks like a mistake, before doing it.
+    #[serde(default = "yes")]
+    pub pushback: bool,
+    /// Preferences the user chose to keep, shown and editable in Settings.
+    #[serde(default)]
+    pub learned: Vec<Learned>,
+}
+
+/// One preference the user saved from a reply ("Remember this").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Learned {
+    pub text: String,
+    /// When it was saved or last confirmed, in ms since the epoch.
+    pub at: i64,
+}
+
+fn default_reply_style() -> String {
+    "balanced".into()
 }
 
 pub fn default_local_url() -> String {
@@ -212,6 +238,10 @@ impl Default for Settings {
             local_url: default_local_url(),
             local_only: false,
             send_with_enter: true,
+            reply_style: default_reply_style(),
+            react_instead_of_repeating: true,
+            pushback: true,
+            learned: Vec::new(),
         }
     }
 }

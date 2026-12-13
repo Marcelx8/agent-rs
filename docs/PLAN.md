@@ -209,7 +209,11 @@ Asked for on 2026-12-13: a Rust app that runs several Claude Code tasks side by 
   - Fixed: the main session's tools server died when asked to start a local session (blocking inside the async runtime). The probe now runs on the runtime, and each tools call is isolated so one failure can't take the server down.
   - The window shows the error and a Reload button instead of going blank (`CrashGuard`).
   - Tested in the real app under Xvfb against a stand-in llama-server (`/v1/models`, streaming, slow, hang, drop, stall, 503, 400) and `fake-claude delegate-local:`. Not tested: a real llama-server or real model, tool calls from a real model in local-only mode.
-  - Next, part 3: reactions both ways (the AI reacts instead of repeating; Marcel reacts to replies: 👍 go ahead, 🙏 thanks, 👎 not this, ❓ explain, sent to the session as short feedback), pushback, reply-style settings, memory and context meter, learned preferences.
+- **Round 4, part 3 (2026-12-13): how the AI talks.**
+  - Reactions on replies (👍 go ahead, 🙏 thanks, 👎 not this, ❓ explain). 👍/👎/❓ are sent at once as a short `[reaction]` message; 🙏 is held and prefixed to the next message so it costs no turn. Logged as `reaction` / `reaction_sent` entries.
+  - Style prompt (`style.rs`) appended to every Claude and local session: don't restate, reply length, `react: <emoji>` first line for go-aheads/thanks (shown as a badge on the user's bubble, stripped from the text), pushback, `learn: <preference>` last line (shown as a Keep chip). Settings: `replyStyle`, `reactInsteadOfRepeating`, `pushback`, `learned[]` (text + date; older than 30 days asks "Still true"). Changing them restarts idle sessions. Codex/Gemini don't get it yet.
+  - Context meter in the details panel from the latest reply's `usage` (200k, or 1M for `[1m]`), amber 70%, red 85%, **Compact now** sends `/compact`.
+  - Next: a speed pass with measured numbers (start-up, first token, long transcripts).
 - **Metric:** Marcel runs his daily agent work from it instead of Warp for a week.
 
 ## Testing

@@ -8,6 +8,7 @@ mod conn;
 mod local;
 mod mcp;
 mod pty;
+mod style;
 
 use agent_cc::{Agent, AgentStatus, Backend, Mode, ModelOption, ProgramPaths};
 use agent_core::{Gate, Level};
@@ -347,13 +348,21 @@ fn get_settings(core: CoreState<'_>) -> Settings {
 }
 
 #[tauri::command]
-fn save_settings(core: CoreState<'_>, settings: Settings) -> Result<(), String> {
+fn save_settings(app: AppHandle, core: CoreState<'_>, settings: Settings) -> Result<(), String> {
     agent_cc::env::set_login_only(settings.use_login_only);
+    let before = style::prompt(&core.settings());
+    let after = style::prompt(&settings);
     core.store
         .lock()
         .unwrap()
         .set_settings(settings)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if before != after {
+        // Sessions read the style when they start: restart the idle ones so
+        // the next message uses it, on the same conversation.
+        chat::restart_idle(&app, &core);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -590,6 +599,7 @@ pub fn run() {
             sign_out,
             wsl_available,
             chat::send_message,
+            chat::react_to_reply,
             chat::respond_permission,
             chat::interrupt_task,
             chat::stop_task,

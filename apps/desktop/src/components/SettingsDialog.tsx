@@ -1,11 +1,19 @@
 import { useEffect, useState } from "react";
-import { Monitor, Moon, Settings2, Sun, UsersRound } from "lucide-react";
-import { AGENTS, api, type Settings } from "../api";
+import { Monitor, Moon, Settings2, Sun, UsersRound, X } from "lucide-react";
+import { AGENTS, api, type Learned, type Settings } from "../api";
 import { AGENT_INFO } from "../agents";
 import { LEVELS } from "../format";
 import { setSettings, useApp } from "../state";
 import { selectTask } from "../state";
-import { Button, Dialog, Field, inputClass } from "./ui";
+import { Button, Dialog, Field, IconButton, inputClass } from "./ui";
+
+const STYLES = [
+  { value: "brief", label: "Brief", hint: "A few sentences or a short list. No preamble, no recap." },
+  { value: "balanced", label: "Balanced", hint: "The answer first, then only what changes your next step." },
+  { value: "detailed", label: "Detailed", hint: "Reasoning, trade-offs and what to watch out for." },
+] as const;
+
+const MONTH = 30 * 24 * 3600 * 1000;
 
 const THEMES = [
   { value: "system", label: "System", icon: Monitor },
@@ -82,6 +90,43 @@ export function SettingsDialog({ onClose, onAgents }: { onClose: () => void; onA
           hint={s.sendWithEnter ? "Enter sends, Shift+Enter starts a new line. Ctrl+Enter also sends." : "Ctrl+Enter sends, Enter starts a new line."}
         />
       </div>
+
+      <fieldset className="rounded-lg border border-line px-3 py-3 space-y-3">
+        <legend className="px-1 text-[13px] font-medium">How the AI talks to you</legend>
+        <div>
+          <p className="text-[13px] mb-1.5">Reply length</p>
+          <div className="inline-flex rounded-md border border-line p-0.5 bg-base" role="radiogroup" aria-label="Reply length">
+            {STYLES.map((o) => (
+              <button
+                key={o.value}
+                type="button"
+                role="radio"
+                aria-checked={s.replyStyle === o.value}
+                title={o.hint}
+                onClick={() => setS({ ...s, replyStyle: o.value })}
+                className={`h-7 px-3 rounded text-[13px] ${s.replyStyle === o.value ? "bg-raised text-text" : "text-muted hover:text-text"}`}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+          <p className="text-[12px] text-muted mt-1">{STYLES.find((o) => o.value === s.replyStyle)?.hint}</p>
+        </div>
+        <Toggle
+          checked={s.reactInsteadOfRepeating}
+          onChange={(v) => setS({ ...s, reactInsteadOfRepeating: v })}
+          label="React instead of repeating me"
+          hint="A go-ahead or a thanks gets an emoji on your message, not a restatement of it."
+        />
+        <Toggle
+          checked={s.pushback}
+          onChange={(v) => setS({ ...s, pushback: v })}
+          label="Push back on ideas that look like mistakes"
+          hint="It says so first, suggests a better way and asks before going ahead. Not for matters of taste."
+        />
+        <Kept learned={s.learned ?? []} onChange={(learned) => setS({ ...s, learned })} />
+        <p className="text-[12px] text-muted">Claude and local sessions use this. Open sessions pick it up with your next message.</p>
+      </fieldset>
 
       <div className="grid grid-cols-2 gap-3">
         <Field label="Agent for new sessions">
@@ -177,5 +222,66 @@ function Toggle({ checked, onChange, label, hint }: { checked: boolean; onChange
         <span className="block text-[12px] text-muted">{hint}</span>
       </span>
     </label>
+  );
+}
+
+/** Preferences you chose to keep from replies. Old ones ask to be confirmed, so they don't quietly go stale. */
+function Kept({ learned, onChange }: { learned: Learned[]; onChange: (l: Learned[]) => void }) {
+  const [draft, setDraft] = useState("");
+  const now = Date.now();
+  const add = () => {
+    const t = draft.trim();
+    if (!t) return;
+    onChange([...learned, { text: t, at: Date.now() }]);
+    setDraft("");
+  };
+  return (
+    <div>
+      <p className="text-[13px]">Preferences it keeps</p>
+      <p className="text-[12px] text-muted mb-1.5">
+        Added when you press Keep under a reply, or here. Every session sees them. Ones older than a month ask whether they still hold.
+      </p>
+      <ul className="space-y-1.5">
+        {learned.map((l, i) => {
+          const old = now - l.at > MONTH;
+          return (
+            <li key={i} className="flex items-center gap-2">
+              <input
+                className={`${inputClass} flex-1`}
+                value={l.text}
+                aria-label="Preference"
+                onChange={(e) => onChange(learned.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)))}
+              />
+              {old && (
+                <Button small tone="quiet" title="Mark it as still true" onClick={() => onChange(learned.map((x, j) => (j === i ? { ...x, at: Date.now() } : x)))}>
+                  Still true
+                </Button>
+              )}
+              <IconButton label="Remove this preference" onClick={() => onChange(learned.filter((_, j) => j !== i))}>
+                <X />
+              </IconButton>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="flex items-center gap-2 mt-1.5">
+        <input
+          className={`${inputClass} flex-1`}
+          value={draft}
+          placeholder="For example: use pnpm, not npm"
+          aria-label="New preference"
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              add();
+            }
+          }}
+        />
+        <Button small onClick={add} disabled={!draft.trim()}>
+          Add
+        </Button>
+      </div>
+    </div>
   );
 }

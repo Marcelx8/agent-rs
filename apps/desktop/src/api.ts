@@ -105,6 +105,12 @@ export interface ModelOption {
   hint?: string | null;
 }
 
+export interface Learned {
+  text: string;
+  /** When it was kept or last confirmed, ms. */
+  at: number;
+}
+
 export interface Settings {
   agents: Record<Agent, AgentConfig>;
   defaultAgent: Agent;
@@ -116,6 +122,10 @@ export interface Settings {
   localUrl: string;
   localOnly: boolean;
   sendWithEnter: boolean;
+  replyStyle: "brief" | "balanced" | "detailed";
+  reactInsteadOfRepeating: boolean;
+  pushback: boolean;
+  learned: Learned[];
 }
 
 export interface LocalInfo {
@@ -179,6 +189,7 @@ export const api = {
     invoke<{ attached: boolean; replay: string; generation: number }>("login_open", { agent, backend, deviceCode, cols, rows }),
   wslAvailable: () => invoke<boolean>("wsl_available"),
   send: (taskId: string, text: string) => invoke<void>("send_message", { taskId, text }),
+  react: (taskId: string, emoji: string, target: number) => invoke<void>("react_to_reply", { taskId, emoji, target }),
   respond: (taskId: string, requestId: string, decision: Decision, message?: string) =>
     invoke<void>("respond_permission", { taskId, requestId, decision, message: message ?? null, editedInput: null }),
   interrupt: (taskId: string) => invoke<void>("interrupt_task", { taskId }),

@@ -11,7 +11,7 @@
 //! - With `--mcp-config`, a prompt `delegate: <folder> | <brief>` calls the
 //!   config's first server's `start_session` tool, like the main session.
 //!   `delegate-local: <folder> | <brief>` does the same with agent "local".
-//! - `demo: subagent|todos|plan|compact|background|rich|mock` plays back what
+//! - `demo: subagent|todos|plan|compact|background|rich|mock|learn|big` plays back what
 //!   Claude Code emits for that feature, to try the app's rendering.
 //! - `--resume gone...` fails the way a missing conversation does.
 
@@ -133,6 +133,12 @@ fn main() {
         .iter()
         .position(|a| a == "--mcp-config")
         .and_then(|i| args.get(i + 1).cloned());
+    // The app's style prompt: with reactions on, a plain go-ahead gets one.
+    let reacts = args
+        .iter()
+        .position(|a| a == "--append-system-prompt")
+        .and_then(|i| args.get(i + 1))
+        .is_some_and(|p| p.contains("react: "));
     let session_id = args
         .iter()
         .position(|a| a == "--resume" || a == "--session-id")
@@ -236,6 +242,11 @@ fn main() {
                     );
                     continue;
                 }
+                let text = if text.trim() == "/compact" {
+                    "demo: compact".to_string()
+                } else {
+                    text
+                };
                 if let Some(which) = text.strip_prefix("demo:") {
                     let reply = demo(which.trim(), &session_id, &cwd);
                     out(
@@ -243,6 +254,30 @@ fn main() {
                     );
                     out(
                         json!({"type":"result","subtype":"success","is_error":false,"result":reply,"session_id":session_id,"total_cost_usd":0.0123,"duration_ms":4200,"num_turns":3}),
+                    );
+                    continue;
+                }
+                let plain = text.trim().trim_end_matches(['.', '!']).to_lowercase();
+                let quick = if let Some(r) = text.strip_prefix("[reaction] ") {
+                    Some(match r.chars().next() {
+                        Some('👍') => "Going ahead with it now.",
+                        Some('👎') => "Understood, I'll drop that. Two other ways: keep the current code and add a flag, or split it into a separate module. Which do you prefer?",
+                        _ => "In short: the change keeps your settings in one file so every session reads the same values.",
+                    }.to_string())
+                } else if reacts
+                    && ["ok", "go ahead", "yes", "thanks", "do it", "yes please"]
+                        .contains(&plain.as_str())
+                {
+                    Some("react: 👍\nOn it: running the tests now.".to_string())
+                } else {
+                    None
+                };
+                if let Some(reply) = quick {
+                    out(
+                        json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":reply}]},"session_id":session_id,"parent_tool_use_id":null}),
+                    );
+                    out(
+                        json!({"type":"result","subtype":"success","is_error":false,"result":reply,"session_id":session_id,"total_cost_usd":0.001,"duration_ms":900,"num_turns":1}),
                     );
                     continue;
                 }
@@ -434,8 +469,15 @@ fn demo(which: &str, sid: &str, cwd: &str) -> String {
             result(None, "toolu_w_1", "File created successfully.");
             "I made a mock of the sign-in screen in mock.html.".into()
         }
+        "learn" => "Switched the scripts to pnpm.\n\nlearn: Use pnpm, not npm".into(),
+        "big" => {
+            out(
+                json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Read the whole repo."}],"usage":{"input_tokens":12,"cache_creation_input_tokens":4100,"cache_read_input_tokens":148000,"output_tokens":320}},"session_id":sid,"parent_tool_use_id":null}),
+            );
+            "That was a lot of files. The context is filling up.".into()
+        }
         _ => format!(
-            "No demo called {which}. Try subagent, todos, plan, compact, background, rich or mock."
+            "No demo called {which}. Try subagent, todos, plan, compact, background, rich, mock, learn or big."
         ),
     }
 }

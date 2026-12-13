@@ -67,8 +67,17 @@ pub fn ensure_session(
     let spec = spec_for(&task, Mode::Chat, task.session_id.clone(), None);
     let mut launch =
         agent_cc::launch::build(&spec, settings.paths(task.agent)).map_err(|e| e.to_string())?;
+    // Claude Code takes the app's style (reply length, reactions, pushback,
+    // kept preferences) as an addition to its system prompt.
+    let style = crate::style::prompt(&settings);
     if task.role.as_deref() == Some("main") {
-        launch.args.extend(crate::mcp::main_args(app, core)?);
+        launch
+            .args
+            .extend(crate::mcp::main_args(app, core, &style)?);
+    } else if task.agent == Agent::Claude {
+        launch
+            .args
+            .extend(["--append-system-prompt".to_string(), style]);
     }
     core.set_live(app, task_id, |l| {
         l.state = "starting".into();
@@ -198,7 +207,7 @@ async fn pump(
                 core.update_task(&app, &task_id, true, |t| {
                     t.total_cost_usd += r.total_cost_usd.unwrap_or(0.0);
                     if let Some(text) = &r.result {
-                        t.last_result = Some(text.chars().take(280).collect());
+                        t.last_result = Some(crate::style::clean(text).chars().take(280).collect());
                     }
                     if let Some(id) = &r.session_id {
                         t.session_id = Some(id.clone());
@@ -456,13 +465,72 @@ pub async fn send_message(
         return Err("Type a message first.".into());
     }
     let core = core.inner().clone();
+    // A 🙏 since the last message rides along with this one.
+    let sent = match thanks_waiting(&core, &task_id) {
+        Some(ts) => {
+            core.record(
+                &app,
+                &task_id,
+                json!({ "kind": "reaction_sent", "target": ts }),
+            );
+            format!("{}\n\n{text}", crate::style::THANKS)
+        }
+        None => text.clone(),
+    };
     send_text(
         &app,
         &core,
         &task_id,
-        &text,
-        json!({ "kind": "prompt", "text": text }),
+        &sent,
+        json!({ "kind": "prompt", "text": text, "sent": (sent != text).then_some(&sent) }),
     )
+}
+
+/// The reply a 🙏 went on, if it hasn't gone to the session yet.
+fn thanks_waiting(core: &Core, task_id: &str) -> Option<i64> {
+    let events = core.store.lock().unwrap().read_events(task_id, 200).ok()?;
+    for e in events.iter().rev() {
+        match e["kind"].as_str() {
+            Some("prompt") | Some("reaction_sent") => return None,
+            Some("reaction") if e["emoji"] == "🙏" && e["sent"] == false => {
+                return e["target"].as_i64()
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The user reacted to a reply: show it, and tell the session what it means.
+#[tauri::command]
+pub async fn react_to_reply(
+    app: AppHandle,
+    core: CoreState<'_>,
+    task_id: String,
+    emoji: String,
+    target: i64,
+) -> Result<(), String> {
+    if !crate::style::REACTIONS.contains(&emoji.as_str()) {
+        return Err(format!("Unknown reaction {emoji}."));
+    }
+    let core = core.inner().clone();
+    match crate::style::feedback(&emoji) {
+        Some(text) => send_text(
+            &app,
+            &core,
+            &task_id,
+            text,
+            json!({ "kind": "reaction", "emoji": emoji, "target": target, "sent": true, "text": text }),
+        ),
+        None => {
+            core.record(
+                &app,
+                &task_id,
+                json!({ "kind": "reaction", "emoji": emoji, "target": target, "sent": false }),
+            );
+            Ok(())
+        }
+    }
 }
 
 /// Send `text` as the next user message of a chat task, starting or resuming
@@ -510,6 +578,13 @@ fn auth_failed(app: &AppHandle, core: &Arc<Core>, task_id: &str, text: &str) {
 /// use the new one, so end the ones that aren't mid-turn. Their next message
 /// resumes the same conversation with the new login.
 pub fn after_claude_login(app: &AppHandle, core: &Core) {
+    restart_idle(app, core);
+    crate::claude::recheck(app);
+}
+
+/// End the sessions that aren't mid-turn; their next message resumes the
+/// same conversation with what changed (a new login, a new style).
+pub fn restart_idle(app: &AppHandle, core: &Core) {
     let idle: Vec<(String, ChatSession)> = {
         let live = core.live.lock().unwrap();
         let mut chats = core.chats.lock().unwrap();
@@ -535,7 +610,6 @@ pub fn after_claude_login(app: &AppHandle, core: &Core) {
             l.error = None;
         });
     }
-    crate::claude::recheck(app);
 }
 
 /// Start the task's session without sending anything, so its commands,

@@ -116,6 +116,12 @@ export function setSettings(settings: Settings) {
   set({ settings });
 }
 
+/** Save settings and show them. */
+export async function saveSettings(settings: Settings) {
+  await api.saveSettings(settings);
+  set({ settings });
+}
+
 const backendKey = (b: Backend) => (b.kind === "wsl" ? `wsl:${b.distro ?? ""}` : "native");
 
 /** Check every agent's install and sign-in on a backend. */

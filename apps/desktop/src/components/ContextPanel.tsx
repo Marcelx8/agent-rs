@@ -67,6 +67,7 @@ export function ContextPanel({ task }: { task: Task }) {
         </div>
         <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-5 text-[13px]">
           <About task={task} />
+          {task.agent === "claude" && <ContextMeter task={task} entries={entries} />}
           {task.role === "main" ? <MainContext task={task} entries={entries} /> : <ChildContext task={task} brief={d.brief} />}
           {d.todos && d.todos.length > 0 && (
             <Section title="To-dos" aside={`${d.todos.filter((t) => t.status === "completed").length} of ${d.todos.length}`}>
@@ -129,6 +130,74 @@ export function ContextPanel({ task }: { task: Task }) {
         </div>
       </aside>
     </>
+  );
+}
+
+/** How full the conversation is, from the token counts on Claude's latest reply. */
+export function contextUse(entries: LogEntry[], model: string | null | undefined) {
+  let used: number | null = null;
+  let window = /\[1m\]/i.test(model ?? "") ? 1_000_000 : 200_000;
+  let compacted = false;
+  let replied = false;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i];
+    if (e.kind === "init" && typeof e.model === "string" && /\[1m\]/i.test(e.model)) window = 1_000_000;
+    if (used != null) continue;
+    if (e.kind === "system" && e.subtype === "compact_boundary") {
+      if (replied) return null; // replies since, but none carried counts
+      compacted = true;
+      used = 0;
+      continue;
+    }
+    const top = e.kind === "assistant" && !e.parent;
+    const u = top ? e.message?.usage : null;
+    if (top && !u) replied = true;
+    if (u) {
+      used =
+        (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0);
+    }
+  }
+  return used == null ? null : { used, window, compacted, share: Math.min(1, used / window) };
+}
+
+function tokens(n: number) {
+  return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
+}
+
+function ContextMeter({ task, entries }: { task: Task; entries: LogEntry[] }) {
+  const use = useMemo(() => contextUse(entries, task.model), [entries, task.model]);
+  const busy = useApp((s) => s.live[task.id]?.state === "running");
+  if (!use) return null;
+  const pct = Math.round(use.share * 100);
+  const tone = use.share >= 0.85 ? "bg-err" : use.share >= 0.7 ? "bg-wait" : "bg-accent";
+  return (
+    <Section title="Context" aside={use.compacted ? "just compacted" : `${tokens(use.used)} of ${tokens(use.window)}`}>
+      <div
+        className="h-1.5 rounded-full bg-line overflow-hidden"
+        role="meter"
+        aria-label="Context used"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={pct}
+      >
+        <div className={`h-full rounded-full ${tone} transition-[width] duration-500`} style={{ width: `${Math.max(pct, use.used > 0 ? 2 : 0)}%` }} />
+      </div>
+      {use.compacted ? (
+        <p className="text-muted mt-1.5">Older turns were summarised. The count comes back with the next reply.</p>
+      ) : use.share >= 0.7 ? (
+        <div className="flex items-center gap-2 mt-1.5">
+          <p className="text-muted flex-1">{pct}% used. Compact at a good stopping point, or Claude does it near the limit.</p>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void api.send(task.id, "/compact")}
+            className="shrink-0 rounded-md border border-line px-2 py-0.5 hover:bg-raised disabled:opacity-50"
+          >
+            Compact now
+          </button>
+        </div>
+      ) : null}
+    </Section>
   );
 }
 

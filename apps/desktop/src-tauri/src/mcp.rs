@@ -515,7 +515,7 @@ pub fn condense(t: &Task, events: &[Value], limit: usize) -> String {
 }
 
 /// Extra flags for the main session: its role and the agentrs tools.
-pub fn main_args(app: &AppHandle, core: &Core) -> Result<Vec<String>, String> {
+pub fn main_args(app: &AppHandle, core: &Core, style: &str) -> Result<Vec<String>, String> {
     let (port, token) = {
         let m = core.mcp.lock().unwrap();
         let m = m.as_ref().ok_or("The main session's tools didn't start.")?;
@@ -536,7 +536,7 @@ pub fn main_args(app: &AppHandle, core: &Core) -> Result<Vec<String>, String> {
     let _ = app;
     Ok(vec![
         "--append-system-prompt".into(),
-        MAIN_PROMPT.into(),
+        format!("{MAIN_PROMPT}\n\n{style}"),
         "--mcp-config".into(),
         path.display().to_string(),
     ])
@@ -646,7 +646,10 @@ pub fn report_to_main(app: &AppHandle, core: &Arc<Core>, task_id: &str, r: &Turn
         t.name,
         t.id,
         if r.is_error { " with an error" } else { "" },
-        clip(r.result.as_deref().unwrap_or("(no text)"), 1500)
+        clip(
+            &crate::style::clean(r.result.as_deref().unwrap_or("(no text)")),
+            1500
+        )
     );
     notify_main(app, core, &t, text);
 }
