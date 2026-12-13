@@ -16,14 +16,18 @@ See [docs/PLAN.md](docs/PLAN.md) for the design and milestones, and [CLAUDE.md](
 - **Chat tasks (Claude Code):** Claude's messages in the app, and it asks you before changes. Every waiting ask from every task lands in one Needs you list.
 - **Terminal tasks (any agent):** the agent's own screen, with its own approval prompts.
 - **Models:** pick one per task when you create it, change it later from the task header (it applies from the next start and the conversation carries on), and set a default per agent in Agents.
-- Sessions are resumed when you reopen the app.
+- **Three panels:** sessions on the left (each with its own colour), the conversation in the middle, details on the right (to-dos, files changed, tools used, and for the main session the sessions it started). Both sides resize and collapse (Ctrl+B, Ctrl+I).
+- **Close and reopen any time:** the session list, every conversation and the open session come back, and each Claude session resumes its saved conversation. If the app closed mid-reply, **Carry on** finishes it.
+- **Rich replies:** tables, Mermaid diagrams and charts render in the conversation; mocks a session writes open in a preview window or your browser.
+- **Local models:** point agent-rs at a running `llama-server` to use your own models, or turn on "Run everything locally" (off by default).
+- **Guide:** the book icon at the bottom of the sidebar, also in `docs/GUIDE.md`.
 - **Main session (Ctrl+M):** one Claude session that hands work to the others, watches them and keeps notes. Ask it "start a session in C:\code\shop and fix the failing test" and it starts and follows that session. Approvals still come to you.
 - **Quick session (Ctrl+T):** a new Claude chat in the folder you used last, like a new terminal tab.
 - **Your Claude Code setup applies:** your `/login`, settings, skills, slash commands (type `/`), hooks and MCP servers, as in a terminal.
 
 ### Agents and sign-in
 
-Open **Agents** (bottom of the sidebar) to see which CLIs are installed and signed in. **Sign in** runs the CLI's own login in a terminal inside the app; agent-rs never sees a password or key.
+Open **Agents** (bottom of the sidebar) to see which CLIs are installed and signed in. **Sign in** runs the CLI's own login and walks you through it: approve in your browser, and paste the code back if the page shows one. agent-rs never sees a password or key.
 
 | Agent | Install | Sign-in it runs |
 | --- | --- | --- |

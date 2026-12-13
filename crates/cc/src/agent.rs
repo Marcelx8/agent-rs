@@ -18,6 +18,9 @@ pub enum Agent {
     Claude,
     Codex,
     Gemini,
+    /// A local model served by llama.cpp's `llama-server` (OpenAI-compatible
+    /// HTTP). Chat only, no tools, no login.
+    Local,
 }
 
 /// How a terminal session should start.
@@ -53,13 +56,14 @@ impl ModelOption {
 }
 
 impl Agent {
-    pub const ALL: [Agent; 3] = [Agent::Claude, Agent::Codex, Agent::Gemini];
+    pub const ALL: [Agent; 4] = [Agent::Claude, Agent::Codex, Agent::Gemini, Agent::Local];
 
     pub fn id(self) -> &'static str {
         match self {
             Agent::Claude => "claude",
             Agent::Codex => "codex",
             Agent::Gemini => "gemini",
+            Agent::Local => "local",
         }
     }
 
@@ -68,12 +72,21 @@ impl Agent {
             Agent::Claude => "Claude Code",
             Agent::Codex => "Codex",
             Agent::Gemini => "Gemini CLI",
+            Agent::Local => "llama.cpp",
         }
     }
 
     /// The program name on PATH.
     pub fn command(self) -> &'static str {
-        self.id()
+        match self {
+            Agent::Local => "llama-server",
+            a => a.id(),
+        }
+    }
+
+    /// Is it a CLI the app starts (not a server it talks to)?
+    pub fn is_cli(self) -> bool {
+        !matches!(self, Agent::Local)
     }
 
     /// Where npm puts the JavaScript entry point, relative to the folder that
@@ -89,12 +102,13 @@ impl Agent {
                 "bundle",
                 "gemini.js",
             ],
+            Agent::Local => &[],
         }
     }
 
     /// Can a task use Chat mode (approvals in agent-rs)?
     pub fn supports_chat(self) -> bool {
-        matches!(self, Agent::Claude)
+        matches!(self, Agent::Claude | Agent::Local)
     }
 
     /// Does the agent take a session id we choose?
@@ -105,7 +119,7 @@ impl Agent {
     fn model_flag(self) -> &'static str {
         match self {
             Agent::Claude => "--model",
-            Agent::Codex | Agent::Gemini => "-m",
+            Agent::Codex | Agent::Gemini | Agent::Local => "-m",
         }
     }
 
@@ -144,7 +158,7 @@ impl Agent {
             Agent::Claude => vec!["auth".into(), "login".into()],
             Agent::Codex if device_code => vec!["login".into(), "--device-auth".into()],
             Agent::Codex => vec!["login".into()],
-            Agent::Gemini => Vec::new(),
+            Agent::Gemini | Agent::Local => Vec::new(),
         }
     }
 
@@ -153,7 +167,7 @@ impl Agent {
         match self {
             Agent::Claude => Some(vec!["auth".into(), "logout".into()]),
             Agent::Codex => Some(vec!["logout".into()]),
-            Agent::Gemini => None,
+            Agent::Gemini | Agent::Local => None,
         }
     }
 
@@ -166,7 +180,7 @@ impl Agent {
                 ModelOption::new("opus", "Opus", "Latest Opus model"),
                 ModelOption::new("sonnet", "Sonnet", "Latest Sonnet model"),
             ]),
-            Agent::Codex => {}
+            Agent::Codex | Agent::Local => {}
             Agent::Gemini => v.extend([
                 ModelOption::new("auto", "Auto", "Gemini CLI picks per request"),
                 ModelOption::new("gemini-2.5-pro", "gemini-2.5-pro", ""),
@@ -178,7 +192,7 @@ impl Agent {
     /// The flags that make the agent print its model list, if it has one.
     pub fn list_models_args(self) -> Option<Vec<String>> {
         match self {
-            Agent::Claude => None,
+            Agent::Claude | Agent::Local => None,
             Agent::Codex => Some(vec!["debug".into(), "models".into()]),
             Agent::Gemini => Some(vec!["--list-models".into()]),
         }
@@ -188,7 +202,7 @@ impl Agent {
     pub fn parse_models(self, out: &str) -> Vec<ModelOption> {
         let mut v = vec![ModelOption::new("", "Default", "The agent's own default")];
         match self {
-            Agent::Claude => return self.fallback_models(),
+            Agent::Claude | Agent::Local => return self.fallback_models(),
             Agent::Codex => {
                 let Ok(json) = serde_json::from_str::<serde_json::Value>(out.trim()) else {
                     return self.fallback_models();

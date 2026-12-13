@@ -6,6 +6,7 @@ import tailwindcss from "@tailwindcss/vite";
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   clearScreen: false,
-  server: { port: 1430, strictPort: true },
+  // The in-app guide reads docs/GUIDE.md from the repository root.
+  server: { port: 1430, strictPort: true, fs: { allow: ["../.."] } },
   build: { target: "es2022", chunkSizeWarningLimit: 1500 },
 });

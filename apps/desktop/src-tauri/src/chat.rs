@@ -1,7 +1,7 @@
 //! Chat mode: headless Claude Code sessions with permission asks in the app.
 
 use crate::{spec_for, Core, CoreState};
-use agent_cc::{ChatSession, Incoming, Mode, PermissionRequest, SessionEvent};
+use agent_cc::{Agent, ChatSession, Incoming, Mode, PermissionRequest, SessionEvent};
 use agent_core::tools::{verdict, Verdict};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -105,11 +105,21 @@ async fn pump(
 ) {
     let core = app.state::<Arc<Core>>().inner().clone();
     let mut stderr_lines = 0usize;
+    // A resume that dies before Claude says hello means the saved conversation
+    // couldn't be opened (deleted, or from another machine).
+    let resuming = core
+        .task(&task_id)
+        .ok()
+        .and_then(|t| t.session_id)
+        .is_some();
+    let mut got_init = false;
+    let mut last_stderr: Option<String> = None;
     while let Some(ev) = events.recv().await {
         match ev {
             SessionEvent::Message(Incoming::Init {
                 session_id, model, ..
             }) => {
+                got_init = true;
                 core.update_task(&app, &task_id, false, |t| {
                     t.session_id = Some(session_id.clone())
                 });
@@ -178,6 +188,12 @@ async fn pump(
                     }
                 } else if !r.is_error {
                     crate::claude::login_worked(&app, &core);
+                } else if agent_cc::protocol::is_network_failure(&text) {
+                    core.record(
+                        &app,
+                        &task_id,
+                        json!({ "kind": "net_error", "text": text, "retry": last_prompt(&core, &task_id) }),
+                    );
                 }
                 core.update_task(&app, &task_id, true, |t| {
                     t.total_cost_usd += r.total_cost_usd.unwrap_or(0.0);
@@ -209,15 +225,30 @@ async fn pump(
                     crate::claude::got_capabilities(&app, &core, &task_id, caps);
                 }
             }
-            SessionEvent::Message(_) => {}
+            SessionEvent::Message(Incoming::Other(v)) => {
+                if let Some(entry) = system_entry(&v) {
+                    core.record(&app, &task_id, entry);
+                }
+            }
             SessionEvent::Stderr { line } => {
                 // Keep the log readable if something prints a flood.
                 stderr_lines += 1;
+                if !line.trim().is_empty() {
+                    last_stderr = Some(line.clone());
+                }
                 if stderr_lines <= 200 {
                     core.record(&app, &task_id, json!({ "kind": "stderr", "line": line }));
                 }
             }
             SessionEvent::Exited { code } => {
+                let was = core
+                    .live
+                    .lock()
+                    .unwrap()
+                    .get(&task_id)
+                    .map(|l| l.state.clone())
+                    .unwrap_or_default();
+                let mid_turn = matches!(was.as_str(), "running" | "waiting" | "starting");
                 let mine = {
                     let mut chats = core.chats.lock().unwrap();
                     match chats.get(&task_id) {
@@ -233,8 +264,53 @@ async fn pump(
                     &task_id,
                     json!({ "kind": "session_end", "code": code }),
                 );
+                let resume_failed = mine && resuming && !got_init && code != Some(0);
+                if resume_failed {
+                    // Start the next message as a new conversation, so the user isn't
+                    // stuck retrying a session Claude can't open. The history stays in the log.
+                    core.update_task(&app, &task_id, false, |t| t.session_id = None);
+                    core.record(
+                        &app,
+                        &task_id,
+                        json!({
+                            "kind": "resume_failed",
+                            "text": last_stderr.clone(),
+                            // Only offer to resend if a message was on its way;
+                            // opening the session alone sends nothing.
+                            "retry": if mid_turn { last_prompt(&core, &task_id) } else { None },
+                        }),
+                    );
+                    // Not an error: nothing was lost, and the next message just
+                    // starts fresh. The card in the conversation says so.
+                    core.set_live(&app, &task_id, |l| {
+                        l.state = "stopped".into();
+                        l.pending.clear();
+                        l.error = None;
+                    });
+                    break;
+                }
+                if mine && mid_turn {
+                    // The process died with a turn under way (crash, killed,
+                    // laptop slept). The conversation is saved; the next
+                    // message resumes it.
+                    core.record(
+                        &app,
+                        &task_id,
+                        json!({ "kind": "crash", "code": code, "retry": last_prompt(&core, &task_id) }),
+                    );
+                    let r = agent_cc::TurnResult {
+                        subtype: "error_during_execution".into(),
+                        is_error: true,
+                        result: Some("Claude Code stopped in the middle of the turn.".into()),
+                        session_id: None,
+                        total_cost_usd: None,
+                        duration_ms: None,
+                        num_turns: None,
+                    };
+                    crate::mcp::report_to_main(&app, &core, &task_id, &r);
+                }
                 if mine {
-                    let failed = matches!(code, Some(c) if c != 0);
+                    let failed = mid_turn || matches!(code, Some(c) if c != 0);
                     core.set_live(&app, &task_id, |l| {
                         l.state = if failed {
                             "error".into()
@@ -244,8 +320,8 @@ async fn pump(
                         l.pending.clear();
                         l.error = failed.then(|| {
                             format!(
-                                "Claude Code stopped (exit code {}). See the log above.",
-                                code.unwrap_or(-1)
+                                "Claude Code stopped (exit code {}). Your next message resumes the conversation.",
+                                code.map(|c| c.to_string()).unwrap_or_else(|| "none".into())
                             )
                         });
                     });
@@ -254,6 +330,16 @@ async fn pump(
             }
         }
     }
+}
+
+/// The text of the user's last message, to offer sending it again.
+pub fn last_prompt(core: &Core, task_id: &str) -> Option<String> {
+    let events = core.store.lock().unwrap().read_events(task_id, 400).ok()?;
+    events
+        .iter()
+        .rev()
+        .find(|e| e["kind"] == "prompt")
+        .and_then(|e| e["text"].as_str().map(String::from))
 }
 
 fn refresh_live(app: &AppHandle, core: &Core, task_id: &str, state_if_none_pending: Option<&str>) {
@@ -388,6 +474,9 @@ pub fn send_text(
     text: &str,
     entry: Value,
 ) -> Result<(), String> {
+    if core.task(task_id)?.agent == Agent::Local {
+        return crate::local::send(app, core, task_id, entry);
+    }
     let session = ensure_session(app, core, task_id)?;
     core.record(app, task_id, entry);
     session.send_prompt(text).map_err(|e| e.to_string())?;
@@ -459,7 +548,7 @@ pub async fn warm_session(
 ) -> Result<(), String> {
     let core = core.inner().clone();
     let task = core.task(&task_id)?;
-    if task.mode != Mode::Chat || task.archived {
+    if task.mode != Mode::Chat || task.archived || task.agent == Agent::Local {
         return Ok(());
     }
     ensure_session(&app, &core, &task_id)?;
@@ -483,6 +572,9 @@ pub async fn new_conversation(
     task_id: String,
 ) -> Result<(), String> {
     let core = core.inner().clone();
+    if crate::local::interrupt(&core, &task_id) {
+        return Err("Wait for the reply to stop, then start a new conversation.".into());
+    }
     let run = core.chats.lock().unwrap().remove(&task_id);
     if let Some(run) = run {
         if !run.pending.is_empty() {
@@ -495,7 +587,7 @@ pub async fn new_conversation(
     core.record(
         &app,
         &task_id,
-        json!({ "kind": "notice", "text": "Started a new conversation. The next message begins fresh." }),
+        json!({ "kind": "notice", "text": "Started a new conversation. The next message begins fresh.", "reset": true }),
     );
     core.set_live(&app, &task_id, |l| {
         l.state = "idle".into();
@@ -579,6 +671,9 @@ pub fn respond_permission(
 
 #[tauri::command]
 pub fn interrupt_task(app: AppHandle, core: CoreState<'_>, task_id: String) -> Result<(), String> {
+    if crate::local::interrupt(&core, &task_id) {
+        return Ok(());
+    }
     let session = core
         .chats
         .lock()
@@ -599,6 +694,9 @@ pub fn interrupt_task(app: AppHandle, core: CoreState<'_>, task_id: String) -> R
 /// End the task's Claude Code process. The conversation can be resumed.
 #[tauri::command]
 pub async fn stop_task(core: CoreState<'_>, task_id: String) -> Result<(), String> {
+    if crate::local::interrupt(&core, &task_id) {
+        return Ok(());
+    }
     let session = core
         .chats
         .lock()
@@ -609,4 +707,37 @@ pub async fn stop_task(core: CoreState<'_>, task_id: String) -> Result<(), Strin
         s.kill().await;
     }
     Ok(())
+}
+
+/// System lines worth keeping in the log: compaction and background work.
+/// Everything else (hooks, plain status pings) stays out of the transcript.
+fn system_entry(v: &Value) -> Option<Value> {
+    if v.get("type").and_then(Value::as_str) != Some("system") {
+        return None;
+    }
+    let sub = v.get("subtype").and_then(Value::as_str).unwrap_or("");
+    match sub {
+        "compact_boundary" => {
+            let meta = v.get("compact_metadata").cloned().unwrap_or(Value::Null);
+            Some(json!({
+                "kind": "system",
+                "subtype": "compact_boundary",
+                "trigger": meta.get("trigger"),
+                "preTokens": meta.get("pre_tokens"),
+            }))
+        }
+        "status" if v.get("status").and_then(Value::as_str) == Some("compacting") => {
+            Some(json!({ "kind": "system", "subtype": "compacting" }))
+        }
+        // Background tasks and subagents report in with their own subtypes;
+        // keep the readable parts only.
+        s if s.starts_with("task_") => Some(json!({
+            "kind": "system",
+            "subtype": s,
+            "taskId": v.get("task_id"),
+            "status": v.get("status"),
+            "summary": v.get("summary").or_else(|| v.get("description")).or_else(|| v.get("message")),
+        })),
+        _ => None,
+    }
 }

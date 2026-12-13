@@ -36,6 +36,8 @@ How to work:
 - Reuse a session for follow-ups in the same folder instead of starting a new one. Start separate sessions for independent work so they can run at the same time.
 - Messages that begin with [agent-rs] come from the app, not from the user: a session you started finished a turn, or is waiting for the user's approval. Tell the user what matters in a line or two and decide the next step. Do not repeat the whole report.
 - You cannot approve another session's tool calls. The user does that in the app. Say which session is waiting and why.
+- The user may also run a local model through llama.cpp. Start a session with agent "local" only when the user asks for the local model (or for work to run locally) and local_model_status says it's running. Local sessions can't read or change files, so give them self-contained text work.
+- The app draws diagrams and charts. For a flow or an architecture, write a ```mermaid block. For numbers worth comparing, write a ```chart block holding JSON: {"type": "bar"|"line"|"area"|"pie", "title": "...", "unit": "ms", "labels": [...], "series": [{"name": "...", "data": [...]}]}. Use them only when a picture says it faster than a sentence.
 - Keep short, dated notes in NOTES.md in your folder: decisions, which session works on what, open questions. Read it when a conversation starts. Keep it under 150 lines; drop what is finished."#;
 
 const NOTES_START: &str = "# Notes\n\nShort, dated notes the main session keeps: decisions, which session works on what, open questions.\n";
@@ -155,7 +157,7 @@ fn handle(app: &AppHandle, msg: &Value) -> Option<Value> {
     })
 }
 
-fn tools() -> Value {
+pub(crate) fn tools() -> Value {
     let id_prop = json!({ "type": "string", "description": "The session id from list_sessions." });
     json!([
         {
@@ -165,14 +167,15 @@ fn tools() -> Value {
         },
         {
             "name": "start_session",
-            "description": "Open a new Claude Code session in a folder and send it a brief. The session sees only this brief and its folder, so make the brief complete. Returns the new session id.",
+            "description": "Open a new session in a folder and send it a brief. The session sees only this brief and its folder, so make the brief complete. Returns the new session id. Sessions run on Claude Code unless agent is \"local\".",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "folder": { "type": "string", "description": "Absolute path of an existing folder." },
                     "brief": { "type": "string", "description": "The first message: goal, constraints, what done looks like, what to report back." },
                     "name": { "type": "string", "description": "Short name for the session, shown in the app." },
-                    "model": { "type": "string", "description": "Optional model alias, e.g. opus, sonnet, haiku. Omit for the user's default." }
+                    "model": { "type": "string", "description": "Optional model alias, e.g. opus, sonnet, haiku. Omit for the user's default." },
+                    "agent": { "type": "string", "enum": ["claude", "local"], "description": "claude (default) or local: the user's own model on llama.cpp. Local sessions can't read or change files. Use local only when the user asks for the local model and local_model_status says it's running." }
                 },
                 "required": ["folder", "brief"],
                 "additionalProperties": false
@@ -200,6 +203,11 @@ fn tools() -> Value {
                 "required": ["session_id"],
                 "additionalProperties": false
             }
+        },
+        {
+            "name": "local_model_status",
+            "description": "Is the user's local model (llama.cpp's llama-server) running, and which model is loaded?",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
         },
         {
             "name": "stop_session",
@@ -242,7 +250,12 @@ fn target(core: &Core, args: &Value) -> Result<Task, String> {
     Ok(t)
 }
 
-fn call(app: &AppHandle, core: &Arc<Core>, name: &str, args: &Value) -> Result<String, String> {
+pub(crate) fn call(
+    app: &AppHandle,
+    core: &Arc<Core>,
+    name: &str,
+    args: &Value,
+) -> Result<String, String> {
     match name {
         "list_sessions" => {
             let live = core.live.lock().unwrap().clone();
@@ -279,6 +292,24 @@ fn call(app: &AppHandle, core: &Arc<Core>, name: &str, args: &Value) -> Result<S
             let brief = arg(args, "brief")?;
             let main = main_task(core).map(|t| t.id);
             let settings = core.settings();
+            let agent = match args["agent"].as_str().map(str::trim) {
+                Some("local") => Agent::Local,
+                Some("claude") if settings.local_only => {
+                    return Err("Local-only mode is on, so sessions run on the local model. Leave out agent, or use \"local\".".into())
+                }
+                Some("claude") | Some("") | None if !settings.local_only => Agent::Claude,
+                None | Some("") => Agent::Local,
+                Some(other) => return Err(format!("Unknown agent {other}. Use claude or local.")),
+            };
+            if agent == Agent::Local {
+                let info = crate::local::running_blocking(app);
+                if !info.running {
+                    return Err(format!(
+                        "The local model isn't running: {}",
+                        info.error.unwrap_or_else(|| "no answer".into())
+                    ));
+                }
+            }
             let task = core
                 .store
                 .lock()
@@ -286,7 +317,7 @@ fn call(app: &AppHandle, core: &Arc<Core>, name: &str, args: &Value) -> Result<S
                 .create(NewTask {
                     name: args["name"].as_str().unwrap_or("").to_string(),
                     cwd: folder,
-                    agent: Agent::Claude,
+                    agent,
                     mode: Mode::Chat,
                     backend: Backend::Native,
                     model: args["model"].as_str().map(String::from),
@@ -343,8 +374,22 @@ fn call(app: &AppHandle, core: &Arc<Core>, name: &str, args: &Value) -> Result<S
                 .map_err(|e| e.to_string())?;
             Ok(condense(&t, &events, limit))
         }
+        "local_model_status" => {
+            let info = crate::local::running_blocking(app);
+            Ok(serde_json::to_string_pretty(&json!({
+                "running": info.running,
+                "loading": info.loading,
+                "models": info.models,
+                "address": info.url,
+                "problem": info.error,
+            }))
+            .unwrap_or_default())
+        }
         "stop_session" => {
             let t = target(core, args)?;
+            if crate::local::interrupt(core, &t.id) {
+                return Ok(format!("Interrupted \"{}\".", t.name));
+            }
             let session = core
                 .chats
                 .lock()
@@ -395,7 +440,12 @@ pub fn condense(t: &Task, events: &[Value], limit: usize) -> String {
                 let mut parts = Vec::new();
                 let text = chat::message_text(&e["message"]);
                 if !text.trim().is_empty() {
-                    parts.push(format!("Claude: {}", clip(&text, 1500)));
+                    let who = if t.agent == Agent::Claude {
+                        "Claude"
+                    } else {
+                        t.agent.label()
+                    };
+                    parts.push(format!("{who}: {}", clip(&text, 1500)));
                 }
                 if let Some(blocks) = e["message"]["content"].as_array() {
                     for b in blocks.iter().filter(|b| b["type"] == "tool_use") {
@@ -483,7 +533,46 @@ pub fn main_args(app: &AppHandle, core: &Core) -> Result<Vec<String>, String> {
 /// Create the main session the first time, or return it.
 #[tauri::command]
 pub fn open_main_session(app: AppHandle, core: CoreState<'_>) -> Result<Task, String> {
+    let local_only = core.settings().local_only;
+    let want = if local_only {
+        Agent::Local
+    } else {
+        Agent::Claude
+    };
     if let Some(t) = main_task(&core) {
+        if t.agent == want {
+            return Ok(t);
+        }
+        // Local-only mode changed: the main session moves with it and starts
+        // a fresh conversation on the new agent.
+        if crate::local::interrupt(&core, &t.id) {
+            return Err("Wait for the main session's reply to finish, then switch.".into());
+        }
+        if let Some(run) = core.chats.lock().unwrap().remove(&t.id) {
+            let s = run.session.clone();
+            tauri::async_runtime::spawn(async move { s.kill().await });
+        }
+        let model = if local_only {
+            None
+        } else {
+            core.settings().agents.claude.default_model.clone()
+        };
+        let t = core
+            .update_task(&app, &t.id, false, |x| {
+                x.agent = want;
+                x.model = model;
+                x.session_id = None;
+            })
+            .ok_or("Couldn't switch the main session.")?;
+        core.record(
+            &app,
+            &t.id,
+            json!({ "kind": "notice", "text": format!("The main session now runs on {}. It starts a fresh conversation.", want.label()), "reset": true }),
+        );
+        core.set_live(&app, &t.id, |l| {
+            l.state = "idle".into();
+            l.error = None;
+        });
         return Ok(t);
     }
     let dir = core.store.lock().unwrap().dir().join("main");
@@ -498,10 +587,14 @@ pub fn open_main_session(app: AppHandle, core: CoreState<'_>) -> Result<Task, St
         .create(NewTask {
             name: "Main".into(),
             cwd: dir,
-            agent: Agent::Claude,
+            agent: want,
             mode: Mode::Chat,
             backend: Backend::Native,
-            model: settings.agents.claude.default_model.clone(),
+            model: if local_only {
+                None
+            } else {
+                settings.agents.claude.default_model.clone()
+            },
             // Its own tools only look at and drive sessions here; anything
             // that can't be undone still asks.
             level: agent_core::Level::ActThenReport,

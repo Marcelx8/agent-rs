@@ -7,6 +7,7 @@ import {
   CircleStop,
   Folder,
   MoreHorizontal,
+  PanelRight,
   Pencil,
   RotateCcw,
   ShieldCheck,
@@ -14,7 +15,8 @@ import {
 } from "lucide-react";
 import { api, type Level, type Task } from "../api";
 import { AGENT_INFO } from "../agents";
-import { useApp } from "../state";
+import { toggleContext, useApp } from "../state";
+import { scVar } from "../session";
 import { backendLabel, LEVELS, money } from "../format";
 import { AgentMark } from "./AgentMark";
 import { Composer } from "./Composer";
@@ -63,7 +65,7 @@ export function TaskView({ task, themeKey }: { task: Task; themeKey: string }) {
               </div>
             </div>
           ) : (
-            <Transcript taskId={task.id} entries={entries} streaming={streaming} pending={pending} active={state === "running" || state === "waiting" || state === "starting"} />
+            <Transcript task={task} entries={entries} streaming={streaming} pending={pending} active={state === "running" || state === "waiting" || state === "starting"} />
           )}
           {!task.archived && <Composer taskId={task.id} state={state} />}
         </>
@@ -98,7 +100,8 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
   const running = state === "running" || state === "starting" || state === "waiting";
 
   return (
-    <header className="border-b border-line bg-panel px-5 py-2.5">
+    <header className="border-b border-line bg-panel px-5 py-2.5 relative" style={scVar(task)}>
+      <span className="swatch absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-r-full" aria-hidden />
       <div className="flex items-center gap-3 min-h-8">
         <span className="relative shrink-0">
           <AgentMark agent={task.agent} size={30} />
@@ -166,6 +169,7 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
             Close terminal
           </Button>
         )}
+        <ContextToggle />
         <div className="relative">
           <IconButton label="More" onClick={() => setMenu((m) => !m)} aria-expanded={menu}>
             <MoreHorizontal />
@@ -194,6 +198,15 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
       </div>
       {error && state === "error" && <p className="text-err text-[13px] mt-1.5 pl-[42px]">{error}</p>}
     </header>
+  );
+}
+
+function ContextToggle() {
+  const open = useApp((s) => s.contextOpen);
+  return (
+    <IconButton label={open ? "Hide the details panel (Ctrl+I)" : "Show the details panel (Ctrl+I)"} onClick={() => toggleContext()} aria-pressed={open}>
+      <PanelRight />
+    </IconButton>
   );
 }
 

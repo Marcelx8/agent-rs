@@ -32,7 +32,9 @@ export function NewTask({ onClose, onAgents }: { onClose: () => void; onAgents: 
 
   const info = AGENT_INFO[agent];
   const status = statuses[agent];
-  const effectiveMode: Mode = info.chat ? mode : "terminal";
+  const local = useApp((s) => s.connections?.local);
+  // A local model has no terminal screen of its own; a CLI without stream-json has no chat.
+  const effectiveMode: Mode = agent === "local" ? "chat" : info.chat ? mode : "terminal";
 
   const chooseAgent = (a: Agent) => {
     setAgent(a);
@@ -65,7 +67,7 @@ export function NewTask({ onClose, onAgents }: { onClose: () => void; onAgents: 
 
   return (
     <Dialog
-      title="New task"
+      title="New session"
       icon={<Plus />}
       onClose={onClose}
       footer={
@@ -74,16 +76,17 @@ export function NewTask({ onClose, onAgents }: { onClose: () => void; onAgents: 
             Cancel
           </Button>
           <Button tone="primary" onClick={create} disabled={!cwd.trim()}>
-            Create task
+            Start session
           </Button>
         </>
       }
     >
       <fieldset>
         <legend className="text-[13px] font-medium mb-1.5">Agent</legend>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 gap-2">
           {AGENTS.map((a) => {
             const s = statuses[a];
+            const isLocal = a === "local";
             const on = agent === a;
             return (
               <button
@@ -96,22 +99,27 @@ export function NewTask({ onClose, onAgents }: { onClose: () => void; onAgents: 
                   on ? "border-accent bg-raised" : "border-line hover:border-muted"
                 }`}
               >
-                <AgentMark agent={a} size={28} off={s?.state === "missing"} />
+                <AgentMark agent={a} size={28} off={isLocal ? !local?.running : s?.state === "missing"} />
                 <span className="min-w-0">
                   <span className="block font-medium leading-tight">{AGENT_INFO[a].label}</span>
                   <span
                     className={`block text-[12px] truncate ${
-                      s?.state === "signed_in" ? "text-run" : s?.state === "missing" ? "text-err" : "text-muted"
+                      (isLocal ? local?.running : s?.state === "signed_in") ? "text-run" : s?.state === "missing" ? "text-err" : "text-muted"
                     }`}
                   >
-                    {s?.state === "signed_in" ? "Signed in" : statusLine(s, checking)}
+                    {isLocal ? (local?.running ? "Running" : "Not running") : s?.state === "signed_in" ? "Signed in" : statusLine(s, checking)}
                   </span>
                 </span>
               </button>
             );
           })}
         </div>
-        {status && status.state !== "signed_in" && status.state !== "unknown" && (
+        {agent === "local" && !local?.running && (
+          <p className="text-[12.5px] text-wait mt-2">
+            Nothing answers at {settings?.localUrl}. Start llama-server first; local sessions can't read or change files.
+          </p>
+        )}
+        {agent !== "local" && status && status.state !== "signed_in" && status.state !== "unknown" && (
           <p className="text-[12.5px] text-wait mt-2">
             {status.state === "missing"
               ? `${info.label} isn't installed here. `
@@ -164,6 +172,7 @@ export function NewTask({ onClose, onAgents }: { onClose: () => void; onAgents: 
           />
           <Choice
             on={effectiveMode === "terminal"}
+            disabled={agent === "local"}
             onClick={() => setMode("terminal")}
             icon={<SquareTerminal />}
             title="Terminal"

@@ -45,6 +45,19 @@ export function toolSummary(tool: string, input: Record<string, any>): string {
       return i.message ?? "";
     case "TodoWrite":
       return `${(i.todos ?? []).length} items`;
+    case "BashOutput":
+    case "TaskOutput":
+      return i.bash_id ?? i.shell_id ?? i.task_id ?? "";
+    case "KillShell":
+    case "KillBash":
+    case "TaskStop":
+      return i.shell_id ?? i.bash_id ?? i.task_id ?? "";
+    case "Skill":
+      return i.skill ?? i.command ?? "";
+    case "SlashCommand":
+      return i.command ?? "";
+    case "ExitPlanMode":
+      return "Plan ready for review";
     default: {
       const first = Object.values(i).find((v) => typeof v === "string");
       return typeof first === "string" ? first : "";
@@ -58,6 +71,21 @@ const OWN_TOOLS: Record<string, string> = {
   send_to_session: "Sent to a session",
   read_session: "Read a session",
   stop_session: "Interrupted a session",
+  local_model_status: "Checked the local model",
+};
+
+const BUILTIN: Record<string, string> = {
+  BashOutput: "Checked a background command",
+  TaskOutput: "Checked a background task",
+  KillShell: "Stopped a background command",
+  KillBash: "Stopped a background command",
+  TaskStop: "Stopped a background task",
+  ExitPlanMode: "Plan",
+  EnterPlanMode: "Plan mode",
+  TodoWrite: "To-dos",
+  WebFetch: "Fetched a page",
+  WebSearch: "Searched the web",
+  MultiEdit: "Edit",
 };
 
 export function toolTitle(tool: string): string {
@@ -66,7 +94,7 @@ export function toolTitle(tool: string): string {
     const [, server, name] = tool.split("__");
     return `${name ?? tool} (${server})`;
   }
-  return tool;
+  return BUILTIN[tool] ?? tool;
 }
 
 export function folderName(p: string): string {

@@ -253,6 +253,32 @@ pub fn is_auth_failure(error: Option<&str>, text: &str) -> bool {
         || (t.contains("401") && (t.contains("auth") || t.contains("token")))
 }
 
+/// Did a turn fail because the network or the API was unreachable or
+/// overloaded, rather than because of the request? Such a turn is worth
+/// sending again once the connection is back.
+pub fn is_network_failure(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    [
+        "connection error",
+        "econnreset",
+        "econnrefused",
+        "etimedout",
+        "enotfound",
+        "eai_again",
+        "socket hang up",
+        "fetch failed",
+        "network error",
+        "request timed out",
+        "overloaded",
+        "529",
+        "503 service",
+        "502 bad gateway",
+        "unable to connect",
+    ]
+    .iter()
+    .any(|k| t.contains(k))
+}
+
 /// A user prompt line.
 pub fn user_message(text: &str) -> Value {
     json!({
@@ -312,6 +338,19 @@ pub fn deny(request_id: &str, message: &str, interrupt: bool) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spots_network_failures() {
+        assert!(is_network_failure("API Error: Connection error."));
+        assert!(is_network_failure(
+            "API Error: 529 {\"type\":\"overloaded_error\"}"
+        ));
+        assert!(is_network_failure(
+            "request to https://api.anthropic.com failed, reason: getaddrinfo ENOTFOUND"
+        ));
+        assert!(!is_network_failure("I fixed the failing test."));
+        assert!(!is_network_failure("Invalid API key"));
+    }
 
     #[test]
     fn classifies_permission_requests() {

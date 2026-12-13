@@ -10,6 +10,9 @@
 //!   expired login does (401); `auth login` removes the file.
 //! - With `--mcp-config`, a prompt `delegate: <folder> | <brief>` calls the
 //!   config's first server's `start_session` tool, like the main session.
+//! - `demo: subagent|todos|plan|compact|background|rich|mock` plays back what
+//!   Claude Code emits for that feature, to try the app's rendering.
+//! - `--resume gone...` fails the way a missing conversation does.
 
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Read, Write};
@@ -84,8 +87,22 @@ fn main() {
                 r#"{{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","email":"you@example.com","configDirectory":"~/.claude"}}"#
             ),
             Some("login") => {
+                // Shaped like the real one: a link (as an OSC 8 hyperlink), then a
+                // prompt for the code the page shows.
+                println!("Opening browser to sign in…");
+                println!("If the browser didn't open, visit:");
+                let url = "https://example.invalid/oauth/authorize?fake=1";
+                println!("\x1b]8;;{url}\x07{url}\x1b]8;;\x07");
+                print!("Paste code here if prompted > ");
+                let _ = io::stdout().flush();
+                let mut code = String::new();
+                let _ = io::stdin().read_line(&mut code);
+                if code.trim().is_empty() || code.trim() == "bad" {
+                    println!("\nOAuth error: invalid code");
+                    std::process::exit(1);
+                }
                 let _ = std::fs::remove_file(reject_flag());
-                println!("fake-claude: signed in again.");
+                println!("\nLogin successful.");
             }
             Some(other) => println!("fake-claude: auth {other} does nothing here."),
             None => {}
@@ -120,6 +137,10 @@ fn main() {
         .position(|a| a == "--resume" || a == "--session-id")
         .and_then(|i| args.get(i + 1).cloned())
         .unwrap_or_else(|| "fake-session-1".into());
+    if session_id.starts_with("gone") {
+        eprintln!("No conversation found with session ID: {session_id}");
+        std::process::exit(1);
+    }
     let cwd = std::env::current_dir()
         .map(|p| p.display().to_string())
         .unwrap_or_default();
@@ -209,6 +230,16 @@ fn main() {
                     );
                     continue;
                 }
+                if let Some(which) = text.strip_prefix("demo:") {
+                    let reply = demo(which.trim(), &session_id, &cwd);
+                    out(
+                        json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":reply}]},"session_id":session_id,"parent_tool_use_id":null}),
+                    );
+                    out(
+                        json!({"type":"result","subtype":"success","is_error":false,"result":reply,"session_id":session_id,"total_cost_usd":0.0123,"duration_ms":4200,"num_turns":3}),
+                    );
+                    continue;
+                }
                 for chunk in ["Working ", "on it."] {
                     out(
                         json!({"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":chunk}},"session_id":session_id}),
@@ -275,5 +306,130 @@ fn main() {
             }
             _ => {}
         }
+    }
+}
+
+/// Play back what Claude Code emits for one feature. Returns the closing reply.
+fn demo(which: &str, sid: &str, cwd: &str) -> String {
+    let say = |parent: Option<&str>, content: Value| {
+        out(
+            json!({"type":"assistant","message":{"role":"assistant","content":content},"session_id":sid,"parent_tool_use_id":parent}),
+        );
+    };
+    let result = |parent: Option<&str>, id: &str, text: &str| {
+        out(
+            json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":id,"content":text}]},"session_id":sid,"parent_tool_use_id":parent}),
+        );
+    };
+    match which {
+        "subagent" => {
+            let t = "toolu_task_1";
+            say(
+                None,
+                json!([{"type":"text","text":"I'll have a subagent map the login code while I look at the tests."},
+                {"type":"tool_use","id":t,"name":"Task","input":{"description":"Map the login flow","subagent_type":"Explore","prompt":"Find where the OAuth token is read and refreshed. Report file paths and the order of calls."}}]),
+            );
+            say(
+                Some(t),
+                json!([{"type":"tool_use","id":"toolu_s1","name":"Grep","input":{"pattern":"refresh_token","path":"src"}}]),
+            );
+            result(
+                Some(t),
+                "toolu_s1",
+                "src/auth/token.rs:42\nsrc/auth/session.rs:118",
+            );
+            say(
+                Some(t),
+                json!([{"type":"tool_use","id":"toolu_s2","name":"Read","input":{"file_path":format!("{cwd}/src/auth/token.rs")}}]),
+            );
+            result(Some(t), "toolu_s2", "pub fn refresh(...) { ... }");
+            say(
+                Some(t),
+                json!([{"type":"text","text":"The token is read once at start and refreshed in session.rs."}]),
+            );
+            result(None, t, "**Login flow**\n\n1. `token.rs:42` reads the token at start.\n2. `session.rs:118` refreshes it on a 401.\n\nNothing clears the cached token after a refresh fails.");
+            "The subagent found it: a failed refresh leaves the old token cached, so every later call gets a 401.".into()
+        }
+        "todos" => {
+            say(
+                None,
+                json!([{"type":"tool_use","id":"toolu_todo_1","name":"TodoWrite","input":{"todos":[
+                {"content":"Reproduce the 401","status":"completed","activeForm":"Reproducing the 401"},
+                {"content":"Clear the cached token on a failed refresh","status":"in_progress","activeForm":"Clearing the cached token on a failed refresh"},
+                {"content":"Add a test","status":"pending","activeForm":"Adding a test"}]}}]),
+            );
+            result(
+                None,
+                "toolu_todo_1",
+                "Todos have been modified successfully.",
+            );
+            "Plan's on the list; I'm on the second item.".into()
+        }
+        "plan" => {
+            say(
+                None,
+                json!([{"type":"tool_use","id":"toolu_plan_1","name":"ExitPlanMode","input":{"plan":"## Fix the stale token\n\n1. Clear the cache in `session.rs` when a refresh fails.\n2. Show **Sign in again** instead of retrying.\n3. Add a test that fakes a failed refresh."}}]),
+            );
+            result(
+                None,
+                "toolu_plan_1",
+                "User has approved your plan. You can now start coding.",
+            );
+            "Starting on step 1.".into()
+        }
+        "compact" => {
+            out(json!({"type":"system","subtype":"status","status":"compacting","session_id":sid}));
+            out(
+                json!({"type":"system","subtype":"compact_boundary","session_id":sid,"compact_metadata":{"trigger":"auto","pre_tokens":167000}}),
+            );
+            out(
+                json!({"type":"user","message":{"role":"user","content":"This session is being continued from a previous conversation that ran out of context. The conversation is summarized below:\n\n- Fixing the stale token bug in `session.rs`.\n- Plan approved; step 1 done."},"session_id":sid,"parent_tool_use_id":null}),
+            );
+            "Carrying on with step 2.".into()
+        }
+        "background" => {
+            say(
+                None,
+                json!([{"type":"tool_use","id":"toolu_bg_1","name":"Bash","input":{"command":"npm run dev","run_in_background":true,"description":"Start the dev server"}}]),
+            );
+            result(
+                None,
+                "toolu_bg_1",
+                "Command running in background with ID: bash_1",
+            );
+            say(
+                None,
+                json!([{"type":"tool_use","id":"toolu_bg_2","name":"BashOutput","input":{"bash_id":"bash_1"}}]),
+            );
+            result(None, "toolu_bg_2", "VITE ready in 412 ms");
+            "The dev server is up.".into()
+        }
+        "rich" => {
+            say(
+                None,
+                json!([{"type":"tool_use","id":"toolu_gh_1","name":"mcp__github__list_pull_requests","input":{"owner":"acme","repo":"web","state":"open"}}]),
+            );
+            result(None, "toolu_gh_1", "3 open pull requests");
+            say(
+                None,
+                json!([{"type":"tool_use","id":"toolu_sl_1","name":"mcp__slack__slack_search_public","input":{"query":"login 401"}}]),
+            );
+            result(None, "toolu_sl_1", "2 messages");
+            "Here's where the time goes on a cold start.\n\n```chart\n{\"type\":\"bar\",\"title\":\"Cold start\",\"unit\":\"ms\",\"labels\":[\"Load config\",\"Check login\",\"Start Claude\",\"First reply\"],\"series\":[{\"name\":\"Before\",\"data\":[40,620,900,2100]},{\"name\":\"After\",\"data\":[38,0,880,1900]}]}\n```\n\nAnd the flow after the fix:\n\n```mermaid\nflowchart LR\n  A[Request] --> B{401?}\n  B -- no --> C[Done]\n  B -- yes --> D[Refresh token]\n  D -- ok --> A\n  D -- fails --> E[Sign in again]\n```\n\n| Step | Before | After |\n|---|---|---|\n| Check login | 620 ms | skipped |\n| First reply | 2.1 s | 1.9 s |".into()
+        }
+        "mock" => {
+            let path = format!("{cwd}/mock.html");
+            let html = "<!doctype html><html><body style=\"font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0;background:#f5f6f8\"><div style=\"background:white;padding:32px 40px;border-radius:16px;box-shadow:0 8px 30px #0001;width:min(320px,calc(100vw - 112px))\"><h2 style=\"margin:0 0 6px\">Welcome back</h2><p style=\"color:#667;margin:0 0 20px\">Sign in to carry on.</p><button style=\"width:100%;padding:10px;border:0;border-radius:10px;background:#3b6ef5;color:white;font-size:15px\">Continue with Claude</button></div></body></html>";
+            let _ = std::fs::write(&path, html);
+            say(
+                None,
+                json!([{"type":"tool_use","id":"toolu_w_1","name":"Write","input":{"file_path":path,"content":html}}]),
+            );
+            result(None, "toolu_w_1", "File created successfully.");
+            "I made a mock of the sign-in screen in mock.html.".into()
+        }
+        _ => format!(
+            "No demo called {which}. Try subagent, todos, plan, compact, background, rich or mock."
+        ),
     }
 }

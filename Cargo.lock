@@ -49,6 +49,7 @@ dependencies = [
  "agent-store",
  "base64 0.22.1",
  "portable-pty",
+ "reqwest",
  "serde",
  "serde_json",
  "tauri",

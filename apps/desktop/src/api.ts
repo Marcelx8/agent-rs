@@ -2,8 +2,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type Mode = "chat" | "terminal";
-export type Agent = "claude" | "codex" | "gemini";
-export const AGENTS: Agent[] = ["claude", "codex", "gemini"];
+export type Agent = "claude" | "codex" | "gemini" | "local";
+export const AGENTS: Agent[] = ["claude", "codex", "gemini", "local"];
+/** Agents that are a CLI you install and sign in to. */
+export const CLI_AGENTS: Agent[] = ["claude", "codex", "gemini"];
 export type Level = "draft" | "ask" | "act_then_report" | "autonomous";
 export type Gate = "none" | "review_after" | "approve_before" | "always_human";
 export type Risk = "read" | "reversible" | "external" | "irreversible";
@@ -31,6 +33,8 @@ export interface Task {
   role?: string | null;
   /** The main session that started it, if any. */
   parent?: string | null;
+  /** Index into the session palette, 0 to 7. */
+  color?: number | null;
 }
 
 export interface Ask {
@@ -109,6 +113,34 @@ export interface Settings {
   theme: "system" | "dark" | "light";
   useLoginOnly: boolean;
   checkLoginOnStart: boolean;
+  localUrl: string;
+  localOnly: boolean;
+  sendWithEnter: boolean;
+}
+
+export interface LocalInfo {
+  running: boolean;
+  loading: boolean;
+  models: string[];
+  url: string;
+  error: string | null;
+}
+
+export interface Reach {
+  name: string;
+  host: string;
+  ok: boolean;
+  ms: number | null;
+  error: string | null;
+}
+
+export interface Connections {
+  online: boolean;
+  hosts: Reach[];
+  proxy: string | null;
+  local: LocalInfo;
+  toolsServer: string | null;
+  checkedAt: number;
 }
 
 /** One line of a task's log, as written by the Rust side. */
@@ -162,6 +194,13 @@ export const api = {
   claudeLoginInfo: () => invoke<ClaudeLoginInfo>("claude_login_info"),
   taskCommands: (taskId: string) => invoke<SlashCommand[]>("task_commands", { taskId }),
   openMainSession: () => invoke<Task>("open_main_session"),
+  setColor: (taskId: string, color: number) => invoke<void>("set_task_color", { taskId, color }),
+  readNotes: (taskId: string) => invoke<string | null>("read_notes", { taskId }),
+  readTaskFile: (taskId: string, path: string) => invoke<string>("read_task_file", { taskId, path }),
+  openPreview: (p: { taskId?: string; path?: string; html?: string }) =>
+    invoke<void>("open_preview", { taskId: p.taskId ?? null, path: p.path ?? null, html: p.html ?? null }),
+  localInfo: () => invoke<LocalInfo>("local_info"),
+  connections: () => invoke<Connections>("connections"),
 };
 
 export function on<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {

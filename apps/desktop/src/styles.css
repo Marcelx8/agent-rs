@@ -26,6 +26,17 @@
   --c-claude: #e3a36f;
   --c-codex: #b4bcff;
   --c-gemini: #79c3ea;
+  --c-local: #c7d36f;
+  /* Session colours: on rail bars, bubbles and chips. Kept clear of the lamp
+     colours (green, amber, red) and of the main session's blue. */
+  --s0: #b392f0;
+  --s1: #f08cb8;
+  --s2: #a5d86e;
+  --s3: #f5a97f;
+  --s4: #56d4dd;
+  --s5: #e6c76b;
+  --s6: #d98ce8;
+  --s7: #c9b28a;
   --c-shadow: 0 18px 50px -12px rgba(0, 0, 0, 0.55);
   color-scheme: dark;
 }
@@ -46,6 +57,15 @@
   --c-claude: #b0612a;
   --c-codex: #4b52c4;
   --c-gemini: #1d7cab;
+  --c-local: #6f7a12;
+  --s0: #7a4fd0;
+  --s1: #c2417e;
+  --s2: #4d8a1f;
+  --s3: #c45e24;
+  --s4: #13848f;
+  --s5: #9a7a10;
+  --s6: #a43fb8;
+  --s7: #86704a;
   --c-shadow: 0 18px 50px -14px rgba(28, 34, 48, 0.28);
   color-scheme: light;
 }
@@ -66,6 +86,13 @@
   --color-claude: var(--c-claude);
   --color-codex: var(--c-codex);
   --color-gemini: var(--c-gemini);
+  --color-local: var(--c-local);
+  /* Rounder than Tailwind's defaults throughout. */
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5625rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
   --font-sans: "IBM Plex Sans", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 }
@@ -134,7 +161,7 @@ body {
   display: inline-grid;
   place-items: center;
   flex: none;
-  border-radius: 5px;
+  border-radius: 7px;
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1;
@@ -145,6 +172,7 @@ body {
 .mark[data-agent="claude"] { --mark: var(--c-claude); }
 .mark[data-agent="codex"] { --mark: var(--c-codex); }
 .mark[data-agent="gemini"] { --mark: var(--c-gemini); }
+.mark[data-agent="local"] { --mark: var(--c-local); }
 .mark[data-off="true"] { filter: grayscale(1); opacity: 0.55; }
 
 kbd {
@@ -207,7 +235,7 @@ kbd {
 .prose-claude pre {
   background: var(--c-base);
   border: 1px solid var(--c-line);
-  border-radius: 6px;
+  border-radius: 10px;
   padding: 0.7em 0.9em;
   overflow-x: auto;
 }
@@ -255,4 +283,69 @@ select {
   background-repeat: no-repeat;
   background-position: right 9px center;
   padding-right: 28px !important;
+}
+
+/* Long chats: let the browser skip laying out rows that are off screen. */
+.row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
+}
+
+/* A session's reply, tinted with its colour. */
+.bubble {
+  /* --sc comes from the row, so the bubble wears its session's colour. */
+  background: color-mix(in srgb, var(--sc, var(--c-muted)) 9%, var(--c-panel));
+  border: 1px solid color-mix(in srgb, var(--sc, var(--c-muted)) 34%, var(--c-line));
+}
+.swatch {
+  background: var(--sc, var(--c-muted));
+}
+.tint {
+  background: color-mix(in srgb, var(--sc, var(--c-muted)) 12%, transparent);
+}
+
+/* Chart series: the reference categorical order, stepped per theme. */
+:root,
+[data-theme="dark"] {
+  --v1: #338ced; --v2: #e76624; --v3: #00a888; --v4: #d28e05;
+  --v5: #e24d8b; --v6: #0aac23; --v7: #9887ef; --v8: #eb6263;
+}
+[data-theme="light"] {
+  --v1: #257de0; --v2: #f47230; --v3: #00b894; --v4: #f2a600;
+  --v5: #ee7fac; --v6: #008a17; --v7: #6a4ce2; --v8: #ec4647;
+}
+
+/* Diagrams follow the theme through their own CSS variables. */
+.diagram svg {
+  max-width: 100%;
+  height: auto;
+}
+.diagram[data-fit="false"] svg {
+  max-width: none;
+}
+
+/* Drag handles between the panels. */
+.resizer {
+  width: 7px;
+  margin: 0 -3px;
+  flex: none;
+  cursor: col-resize;
+  position: relative;
+  z-index: 5;
+  touch-action: none;
+}
+.resizer::after {
+  content: "";
+  position: absolute;
+  inset: 0 3px;
+  background: transparent;
+  transition: background 120ms;
+}
+.resizer:hover::after,
+.resizer:focus-visible::after,
+.resizer[data-dragging="true"]::after {
+  background: var(--c-accent);
+}
+.resizer:focus-visible {
+  outline: none;
 }

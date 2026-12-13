@@ -1,24 +1,29 @@
 import { useEffect, useMemo, useState } from "react";
-import { boot, getState, requestSignIn, selectTask, useApp } from "./state";
+import { boot, getState, requestSignIn, selectTask, toggleContext, toggleRail, useApp } from "./state";
 import { Rail } from "./components/Rail";
 import { TaskView } from "./components/TaskView";
 import { NewTask } from "./components/NewTask";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { AgentsDialog } from "./components/AgentsDialog";
 import { AgentMark } from "./components/AgentMark";
+import { ContextPanel } from "./components/ContextPanel";
+import { PreviewModal } from "./components/PreviewModal";
+import { GuideDialog } from "./components/GuideDialog";
 import { Button, Dialog } from "./components/ui";
 import { AGENTS, api } from "./api";
 import { AGENT_INFO, statusLine } from "./agents";
 import { Keyboard, Network, Plus } from "lucide-react";
 
-type DialogName = "new" | "settings" | "agents" | "shortcuts";
+type DialogName = "new" | "settings" | "agents" | "shortcuts" | "guide";
 
 const SHORTCUTS: [string[], string][] = [
-  [["Ctrl", "T"], "New Claude session in the folder you used last"],
-  [["Ctrl", "N"], "Start a new task, choosing folder and agent"],
   [["Ctrl", "M"], "Open the main session"],
-  [["Ctrl", "1"], "Switch to a task by its place in the list, 1 to 9"],
-  [["Ctrl", "Enter"], "Send a message in a chat task"],
+  [["Ctrl", "T"], "New session in the folder you used last"],
+  [["Ctrl", "N"], "New session, choosing folder and agent"],
+  [["Ctrl", "1"], "Switch to a session by its place in the list, 1 to 9"],
+  [["Ctrl", "B"], "Show or hide the session list"],
+  [["Ctrl", "I"], "Show or hide the details panel"],
+  [["Enter"], "Send, or Ctrl+Enter if you changed it in Settings"],
   [["/"], "Commands and skills, at the start of a message"],
   [["Esc"], "Close a dialog or menu"],
   [["Ctrl", "/"], "Show these shortcuts"],
@@ -78,6 +83,12 @@ export default function App() {
       } else if (e.key.toLowerCase() === "n") {
         e.preventDefault();
         setDialog("new");
+      } else if (e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        toggleRail();
+      } else if (e.key.toLowerCase() === "i") {
+        e.preventDefault();
+        toggleContext();
       } else if (e.key === "/") {
         e.preventDefault();
         setDialog((d) => (d === "shortcuts" ? null : "shortcuts"));
@@ -104,14 +115,15 @@ export default function App() {
       return;
     }
     setQuickError(null);
+    const agent = st.settings.localOnly ? "local" : "claude";
     try {
       const t = await api.createTask({
         name: "",
         cwd: recent.cwd,
-        agent: "claude",
+        agent,
         mode: "chat",
         backend: recent.backend,
-        model: st.settings.agents.claude?.defaultModel ?? null,
+        model: st.settings.agents[agent]?.defaultModel ?? null,
         level: st.settings.defaultLevel,
       });
       await selectTask(t.id);
@@ -130,6 +142,8 @@ export default function App() {
   }
 
   const task = selected ? tasks[selected] : undefined;
+  const contextOpen = useApp((s) => s.contextOpen);
+  const preview = useApp((s) => s.preview);
 
   if (bootError) return <p className="p-6 text-err">agent-rs couldn't start: {bootError}</p>;
   if (!ready) return null;
@@ -141,19 +155,23 @@ export default function App() {
         onSettings={() => setDialog("settings")}
         onAgents={() => setDialog("agents")}
         onShortcuts={() => setDialog("shortcuts")}
+        onGuide={() => setDialog("guide")}
         onMain={openMain}
       />
       {task ? (
-        <TaskView key={task.id} task={task} themeKey={theme} />
+        <>
+          <TaskView key={task.id} task={task} themeKey={theme} />
+          {contextOpen && <ContextPanel task={task} />}
+        </>
       ) : (
         <main className="flex-1 grid place-items-center px-8">
           <div className="max-w-[520px] w-full">
-            <h1 className="text-[22px] font-semibold tracking-tight mb-2">One lane per piece of work</h1>
+            <h1 className="text-[22px] font-semibold tracking-tight mb-2">Start with the main session</h1>
             <p className="text-muted mb-6">
-              Each task runs its own agent in its own folder, on your own login. Anything that wants your approval shows up
-              under Needs you, whichever task it came from.
+              Tell the main session what you're working on. It opens a session per piece of work, each in its own folder on
+              your own login, and keeps track of them. Anything that wants your approval shows up under Needs you.
             </p>
-            <div className="grid grid-cols-3 gap-2 mb-6">
+            <div className="grid grid-cols-4 gap-2 mb-6">
               {AGENTS.map((a) => {
                 const st = statuses[a];
                 return (
@@ -181,13 +199,13 @@ export default function App() {
               })}
             </div>
             <div className="flex items-center gap-3">
-              <Button tone="primary" onClick={() => setDialog("new")}>
-                <Plus />
-                New task
-              </Button>
-              <Button tone="plain" onClick={openMain}>
+              <Button tone="primary" onClick={openMain}>
                 <Network />
-                Open main session
+                Open the main session
+              </Button>
+              <Button tone="plain" onClick={() => setDialog("new")}>
+                <Plus />
+                New session
               </Button>
               <Button tone="quiet" onClick={() => setDialog("shortcuts")}>
                 <Keyboard />
@@ -210,6 +228,8 @@ export default function App() {
           signIn={signIn ?? undefined}
         />
       )}
+      {dialog === "guide" && <GuideDialog onClose={() => setDialog(null)} />}
+      {preview && <PreviewModal preview={preview} />}
       {quickError && (
         <div role="alert" className="fixed bottom-4 right-4 max-w-[420px] rounded-md border border-err/40 bg-panel px-3 py-2 text-[13px] text-err shadow-lg">
           {quickError}

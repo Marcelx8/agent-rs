@@ -76,6 +76,9 @@ pub struct Task {
     /// The task that started this one (the main session), if any.
     #[serde(default)]
     pub parent: Option<String>,
+    /// Index into the app's session colours.
+    #[serde(default)]
+    pub color: Option<u8>,
     pub created_at: u64,
     pub updated_at: u64,
 }
@@ -123,6 +126,8 @@ pub struct AgentsConfig {
     pub codex: AgentConfig,
     #[serde(default)]
     pub gemini: AgentConfig,
+    #[serde(default)]
+    pub local: AgentConfig,
 }
 
 impl AgentsConfig {
@@ -131,6 +136,7 @@ impl AgentsConfig {
             Agent::Claude => &self.claude,
             Agent::Codex => &self.codex,
             Agent::Gemini => &self.gemini,
+            Agent::Local => &self.local,
         }
     }
 }
@@ -161,7 +167,23 @@ pub struct Settings {
     /// Make one tiny request when the app starts, to confirm the login works.
     #[serde(default = "yes")]
     pub check_login_on_start: bool,
+    /// llama.cpp's `llama-server` address.
+    #[serde(default = "default_local_url")]
+    pub local_url: String,
+    /// Run every session on llama.cpp, without Claude, Codex or Gemini.
+    #[serde(default)]
+    pub local_only: bool,
+    /// Enter sends a message (Shift+Enter for a new line). Off: Ctrl+Enter sends.
+    #[serde(default = "yes")]
+    pub send_with_enter: bool,
 }
+
+pub fn default_local_url() -> String {
+    "http://127.0.0.1:8080".into()
+}
+
+/// How many session colours the app has.
+pub const COLORS: u8 = 8;
 
 fn yes() -> bool {
     true
@@ -187,6 +209,9 @@ impl Default for Settings {
             theme: default_theme(),
             use_login_only: true,
             check_login_on_start: true,
+            local_url: default_local_url(),
+            local_only: false,
+            send_with_enter: true,
         }
     }
 }
@@ -209,6 +234,17 @@ impl Settings {
     pub fn paths(&self, agent: Agent) -> &ProgramPaths {
         &self.agents.get(agent).paths
     }
+}
+
+/// The colour fewest open tasks use, lowest first.
+fn least_used(tasks: &[Task]) -> u8 {
+    let mut n = [0usize; COLORS as usize];
+    for t in tasks.iter().filter(|t| !t.archived) {
+        if let Some(c) = t.color {
+            n[(c % COLORS) as usize] += 1;
+        }
+    }
+    (0..COLORS).min_by_key(|c| n[*c as usize]).unwrap_or(0)
 }
 
 pub struct Store {
@@ -240,7 +276,15 @@ impl Store {
     pub fn open(dir: impl Into<PathBuf>) -> Result<Self> {
         let dir = dir.into();
         fs::create_dir_all(dir.join("logs"))?;
-        let tasks: Vec<Task> = read_json(&dir.join("tasks.json"))?;
+        let mut tasks: Vec<Task> = read_json(&dir.join("tasks.json"))?;
+        // Tasks from before colours: hand them out in the order they were made.
+        tasks.sort_by_key(|t| t.created_at);
+        for i in 0..tasks.len() {
+            if tasks[i].color.is_none() {
+                let c = least_used(&tasks[..i]);
+                tasks[i].color = Some(c);
+            }
+        }
         let settings: Settings = read_json::<Settings>(&dir.join("settings.json"))?.migrate();
         Ok(Store {
             dir,
@@ -321,7 +365,9 @@ impl Store {
             cwd: new.cwd,
             agent: new.agent,
             // Only Claude Code has a chat mode.
-            mode: if new.agent.supports_chat() {
+            mode: if new.agent == Agent::Local {
+                Mode::Chat
+            } else if new.agent.supports_chat() {
                 new.mode
             } else {
                 Mode::Terminal
@@ -338,6 +384,7 @@ impl Store {
             last_result: None,
             role: None,
             parent: new.parent,
+            color: Some(least_used(&self.tasks)),
             created_at: now,
             updated_at: now,
         };
@@ -454,6 +501,18 @@ mod tests {
             .map(|_| s.create(new(Mode::Chat)).unwrap().name)
             .collect();
         assert_eq!(names, ["agent-rs", "agent-rs 2", "agent-rs 3"]);
+    }
+
+    #[test]
+    fn sessions_get_different_colours_and_local_is_chat() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path()).unwrap();
+        let a = s.create(new(Mode::Chat)).unwrap();
+        let b = s.create(new(Mode::Chat)).unwrap();
+        assert_ne!(a.color, b.color);
+        let mut n = new(Mode::Terminal);
+        n.agent = Agent::Local;
+        assert_eq!(s.create(n).unwrap().mode, Mode::Chat);
     }
 
     #[test]

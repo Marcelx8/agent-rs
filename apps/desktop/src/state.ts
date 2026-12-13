@@ -5,6 +5,7 @@ import {
   type Agent,
   type AgentStatus,
   type Backend,
+  type Connections,
   type Live,
   type LogEntry,
   type LoginCheck,
@@ -34,7 +35,28 @@ interface State {
   commands: Record<string, SlashCommand[]>;
   /** Open the Agents dialog straight into this agent's sign-in. */
   signIn: Agent | null;
+  /** The right-hand panel with the selected session's details. */
+  contextOpen: boolean;
+  /** The left-hand list of sessions; closed, it shrinks to a strip of icons. */
+  railOpen: boolean;
+  connections: Connections | null;
+  checkingConnections: boolean;
+  /** A file or snippet shown in the preview window. */
+  preview: Preview | null;
   ready: boolean;
+}
+
+export interface Preview {
+  title: string;
+  /** A file in the task's folder, read through the app. */
+  taskId?: string;
+  path?: string;
+  /** Or the markup itself, from a code block. */
+  html?: string;
+  /** A diagram, chart or table from a reply, opened larger. */
+  mermaid?: string;
+  chart?: string;
+  markdown?: string;
 }
 
 let state: State = {
@@ -50,6 +72,11 @@ let state: State = {
   claudeLogin: { check: null, checking: false },
   commands: {},
   signIn: null,
+  contextOpen: localStorage.getItem("agentrs.context") !== "closed",
+  railOpen: localStorage.getItem("agentrs.rail") !== "closed",
+  connections: null,
+  checkingConnections: false,
+  preview: null,
   ready: false,
 };
 const subs = new Set<() => void>();
@@ -72,8 +99,13 @@ export function useApp<T>(pick: (s: State) => T): T {
 
 export const getState = () => state;
 
+/** When this run of the app started, to tell a saved conversation from one started now. */
+export const BOOTED_AT = Date.now();
+
 export async function selectTask(id: string | null) {
   set({ selected: id });
+  // Reopen on the same session next time.
+  if (id) localStorage.setItem("agentrs.selected", id);
   if (id && !state.logs[id]) {
     const entries = await api.history(id);
     set((s) => ({ logs: { ...s.logs, [id]: entries } }));
@@ -108,6 +140,36 @@ export async function loadModels(agent: Agent, backend: Backend): Promise<ModelO
   return list;
 }
 
+export function toggleContext(open?: boolean) {
+  const next = open ?? !state.contextOpen;
+  localStorage.setItem("agentrs.context", next ? "open" : "closed");
+  set({ contextOpen: next });
+}
+
+export function toggleRail(open?: boolean) {
+  const next = open ?? !state.railOpen;
+  localStorage.setItem("agentrs.rail", next ? "open" : "closed");
+  set({ railOpen: next });
+}
+
+export function showPreview(p: Preview | null) {
+  set({ preview: p });
+}
+
+/** Check the network, providers and the local model. */
+export async function refreshConnections() {
+  if (state.checkingConnections) return;
+  set({ checkingConnections: true });
+  try {
+    const connections = await api.connections();
+    set({ connections });
+  } catch {
+    /* keep the last result */
+  } finally {
+    set({ checkingConnections: false });
+  }
+}
+
 export function requestSignIn(agent: Agent | null) {
   set({ signIn: agent });
 }
@@ -133,6 +195,25 @@ export async function checkClaudeLogin() {
 
 export const modelsKey = (agent: Agent, backend: Backend) => `${agent}:${backendKey(backend)}`;
 
+// Tokens arrive many times a second; draw them at most once a frame so a
+// long reply doesn't re-render the chat for every token.
+const pendingDeltas = new Map<string, string>();
+let frame = 0;
+function queueDelta(taskId: string, text: string) {
+  pendingDeltas.set(taskId, (pendingDeltas.get(taskId) ?? "") + text);
+  if (frame) return;
+  frame = requestAnimationFrame(() => {
+    frame = 0;
+    const batch = new Map(pendingDeltas);
+    pendingDeltas.clear();
+    set((s) => {
+      const streaming = { ...s.streaming };
+      batch.forEach((t, id) => (streaming[id] = (streaming[id] ?? "") + t));
+      return { streaming };
+    });
+  });
+}
+
 let booting: Promise<void> | null = null;
 
 /** Subscribe to events and load tasks. Safe to call more than once. */
@@ -154,10 +235,9 @@ async function start() {
     on<Live>("task-live", (l) => set((s) => ({ live: { ...s.live, [l.taskId]: l } }))),
     on<{ taskId: string; entry: LogEntry }>("task-log", ({ taskId, entry }) =>
       set((s) => {
-        const streaming =
-          entry.kind === "assistant" || entry.kind === "result" || entry.kind === "session_end"
-            ? { ...s.streaming, [taskId]: "" }
-            : s.streaming;
+        const done = entry.kind === "assistant" || entry.kind === "result" || entry.kind === "session_end";
+        if (done) pendingDeltas.delete(taskId);
+        const streaming = done ? { ...s.streaming, [taskId]: "" } : s.streaming;
         const log = s.logs[taskId];
         return { streaming, logs: log ? { ...s.logs, [taskId]: [...log, entry] } : s.logs };
       }),
@@ -193,9 +273,11 @@ async function start() {
         return { models };
       });
     }),
-    on<{ taskId: string; text: string }>("task-delta", ({ taskId, text }) =>
-      set((s) => ({ streaming: { ...s.streaming, [taskId]: (s.streaming[taskId] ?? "") + text } })),
-    ),
+    on<{ taskId: string; text: string }>("task-delta", ({ taskId, text }) => queueDelta(taskId, text)),
+    on<{ taskId: string }>("task-delta-reset", ({ taskId }) => {
+      pendingDeltas.delete(taskId);
+      set((s) => ({ streaming: { ...s.streaming, [taskId]: "" } }));
+    }),
   ]);
   const [tasks, live, settings, login] = await Promise.all([
     api.listTasks(),
@@ -210,7 +292,17 @@ async function start() {
     settings,
     ready: true,
   });
-  const first = tasks.find((t) => !t.archived);
+  // Come back where you left off: the last session you had open, else the main session.
+  const remembered = tasks.find((t) => t.id === localStorage.getItem("agentrs.selected") && !t.archived);
+  const first = remembered ?? tasks.find((t) => t.role === "main" && !t.archived) ?? tasks.find((t) => !t.archived);
   if (first) await selectTask(first.id);
   void refreshAgents();
+  void refreshConnections();
+  // Re-check when the network comes or goes, and now and then while the
+  // window is in view; nothing runs while it's hidden.
+  window.addEventListener("online", () => void refreshConnections());
+  window.addEventListener("offline", () => void refreshConnections());
+  setInterval(() => {
+    if (document.visibilityState === "visible") void refreshConnections();
+  }, 90_000);
 }

@@ -112,6 +112,12 @@ pub async fn probe_status(agent: Agent, backend: &Backend, paths: &ProgramPaths)
         checked: None,
         detail: None,
     };
+    if !agent.is_cli() {
+        // llama.cpp is a server; the app checks it over HTTP.
+        status.state = AuthState::Unknown;
+        status.detail = Some("Checked by the app over HTTP".into());
+        return status;
+    }
     match probe_version(agent, backend, paths).await {
         Ok(v) => status.version = Some(v),
         Err(e) => {
@@ -159,6 +165,7 @@ pub async fn probe_status(agent: Agent, backend: &Backend, paths: &ProgramPaths)
                 }
             }
         }
+        Agent::Local => (AuthState::Unknown, None),
         Agent::Gemini => match gemini_auth_facts(backend).await {
             Ok(text) => agent::parse_gemini_auth(&text),
             Err(e) => {

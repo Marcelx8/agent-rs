@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CircleStop, Hand, SendHorizontal, Slash } from "lucide-react";
 import { api, type LiveState, type SlashCommand } from "../api";
+import { AGENT_INFO } from "../agents";
 import { loadCommands, requestSignIn, useApp } from "../state";
 import { Button } from "./ui";
 
@@ -24,6 +25,8 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
   const warmed = useRef(false);
   const remote = useApp((s) => s.commands[taskId]);
   const busy = state === "running" || state === "waiting" || state === "starting";
+  const withEnter = useApp((s) => s.settings?.sendWithEnter ?? true);
+  const agentLabel = useApp((s) => AGENT_INFO[s.tasks[taskId]?.agent ?? "claude"].label);
   const live = busy || state === "idle";
 
   useEffect(() => {
@@ -166,14 +169,16 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
                 return;
               }
             }
-            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+            // Ctrl+Enter always sends. Plain Enter sends too unless that's turned off;
+            // Shift+Enter is always a new line. IME composition never sends.
+            if (e.key === "Enter" && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey || (withEnter && !e.shiftKey && !e.altKey))) {
               e.preventDefault();
               void send();
             }
           }}
           rows={3}
           placeholder={
-            busy ? "Add a follow-up. It's sent when Claude finishes this step." : "What should Claude do here? Type / for commands and skills."
+            busy ? `Add a follow-up. It's sent when ${agentLabel} finishes this step.` : `Message ${agentLabel}. Type / for commands and skills.`
           }
           className="w-full resize-y min-h-[64px] max-h-[40vh] rounded-md border border-line bg-base px-3 py-2 outline-none focus:border-accent placeholder:text-muted"
         />
@@ -183,8 +188,19 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
             Send
           </Button>
           <span className="text-[12px] text-muted flex items-center gap-1">
-            <kbd>Ctrl</kbd> <kbd>Enter</kbd>
-            <span className="mx-1">to send,</span>
+            {withEnter ? (
+              <>
+                <kbd>Enter</kbd>
+                <span className="mx-1">to send,</span>
+                <kbd>Shift</kbd> <kbd>Enter</kbd>
+                <span className="mx-1">for a new line,</span>
+              </>
+            ) : (
+              <>
+                <kbd>Ctrl</kbd> <kbd>Enter</kbd>
+                <span className="mx-1">to send,</span>
+              </>
+            )}
             <Slash className="size-3" aria-hidden />
             <span>for commands</span>
           </span>

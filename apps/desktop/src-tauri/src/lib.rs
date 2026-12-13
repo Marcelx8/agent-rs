@@ -4,6 +4,8 @@
 
 mod chat;
 mod claude;
+mod conn;
+mod local;
 mod mcp;
 mod pty;
 
@@ -36,6 +38,8 @@ pub struct Core {
     pub claude: Mutex<claude::ClaudeInfo>,
     /// The local tools server the main session uses.
     pub mcp: Mutex<Option<mcp::McpInfo>>,
+    /// Local-model sessions working on a turn.
+    pub locals: Mutex<HashMap<String, local::LocalRun>>,
 }
 
 /// Runtime state of a task, sent to the UI as `task-live`.
@@ -117,6 +121,9 @@ fn live_states(core: CoreState<'_>) -> Vec<Live> {
 
 #[tauri::command]
 fn create_task(app: AppHandle, core: CoreState<'_>, task: NewTask) -> Result<Task, String> {
+    if core.settings().local_only && task.agent != Agent::Local {
+        return Err("Local-only mode is on, so new sessions run on llama.cpp. Turn it off in Settings to use other agents.".into());
+    }
     if task.mode == Mode::Chat && !task.agent.supports_chat() {
         return Err(format!("{} runs in a terminal task.", task.agent.label()));
     }
@@ -204,6 +211,7 @@ fn delete_task(app: AppHandle, core: CoreState<'_>, task_id: String) -> Result<(
 }
 
 fn stop_everything_for(core: &Core, task_id: &str) {
+    local::interrupt(core, task_id);
     if let Some(run) = core.chats.lock().unwrap().remove(task_id) {
         let s = run.session.clone();
         tauri::async_runtime::spawn(async move { s.kill().await });
@@ -220,6 +228,117 @@ fn task_history(core: CoreState<'_>, task_id: String) -> Result<Vec<Value>, Stri
         .unwrap()
         .read_events(&task_id, 3000)
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_task_color(
+    app: AppHandle,
+    core: CoreState<'_>,
+    task_id: String,
+    color: u8,
+) -> Result<(), String> {
+    let color = color % agent_store::COLORS;
+    core.update_task(&app, &task_id, false, |t| t.color = Some(color));
+    Ok(())
+}
+
+/// The main session's notes file, if it has one.
+#[tauri::command]
+fn read_notes(core: CoreState<'_>, task_id: String) -> Result<Option<String>, String> {
+    let t = core.task(&task_id)?;
+    let p = t.cwd.join("NOTES.md");
+    Ok(std::fs::read_to_string(p)
+        .ok()
+        .map(|s| s.chars().take(20_000).collect()))
+}
+
+/// A file a session wrote, for the preview window. Only inside the task's
+/// folder, only text, at most 2 MB.
+#[tauri::command]
+fn read_task_file(core: CoreState<'_>, task_id: String, path: String) -> Result<String, String> {
+    let t = core.task(&task_id)?;
+    let p = std::path::Path::new(&path);
+    let p = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        t.cwd.join(p)
+    };
+    let full = p
+        .canonicalize()
+        .map_err(|_| format!("{} isn't there any more.", p.display()))?;
+    let root = t.cwd.canonicalize().map_err(|e| e.to_string())?;
+    if !full.starts_with(&root) {
+        return Err("That file is outside the session's folder.".into());
+    }
+    let meta = std::fs::metadata(&full).map_err(|e| e.to_string())?;
+    if meta.len() > 2_000_000 {
+        return Err("That file is too big to preview.".into());
+    }
+    std::fs::read_to_string(&full).map_err(|_| "That file isn't text.".into())
+}
+
+/// Open a preview in the system browser: a file from the session's folder,
+/// or markup from a reply, written to a file under the app's data folder.
+#[tauri::command]
+fn open_preview(
+    app: tauri::AppHandle,
+    core: CoreState<'_>,
+    task_id: Option<String>,
+    path: Option<String>,
+    html: Option<String>,
+) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let file = if let (Some(task_id), Some(path)) = (task_id, path) {
+        let t = core.task(&task_id)?;
+        let p = std::path::Path::new(&path);
+        let p = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            t.cwd.join(p)
+        };
+        let full = p
+            .canonicalize()
+            .map_err(|_| format!("{} isn't there any more.", p.display()))?;
+        let root = t.cwd.canonicalize().map_err(|e| e.to_string())?;
+        if !full.starts_with(&root) || !is_previewable(&full) {
+            return Err("Only HTML and SVG files in the session's folder open from here.".into());
+        }
+        full
+    } else if let Some(html) = html {
+        let dir = app
+            .path()
+            .app_data_dir()
+            .map_err(|e| e.to_string())?
+            .join("previews");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let ext = if html.trim_start().starts_with("<svg") {
+            "svg"
+        } else {
+            "html"
+        };
+        let name = format!("preview-{:016x}.{ext}", fxhash(&html));
+        let file = dir.join(name);
+        std::fs::write(&file, html).map_err(|e| e.to_string())?;
+        file
+    } else {
+        return Err("Nothing to open.".into());
+    };
+    app.opener()
+        .open_path(file.to_string_lossy(), None::<&str>)
+        .map_err(|e| format!("Couldn't open the browser: {e}"))
+}
+
+fn is_previewable(p: &std::path::Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "html" | "htm" | "svg"))
+}
+
+fn fxhash(s: &str) -> u64 {
+    // FNV-1a: stable names, so opening the same mock twice reuses its file.
+    s.bytes().fold(0xcbf29ce484222325u64, |h, b| {
+        (h ^ b as u64).wrapping_mul(0x100000001b3)
+    })
 }
 
 #[tauri::command]
@@ -287,22 +406,38 @@ fn set_task_model(
 
 /// Is one agent installed and signed in, with the given overrides?
 #[tauri::command]
-async fn probe_agent(agent: Agent, backend: Backend, paths: ProgramPaths) -> AgentStatus {
-    agent_cc::probe_status(agent, &backend, &paths).await
+async fn probe_agent(
+    core: CoreState<'_>,
+    agent: Agent,
+    backend: Backend,
+    paths: ProgramPaths,
+) -> Result<AgentStatus, String> {
+    if agent == Agent::Local {
+        return Ok(local::status(&local::base_url(&core)).await);
+    }
+    Ok(agent_cc::probe_status(agent, &backend, &paths).await)
 }
 
 /// Status of every agent on a backend, using the saved overrides.
 #[tauri::command]
 async fn agent_statuses(core: CoreState<'_>, backend: Backend) -> Result<Vec<AgentStatus>, String> {
     let settings = core.settings();
+    let url = local::base_url(&core);
     let checks = Agent::ALL.map(|a| {
         let paths = settings.paths(a).clone();
         let backend = backend.clone();
-        async move { agent_cc::probe_status(a, &backend, &paths).await }
+        let url = url.clone();
+        async move {
+            if a == Agent::Local {
+                local::status(&url).await
+            } else {
+                agent_cc::probe_status(a, &backend, &paths).await
+            }
+        }
     });
-    let [a, b, c] = checks;
-    let (a, b, c) = tokio::join!(a, b, c);
-    let mut out = vec![a, b, c];
+    let [a, b, c, d] = checks;
+    let (a, b, c, d) = tokio::join!(a, b, c, d);
+    let mut out = vec![a, b, c, d];
     // `auth status` only reads the saved login; a real request this run
     // tells whether Claude still accepts it.
     let check = core.claude.lock().unwrap().check.clone();
@@ -322,6 +457,9 @@ async fn list_models(
     agent: Agent,
     backend: Backend,
 ) -> Result<Vec<ModelOption>, String> {
+    if agent == Agent::Local {
+        return Ok(local::models(&local::base_url(&core)).await);
+    }
     if agent == Agent::Claude {
         // The CLI's own list, from the newest session's handshake.
         let seen = core.claude.lock().unwrap().models.clone();
@@ -417,8 +555,9 @@ pub fn run() {
                 live: Mutex::new(HashMap::new()),
                 claude: Mutex::new(claude::ClaudeInfo::default()),
                 mcp: Mutex::new(mcp),
+                locals: Mutex::new(HashMap::new()),
             }));
-            if settings.check_login_on_start {
+            if settings.check_login_on_start && !settings.local_only {
                 // Use the saved /login once, so a stale token shows up as
                 // "Sign in again" before the first task fails on it.
                 claude::recheck(app.handle());
@@ -441,6 +580,10 @@ pub fn run() {
             get_settings,
             save_settings,
             set_task_model,
+            set_task_color,
+            read_notes,
+            read_task_file,
+            open_preview,
             probe_agent,
             agent_statuses,
             list_models,
@@ -456,6 +599,8 @@ pub fn run() {
             claude::claude_login_info,
             claude::task_commands,
             mcp::open_main_session,
+            local::local_info,
+            conn::connections,
             pty::pty_open,
             pty::pty_write,
             pty::pty_resize,

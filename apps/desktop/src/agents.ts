@@ -28,10 +28,19 @@ export const AGENT_INFO: Record<
     signIn: "Opens Gemini CLI in an empty folder. Trust it if asked, choose Sign in with Google, approve in your browser, then type /quit.",
     chat: false,
   },
+  local: {
+    label: "llama.cpp",
+    symbol: "Lc",
+    maker: "Your own model",
+    account: "llama-server running on this machine or your network",
+    signIn: "Nothing to sign in to. Start llama-server, then check again.",
+    chat: true,
+  },
 };
 
 export function statusLine(s: AgentStatus | undefined, checking: boolean): string {
   if (!s) return checking ? "Checking" : "Not checked yet";
+  if (s.agent === "local") return s.state === "signed_in" ? `Running${s.version ? `, ${s.version}` : ""}` : "Not running";
   switch (s.state) {
     case "missing":
       return "Not installed";

@@ -1,0 +1,153 @@
+# agent-rs guide
+
+agent-rs runs several AI coding sessions side by side, each in its own folder, on your own logins. One of them, the **main session**, is the one you talk to most: it starts the others, sends them briefs, follows their progress and tells you what matters.
+
+The window has three parts:
+
+- **Left, the session list.** The main session sits at the top, then anything that needs your approval, then every session with its colour.
+- **Middle, the conversation** with the session you picked.
+- **Right, the details panel.** What that session is working on: its to-dos, the files it changed, the tools it used, and for the main session the sessions it started and its shared notes.
+
+Press **Ctrl+/** at any time for the keyboard shortcuts. This guide is also in the repository as `docs/GUIDE.md`.
+
+## The main session
+
+Open it with **Ctrl+M**, or the card at the top of the session list. You only ever have one.
+
+Tell it what you're working on, the way you'd brief a colleague. It decides what to do itself and what to hand off. When it hands off, it starts a session in the right folder with a brief that stands on its own, because that session sees only the brief and its folder, not your conversation.
+
+When a session it started finishes a turn or waits for your approval, the app tells the main session, and it tells you in a line or two. Those notes show as small cards with the session's colour; **Open** jumps to that session.
+
+The main session keeps short, dated notes in `NOTES.md` in its own folder: decisions, who works on what, open questions. You can read them in the details panel under **Shared notes**.
+
+It can't approve another session's tool calls. Approvals always come to you.
+
+## Sessions
+
+A session is like a terminal tab: one agent, one folder, one conversation.
+
+- **Ctrl+T** opens a new session in the folder you used last, straight away.
+- **Ctrl+N** (or the **+** beside Sessions) lets you choose the folder, the agent and the model.
+- **Ctrl+1** to **Ctrl+9** switch by place in the list.
+
+Each session gets a colour. Its replies, its row in the list and the line beside its name all use it, so you can tell at a glance who said what. Change it in the details panel. The main session is always blue.
+
+**Chat** sessions are what this guide describes. **Terminal** sessions run the agent's own text interface in a terminal, exactly as it looks in your shell.
+
+Double-click a session's name to rename it. The **…** menu archives or deletes it; deleting removes it from agent-rs, and the agent's own copy of the conversation stays on disk.
+
+## Closing and reopening
+
+Everything is saved as you go: the session list, each session's colour, its conversation and the session you had open. Close the app whenever you like.
+
+When you reopen it, each Claude Code session picks up its own saved conversation (the CLI's `--resume`), so Claude remembers what you were doing. You'll see **Resumed the saved conversation** in the conversation when that happens.
+
+- **If the app was closed mid-reply**, the session shows **The app was closed while this session was working**. Press **Carry on** to ask Claude to finish what it was doing.
+- **If Claude can't find the saved conversation** (for example it was cleared, or the app's data came from another computer), the session shows **Couldn't pick up the saved conversation**. The history stays on screen, but Claude won't remember it; your next message starts a new conversation in the same folder. If a message was on its way, **Send it in a new conversation** sends it again.
+
+Terminal sessions reopen Claude Code in the terminal on the same conversation. What the terminal printed before isn't kept after the app closes, but Claude's conversation is.
+
+## Signing in and agents
+
+agent-rs uses each command-line tool's own login: `claude`, `codex` and `gemini`. If you're signed in in your terminal, you're signed in here.
+
+Open **Agents** (the row of agent marks at the bottom of the session list) to see each one's state, sign in, or pick a default model. **Sign in** or **Switch account** runs the tool's own login and walks you through it in three steps:
+
+1. **Start the sign-in.** The app starts the tool's login for you.
+2. **Approve in your browser.** Your browser usually opens by itself. If it doesn't, press **Open the sign-in page**, or **Copy the link** and open it yourself.
+3. **Paste the code, if the page shows one.** When the browser can't hand the login back on its own, the page shows a code. Paste it into the box and press **Send code**; it goes straight to the tool.
+
+The app never sees your password or key. If you want to see exactly what the tool prints, open **Show what … sign-in prints** under the steps. Gemini's login is a full-screen program of its own, so that view starts open for Gemini.
+
+llama.cpp has no sign-in: the row shows whether a llama-server answers at its address.
+
+If Claude ever refuses your login in the middle of a conversation, the message says so with a **Sign in again** button, and **Send again** once the new login works.
+
+## Approvals and trust levels
+
+When a session wants to do something that changes things, like edit a file or run a command, you're asked in the conversation and in **Needs you** in the session list, whichever session it came from.
+
+The trust level in a session's header sets how much it may do without asking:
+
+- **Ask for every change**: every edit and command waits for you.
+- **Ask before changes**: reads run; edits and commands wait for you.
+- **Act, then flag**: edits and commands run, and are marked **For review** in the conversation.
+- **Act freely**: it runs on its own. Deleting, force-pushing and similar still wait for you.
+
+**Always** on an approval allows that tool for the rest of the session. **Ask again for …** in the **…** menu takes that back.
+
+## Reading a conversation
+
+Replies sit in rounded bubbles in the session's colour. Short replies stay narrow; replies with a table, code, a diagram or a chart use the full width.
+
+Tool calls show as one line each with the service's icon and colour (GitHub, Notion, Slack, Linear, a shell command, a file edit and so on). Click a line to see exactly what was sent and what came back. **Running** means it hasn't finished; **Failed** means it returned an error.
+
+If the connection drops or the agent stops in the middle of a turn, a card says so. Nothing is lost: **Send again** picks the conversation up where it was.
+
+## Claude Code features
+
+agent-rs shows what Claude Code does as it does it, not as raw data.
+
+- **Subagents.** When Claude hands part of a task to a subagent, you see one card with what it's doing now and how many steps it has taken. Open it for its brief and every step it took, nested inside. When it's done, the card shows what it came back with.
+- **To-do lists.** The latest list shows open with a progress bar; older versions fold up. The details panel always shows the current one.
+- **Plan mode.** A plan shows as a card you can read before anything changes, with whether you approved it.
+- **Background commands.** Commands that keep running are marked **In the background**, and checks on them read as such.
+- **Compaction.** When a long conversation is compacted to make room, a divider marks the spot and how big it was. **What the summary kept** shows the summary Claude carries forward.
+- **Slash commands and skills.** Type **/** at the start of a message to see the commands and skills in that folder. Their output shows in the conversation.
+- **Hooks, skills and CLAUDE.md** work as they do in your terminal, because every session runs the real `claude` program in its folder.
+
+## Panels
+
+Both side panels can be resized and hidden.
+
+- Drag the edge of a panel to resize it. Double-click the edge to go back to the default width. With the edge focused, the arrow keys nudge it.
+- Drag a panel almost shut, or press its hide button, to fold it away. **Ctrl+B** toggles the session list, **Ctrl+I** the details panel.
+- When hidden, the session list becomes a narrow strip of icons, so you can still switch sessions and see what needs you.
+
+Widths and what's open are remembered between runs.
+
+## Previews, diagrams and charts
+
+**Mock previews.** When a session writes an HTML or SVG file, its line has a **Preview** button, and so does the file in the details panel. HTML or SVG pasted in a reply gets **Open the preview**. The preview opens in a window inside the app, where you can switch between full, tablet and phone widths, or **Open in browser**. Inside the app scripts don't run; open it in the browser to see it working.
+
+**Tables** have an expand button that opens them full size.
+
+**Diagrams.** A ` ```mermaid ` block in a reply draws as a diagram: flowcharts, sequence diagrams, state machines, entity relationships, timelines and the rest of Mermaid. It follows the light or dark theme. Click the expand button to see it full size. If the diagram has a mistake, you see its source and the first error instead.
+
+**Charts.** A ` ```chart ` block holding JSON draws as a chart, with a tooltip on hover and a **Show as table** switch:
+
+```
+{
+  "type": "bar",
+  "title": "Build time",
+  "unit": "s",
+  "labels": ["Mon", "Tue", "Wed"],
+  "series": [{ "name": "main", "data": [41, 38, 52] }]
+}
+```
+
+`type` is `bar`, `line`, `area` or `pie`. `unit` can be a currency sign, `%` or any short unit. Up to eight series get their own colour; more are folded into **Other**. The main session knows the format and uses it when a picture says it faster than a sentence. In other sessions, ask for "a chart block" by name.
+
+## Connections
+
+The Wi-Fi icon at the top of the session list shows a coloured dot for how things are: green when everything answers, amber when some things don't, red when nothing does. Click it for the details:
+
+- **Internet**: whether each agent's service answers, and how fast.
+- **Agents and logins**: which tools are installed and signed in, and their default models.
+- **Local model**: whether llama.cpp is running at the address in Settings.
+- **Main session's tools**: whether the main session's link to the app is up.
+
+## Local models with llama.cpp
+
+agent-rs can talk to a model you run yourself with llama.cpp's `llama-server`. Start it the usual way, for example `llama-server -m your-model.gguf --port 8080`, and set its address in **Settings** if it isn't `http://127.0.0.1:8080`.
+
+- Pick **Local model** as the agent for a new session, or ask the main session to hand a piece of work to the local model. It only does that when you ask and the model is running.
+- Local sessions can't read or change files. They're for self-contained text work: drafting, summarising, explaining.
+- **Run everything locally**, in Settings or the connections menu, makes new sessions and the main session use the local model, for when Claude is off or not connected. It's off unless you turn it on.
+
+## Settings
+
+- **Send with Enter** (the default): Enter sends and Shift+Enter starts a new line. Turn it off to send with Ctrl+Enter instead.
+- **Theme**: light, dark, or follow the system.
+- **Default trust level** and **where sessions run** (on Windows, natively or in WSL).
+- **Local model address** and **Run everything locally**.
