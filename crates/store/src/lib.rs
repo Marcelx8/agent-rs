@@ -190,7 +190,7 @@ impl Store {
     /// Tasks, newest activity first.
     pub fn tasks(&self) -> Vec<Task> {
         let mut t = self.tasks.clone();
-        t.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        t.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
         t
     }
 
