@@ -64,6 +64,21 @@ impl ChatSession {
         // Run as from a fresh terminal: no variables from whatever Claude Code
         // session started the app, and (by default) only the saved /login.
         crate::env::apply(&mut cmd, crate::Agent::Claude);
+        for (k, v) in &launch.env {
+            cmd.env(k, v);
+        }
+        // wsl.exe only passes on the variables WSLENV names.
+        if !launch.env.is_empty() && launch.cwd.is_none() {
+            let names: Vec<&str> = launch.env.iter().map(|(k, _)| k.as_str()).collect();
+            let mut wslenv = std::env::var("WSLENV").unwrap_or_default();
+            for n in names {
+                if !wslenv.is_empty() {
+                    wslenv.push(':');
+                }
+                wslenv.push_str(n);
+            }
+            cmd.env("WSLENV", wslenv);
+        }
         #[cfg(windows)]
         {
             // No console window flashing up for each session.

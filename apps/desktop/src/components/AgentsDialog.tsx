@@ -272,6 +272,16 @@ export function AgentsDialog({
 }
 
 /** llama.cpp: nothing to sign in to, just an address that answers or doesn't. */
+/** True when the address points at this computer. */
+export function isLoopback(url: string) {
+  try {
+    const h = new URL(url).hostname.replace(/^\[|\]$/g, "");
+    return h === "localhost" || h === "::1" || /^127\./.test(h);
+  } catch {
+    return true; // half-typed: no warning yet
+  }
+}
+
 function LocalRow({ url, onUrl }: { url: string; onUrl: (v: string) => void }) {
   const info = useApp((s) => s.connections?.local);
   const [open, setOpen] = useState(false);
@@ -297,7 +307,7 @@ function LocalRow({ url, onUrl }: { url: string; onUrl: (v: string) => void }) {
       {state !== "running" && (
         <div className="px-4 pb-3 -mt-1 pl-[62px] text-[12.5px] text-muted flex items-center gap-1.5">
           <Cpu className="size-3.5 shrink-0" />
-          Start it yourself, for example <code className="font-mono text-text select-all">llama-server -m model.gguf --port 8080</code>
+          Start it yourself, for example <code className="font-mono text-text select-all">llama-server -m model.gguf --host 127.0.0.1 --port 8080</code>
         </div>
       )}
       {open && (
@@ -305,6 +315,12 @@ function LocalRow({ url, onUrl }: { url: string; onUrl: (v: string) => void }) {
           <Field label="llama-server address" hint="Where agent-rs looks for your local model.">
             <input className={inputClass} value={url} onChange={(e) => onUrl(e.target.value)} placeholder="http://127.0.0.1:8080" />
           </Field>
+          {!isLoopback(url) && (
+            <p className="mt-2 text-[12.5px] text-wait flex items-start gap-1.5">
+              <TriangleAlert className="size-3.5 mt-[2px] shrink-0" />
+              This address isn't on this computer. Your conversations with the local model would travel over the network unencrypted, and anyone who can reach that server can use it.
+            </p>
+          )}
         </div>
       )}
     </li>

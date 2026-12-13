@@ -77,6 +77,8 @@ pub struct Launch {
     pub args: Vec<String>,
     /// Working folder for the spawned process (None for WSL: it uses `--cd`).
     pub cwd: Option<PathBuf>,
+    /// Extra variables for this process only (never inherited by others).
+    pub env: Vec<(String, String)>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -176,6 +178,7 @@ pub fn base(
                 program,
                 args,
                 cwd: Some(cwd.to_path_buf()),
+                env: Vec::new(),
             })
         }
         Backend::Wsl { distro } => {
@@ -189,6 +192,7 @@ pub fn base(
                 program: wsl,
                 args: wsl_args(distro.as_deref(), cwd, &cmd, Vec::new()),
                 cwd: None,
+                env: Vec::new(),
             })
         }
     }

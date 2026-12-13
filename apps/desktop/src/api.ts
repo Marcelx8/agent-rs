@@ -189,6 +189,7 @@ export const api = {
     invoke<{ attached: boolean; replay: string; generation: number }>("login_open", { agent, backend, deviceCode, cols, rows }),
   wslAvailable: () => invoke<boolean>("wsl_available"),
   send: (taskId: string, text: string) => invoke<void>("send_message", { taskId, text }),
+  freshStart: (taskId: string) => invoke<void>("fresh_start", { taskId }),
   react: (taskId: string, emoji: string, target: number) => invoke<void>("react_to_reply", { taskId, emoji, target }),
   respond: (taskId: string, requestId: string, decision: Decision, message?: string) =>
     invoke<void>("respond_permission", { taskId, requestId, decision, message: message ?? null, editedInput: null }),

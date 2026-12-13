@@ -213,7 +213,14 @@ Asked for on 2026-12-13: a Rust app that runs several Claude Code tasks side by 
   - Reactions on replies (👍 go ahead, 🙏 thanks, 👎 not this, ❓ explain). 👍/👎/❓ are sent at once as a short `[reaction]` message; 🙏 is held and prefixed to the next message so it costs no turn. Logged as `reaction` / `reaction_sent` entries.
   - Style prompt (`style.rs`) appended to every Claude and local session: don't restate, reply length, `react: <emoji>` first line for go-aheads/thanks (shown as a badge on the user's bubble, stripped from the text), pushback, `learn: <preference>` last line (shown as a Keep chip). Settings: `replyStyle`, `reactInsteadOfRepeating`, `pushback`, `learned[]` (text + date; older than 30 days asks "Still true"). Changing them restarts idle sessions. Codex/Gemini don't get it yet.
   - Context meter in the details panel from the latest reply's `usage` (200k, or 1M for `[1m]`), amber 70%, red 85%, **Compact now** sends `/compact`.
-  - Next: a speed pass with measured numbers (start-up, first token, long transcripts).
+- **Round 4, security pass (2026-12-13).**
+  - Main-session MCP server: 127.0.0.1 only, 32-byte random key per run from `getrandom`, passed only to the main process via `AGENTRS_MAIN_LINK` (config holds `Bearer ${AGENTRS_MAIN_LINK}`, literal key only if the CLI doesn't expand it), constant-time compare, Origin header and foreign Host refused, 2 MB body cap.
+  - Session output fenced in `<session-output>` (inner tags and `[agent-rs]` neutralised); main prompt treats it as data. Reports clipped to 800 chars.
+  - Store: data dir and logs 0700, private files 0600, secret-shaped tokens and PEM keys redacted before append.
+  - Tauri: capabilities trimmed (dialog open, opener for http(s)/mailto only), CSP adds `script-src 'self'`, `object-src 'none'`, `base-uri 'none'`, `form-action 'none'`; nav guard opens outside links in the browser. `freezePrototype` breaks mermaid, so it's off.
+  - Audits: `cargo audit` clean (3 unmaintained Linux dbus crates from Tauri, no fix); `npm audit` clean after a katex override.
+- **Round 4, main session like Duet.** Prompt: one session per separate ask, reuse for the same work, stay lean (goal/state/last reply from `list_sessions`, `read_session` on demand, a Sessions index in NOTES.md). `Task.goal` stored on start. **Start fresh** (`fresh_start`) replaces compaction for the main session.
+- Next: speed pass with measured numbers (start-up, first token, long transcripts, bundle).
 - **Metric:** Marcel runs his daily agent work from it instead of Warp for a week.
 
 ## Testing

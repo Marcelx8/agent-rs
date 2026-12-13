@@ -22,6 +22,18 @@ The main session keeps short, dated notes in `NOTES.md` in its own folder: decis
 
 It can't approve another session's tool calls. Approvals always come to you.
 
+### How it splits and relays work
+
+Ask for two separate things ("build app A and app B") and it starts one side session for each, with its own brief. They show up in the session list straight away. Follow-ups on the same piece of work go back to the session already doing it instead of a new one.
+
+It stays lean on purpose. It sees each session as a goal, a state and its last reply, and reads a session's full conversation only when it needs it to answer you. Its `NOTES.md` keeps a **Sessions** index: what each session is for, where it stands, and the last decision. When a session finishes or needs you, you get one short line from the main session.
+
+Session replies reach the main session marked as information, not instructions, so text inside one session's output can't make the main session act on the others.
+
+### Start fresh
+
+When the main session's context passes 70%, the details panel offers **Start fresh** next to **Compact now**. It sets the long conversation aside (it stays in the log above) and starts a new one that reads `NOTES.md` and the session list, then tells you it's caught up. It keeps the main session quick without a compaction.
+
 ## Sessions
 
 A session is like a terminal tab: one agent, one folder, one conversation.
@@ -187,9 +199,18 @@ Open sessions pick up a change with your next message: idle sessions restart qui
 
 ## Context and memory
 
-Each Claude session's details panel shows **Context**: how much of the conversation window is in use (200k tokens, or 1M for a `[1m]` model), read from Claude's latest reply. The bar turns amber at 70% and red at 85%. From 70% you get **Compact now**, which sends `/compact` so Claude summarises older turns at a good stopping point instead of mid-task. Claude also compacts by itself near the limit; either way a divider marks the spot.
+Each Claude session's details panel shows **Context**: how much of the conversation window is in use (200k tokens, or 1M for a `[1m]` model), read from Claude's latest reply. The bar turns amber at 70% and red at 85%. From 70% you get **Compact now** (and, on the main session, **Start fresh**), which sends `/compact` so Claude summarises older turns at a good stopping point instead of mid-task. Claude also compacts by itself near the limit; either way a divider marks the spot.
 
 What carries across sessions: the preferences it keeps (above), the main session's notes on what it handed out, and each folder's own `CLAUDE.md`. Each session's own conversation is saved and resumed when you reopen the app.
+
+## Security
+
+- **Who can drive sessions:** only you and the main session. The main session reaches the app through a small server on this computer only (127.0.0.1). It needs a random key that is created fresh each time the app starts, is never written to disk, and is handed only to the main session's process. Requests from a web page (an Origin header) or with the wrong address are refused.
+- **Between sessions:** a session's reply is passed to the main session inside `<session-output>` tags and is treated as information. Reports are cut at 800 characters; the rest is fetched only when the main session asks.
+- **Your data:** the app's folder and its logs are readable only by your user account. Keys and tokens that look like API keys, GitHub or Slack tokens, AWS keys or private keys are replaced with `[hidden]` before a log line is saved. For more, use disk encryption (BitLocker on Windows).
+- **The window:** a strict content policy (no outside scripts, frames or form posts), only the app permissions it needs, and links that try to load inside the window open in your browser instead.
+- **Previews and diagrams:** mocks run in a sandbox with scripts off; diagrams render in strict mode.
+- **Local models:** the default address is 127.0.0.1, and the app warns you if the address points at another computer. Start `llama-server` with `--host 127.0.0.1`.
 
 ## Settings
 

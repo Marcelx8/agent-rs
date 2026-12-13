@@ -996,7 +996,10 @@ function ResumeFailedCard({ taskId, e, open }: { taskId: string; e: LogEntry; op
 /** A note from the app to the main session about one of its sessions. */
 function UpdateCard({ e }: { e: LogEntry }) {
   const task = useApp((s) => (e.taskId ? s.tasks[e.taskId] : undefined));
-  const body = String(e.text ?? "").replace(/^\[agent-rs\]\s*/, "");
+  const body = String(e.text ?? "")
+    .replace(/^\[agent-rs\]\s*/, "")
+    .replace(/\s*Its reply:\s*<session-output>\n?/, "\n\n")
+    .replace(/\n?<\/session-output>\s*$/, "");
   const [head, ...rest] = body.split("\n\n");
   return (
     <div className="row rounded-xl border border-line bg-panel px-3 py-2" style={scVar(task)}>

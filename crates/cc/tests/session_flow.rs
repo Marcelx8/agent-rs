@@ -9,6 +9,7 @@ fn fake(args: &[&str]) -> Launch {
         program: env!("CARGO_BIN_EXE_fake-claude").into(),
         args: args.iter().map(|s| s.to_string()).collect(),
         cwd: Some(std::env::temp_dir()),
+        env: Vec::new(),
     }
 }
 
@@ -125,6 +126,7 @@ async fn missing_program_is_a_spawn_error() {
         program: "/definitely/not/here/claude".into(),
         args: vec![],
         cwd: None,
+        env: Vec::new(),
     };
     assert!(matches!(
         ChatSession::spawn(&launch),

@@ -71,9 +71,9 @@ pub fn ensure_session(
     // kept preferences) as an addition to its system prompt.
     let style = crate::style::prompt(&settings);
     if task.role.as_deref() == Some("main") {
-        launch
-            .args
-            .extend(crate::mcp::main_args(app, core, &style)?);
+        let (args, env) = crate::mcp::main_args(app, core, &style)?;
+        launch.args.extend(args);
+        launch.env.extend(env);
     } else if task.agent == Agent::Claude {
         launch
             .args
@@ -781,6 +781,53 @@ pub async fn stop_task(core: CoreState<'_>, task_id: String) -> Result<(), Strin
         s.kill().await;
     }
     Ok(())
+}
+
+/// Set the main session's long conversation aside and start a new one that
+/// picks up from its notes and the session list, so it stays fast and never
+/// has to compact. The old conversation stays in the log above.
+#[tauri::command]
+pub async fn fresh_start(
+    app: AppHandle,
+    core: CoreState<'_>,
+    task_id: String,
+) -> Result<(), String> {
+    let core = core.inner().clone();
+    let task = core.task(&task_id)?;
+    if task.role.as_deref() != Some("main") {
+        return Err("Only the main session starts fresh.".into());
+    }
+    if core
+        .live
+        .lock()
+        .unwrap()
+        .get(&task_id)
+        .is_some_and(|l| l.state == "running" || l.state == "starting")
+    {
+        return Err("Wait for the main session to finish its turn first.".into());
+    }
+    let old = core.chats.lock().unwrap().remove(&task_id);
+    if let Some(run) = old {
+        run.session.kill().await;
+    }
+    core.set_live(&app, &task_id, |l| {
+        l.state = "stopped".into();
+        l.error = None;
+    });
+    core.update_task(&app, &task_id, false, |t| t.session_id = None);
+    core.record(
+        &app,
+        &task_id,
+        json!({ "kind": "notice", "text": "Fresh start. The main session picks up from its notes and the session list.", "reset": true }),
+    );
+    let text = "[agent-rs] Fresh start. The user set the earlier conversation aside to keep you fast. Read NOTES.md (your Sessions index and decisions) and call list_sessions to see where each session stands. Then reply with one line saying you're caught up.";
+    send_text(
+        &app,
+        &core,
+        &task_id,
+        text,
+        json!({ "kind": "update", "text": text, "fresh": true }),
+    )
 }
 
 /// System lines worth keeping in the log: compaction and background work.

@@ -48,6 +48,7 @@ dependencies = [
  "agent-core",
  "agent-store",
  "base64 0.22.1",
+ "getrandom 0.3.4",
  "portable-pty",
  "reqwest",
  "serde",

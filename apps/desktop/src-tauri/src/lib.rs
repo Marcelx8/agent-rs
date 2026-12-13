@@ -528,6 +528,29 @@ pub fn spec_for(
     }
 }
 
+/// The window only ever shows the app itself. A link or a script in a reply
+/// can't send it to another page, where that page could reach the app's
+/// commands; web links open in the browser instead.
+fn nav_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("nav-guard")
+        .on_navigation(|_webview, url| {
+            let own = matches!(url.scheme(), "tauri" | "asset")
+                || matches!(
+                    url.host_str(),
+                    Some("tauri.localhost") | Some("ipc.localhost")
+                )
+                || matches!(url.as_str(), "about:blank" | "about:srcdoc")
+                || (cfg!(debug_assertions)
+                    && url.host_str() == Some("localhost")
+                    && url.port() == Some(1430));
+            if !own && matches!(url.scheme(), "http" | "https") {
+                let _ = tauri_plugin_opener::open_url(url.as_str(), None::<&str>);
+            }
+            own
+        })
+        .build()
+}
+
 pub fn run() {
     let mut builder = tauri::Builder::default();
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
@@ -545,6 +568,7 @@ pub fn run() {
     let app = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(nav_guard())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             let store = Store::open(dir)?;
@@ -600,6 +624,7 @@ pub fn run() {
             wsl_available,
             chat::send_message,
             chat::react_to_reply,
+            chat::fresh_start,
             chat::respond_permission,
             chat::interrupt_task,
             chat::stop_task,

@@ -61,6 +61,9 @@ pub struct Task {
     /// Tools the person allowed for the rest of this task.
     #[serde(default)]
     pub always_allow: Vec<String>,
+    /// What the main session asked of it when it started it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<String>,
     /// Terminal mode: has the session been started at least once?
     #[serde(default)]
     pub started: bool,
@@ -306,6 +309,8 @@ impl Store {
     pub fn open(dir: impl Into<PathBuf>) -> Result<Self> {
         let dir = dir.into();
         fs::create_dir_all(dir.join("logs"))?;
+        private_dir(&dir)?;
+        private_dir(&dir.join("logs"))?;
         let mut tasks: Vec<Task> = read_json(&dir.join("tasks.json"))?;
         // Tasks from before colours: hand them out in the order they were made.
         tasks.sort_by_key(|t| t.created_at);
@@ -390,6 +395,7 @@ impl Store {
             Mode::Chat => None,
         };
         let task = Task {
+            goal: None,
             id,
             name,
             cwd: new.cwd,
@@ -461,7 +467,9 @@ impl Store {
             .create(true)
             .append(true)
             .open(self.log_path(id))?;
-        let mut line = serde_json::to_vec(event)?;
+        let mut event = event.clone();
+        redact(&mut event);
+        let mut line = serde_json::to_vec(&event)?;
         line.push(b'\n');
         f.write_all(&line)?;
         Ok(())
@@ -488,8 +496,152 @@ impl Store {
     }
 }
 
+/// Only this user may open the folder (on Windows, the app's data folder
+/// under the user's profile is already private to them).
+pub fn private_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+    let _ = dir;
+    Ok(())
+}
+
+/// Write a file only this user can read.
+pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut o = OpenOptions::new();
+    o.create(true).write(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    o.open(path)?.write_all(bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+/// Prefixes of keys and tokens that must never be saved in a log. What
+/// follows the prefix is hidden; the prefix stays so the line still reads.
+const SECRET_PREFIXES: &[&str] = &[
+    "sk-ant-",
+    "sk-proj-",
+    "sk-",
+    "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "github_pat_",
+    "glpat-",
+    "xoxb-",
+    "xoxp-",
+    "xoxa-",
+    "xoxr-",
+    "AKIA",
+    "ASIA",
+    "AIza",
+    "hf_",
+    "npm_",
+    "Bearer ",
+];
+
+fn token_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '~' | '+' | '/' | '=')
+}
+
+/// Hide keys, tokens and private keys in a string.
+pub fn redact_str(s: &str) -> Option<String> {
+    let mut out = String::with_capacity(s.len());
+    let mut changed = false;
+    let mut rest = s;
+    'scan: while !rest.is_empty() {
+        if let Some(i) = rest.find("-----BEGIN ") {
+            let head = &rest[i..];
+            if let Some(end_tag) = head.find("PRIVATE KEY-----") {
+                if let Some(stop) = head[end_tag..].find("-----END ") {
+                    let after = &head[end_tag + stop..];
+                    let close = after[9..]
+                        .find("-----")
+                        .map(|j| 9 + j + 5)
+                        .unwrap_or(after.len());
+                    out.push_str(&rest[..i]);
+                    out.push_str("[private key hidden by agent-rs]");
+                    rest = &after[close..];
+                    changed = true;
+                    continue 'scan;
+                }
+            }
+        }
+        break;
+    }
+    let s2 = std::mem::take(&mut out) + rest;
+    let mut i = 0;
+    let bytes = s2.as_str();
+    while i < bytes.len() {
+        let here = &bytes[i..];
+        let boundary = i == 0 || !bytes[..i].chars().next_back().is_some_and(token_char);
+        let hit = boundary
+            .then(|| SECRET_PREFIXES.iter().find(|p| here.starts_with(**p)))
+            .flatten();
+        if let Some(p) = hit {
+            let body: usize = here[p.len()..]
+                .chars()
+                .take_while(|c| token_char(*c))
+                .map(char::len_utf8)
+                .sum();
+            // Long enough to be a real key, not a word like "sk-learn".
+            if body >= 20 {
+                out.push_str(p);
+                out.push_str("[hidden]");
+                i += p.len() + body;
+                changed = true;
+                continue;
+            }
+        }
+        let c = here.chars().next().unwrap();
+        out.push(c);
+        i += c.len_utf8();
+    }
+    changed.then_some(out)
+}
+
+fn redact(v: &mut Value) {
+    match v {
+        Value::String(s) => {
+            if let Some(r) = redact_str(s) {
+                *s = r;
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(redact),
+        Value::Object(o) => o.values_mut().for_each(redact),
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn secrets_are_hidden_in_logs() {
+        let s = "key sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAA and ghp_0123456789abcdefghij0123 ok";
+        let r = super::redact_str(s).unwrap();
+        assert_eq!(r, "key sk-ant-[hidden] and ghp_[hidden] ok");
+        assert!(super::redact_str("pip install scikit-learn sk-learn").is_none());
+        let pem = "a\n-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----\nb";
+        assert_eq!(
+            super::redact_str(pem).unwrap(),
+            "a\n[private key hidden by agent-rs]\nb"
+        );
+        assert_eq!(
+            super::redact_str("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig").unwrap(),
+            "Authorization: Bearer [hidden]"
+        );
+    }
+
     use super::*;
     use serde_json::json;
 

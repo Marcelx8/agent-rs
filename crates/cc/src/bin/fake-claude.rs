@@ -51,7 +51,14 @@ fn mcp_call(config: &str, method: &str, params: Value) -> Result<Value, String> 
     let mut req = format!("POST {path} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n", body.len());
     if let Some(h) = server["headers"].as_object() {
         for (k, v) in h {
-            req.push_str(&format!("{k}: {}\r\n", v.as_str().unwrap_or("")));
+            // Expand ${VAR} as Claude Code does.
+            let mut v = v.as_str().unwrap_or("").to_string();
+            while let Some(i) = v.find("${") {
+                let Some(j) = v[i..].find('}') else { break };
+                let name = v[i + 2..i + j].to_string();
+                v.replace_range(i..i + j + 1, &std::env::var(&name).unwrap_or_default());
+            }
+            req.push_str(&format!("{k}: {v}\r\n"));
         }
     }
     req.push_str("\r\n");

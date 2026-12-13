@@ -236,7 +236,7 @@ function StartHint({ url }: { url: string }) {
   } catch {
     /* keep the default */
   }
-  const cmd = `llama-server -m your-model.gguf --jinja --port ${port}`;
+  const cmd = `llama-server -m your-model.gguf --jinja --host 127.0.0.1 --port ${port}`;
   return (
     <div className="mt-1.5 flex items-center gap-2 rounded-lg bg-raised px-2.5 py-1.5">
       <code className="flex-1 truncate text-[11.5px]" title={cmd}>

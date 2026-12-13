@@ -215,6 +215,7 @@ async fn gemini_auth_facts(backend: &Backend) -> Result<String, String> {
                 program: wsl,
                 args,
                 cwd: None,
+                env: Vec::new(),
             };
             Ok(capture(Agent::Gemini, &l, &[], 30).await?.stdout)
         }
