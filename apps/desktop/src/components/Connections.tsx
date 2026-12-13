@@ -171,9 +171,12 @@ function ConnectionsPanel({ health, onAgents, onSettings }: { health: Health; on
             {c.local.models.length > 0 && <p className="text-muted text-[12px] truncate">{c.local.models.join(", ")}</p>}
           </>
         ) : (
-          <p className={c.local.loading ? "text-wait" : "text-muted"}>
-            {c.local.loading ? "Loading its model" : `Not running at ${c.local.url}`}
-          </p>
+          <>
+            <p className={c.local.loading ? "text-wait" : "text-muted"}>
+              {c.local.loading ? "Loading its model" : `Not running at ${c.local.url}`}
+            </p>
+            {!c.local.loading && <StartHint url={c.local.url} />}
+          </>
         )}
         {settings?.localOnly ? (
           <p className="text-[12px] text-accent mt-1">Local-only mode is on: every session runs on this model.</p>
@@ -221,5 +224,34 @@ function Section({
       </h3>
       {children}
     </section>
+  );
+}
+
+/** The command that starts llama-server where the app looks for it. */
+function StartHint({ url }: { url: string }) {
+  const [copied, setCopied] = useState(false);
+  let port = "8080";
+  try {
+    port = new URL(url).port || port;
+  } catch {
+    /* keep the default */
+  }
+  const cmd = `llama-server -m your-model.gguf --jinja --port ${port}`;
+  return (
+    <div className="mt-1.5 flex items-center gap-2 rounded-lg bg-raised px-2.5 py-1.5">
+      <code className="flex-1 truncate text-[11.5px]" title={cmd}>
+        {cmd}
+      </code>
+      <button
+        className="text-[12px] text-accent shrink-0"
+        onClick={() => {
+          void navigator.clipboard.writeText(cmd);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        }}
+      >
+        {copied ? "Copied" : "Copy"}
+      </button>
+    </div>
   );
 }

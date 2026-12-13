@@ -16,6 +16,7 @@ import {
 import { api, type Level, type Task } from "../api";
 import { AGENT_INFO } from "../agents";
 import { toggleContext, useApp } from "../state";
+import { localModelName } from "../session";
 import { scVar } from "../session";
 import { backendLabel, LEVELS, money } from "../format";
 import { AgentMark } from "./AgentMark";
@@ -146,7 +147,7 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
         </div>
 
         <ModelChip task={task} busy={running} />
-        {task.mode === "chat" && (
+        {task.mode === "chat" && task.agent !== "local" && (
           <label className="relative inline-flex items-center" title={LEVELS.find((l) => l.value === task.level)?.hint}>
             <ShieldCheck className="absolute left-2 size-3.5 text-muted pointer-events-none" />
             <select
@@ -229,11 +230,13 @@ function ModelChip({ task, busy }: { task: Task; busy: boolean }) {
     }
   };
 
+  // A local session uses whatever llama-server has loaded: name it.
+  const loaded = useApp((s) => s.connections?.local?.models?.[0]);
   return (
     <div className="relative">
       <Button small tone="quiet" onClick={() => setOpen((o) => !o)} aria-expanded={open} title="Model">
         <Box />
-        <span className="max-w-[160px] truncate">{task.model ?? "Default model"}</span>
+        <span className="max-w-[160px] truncate">{task.model ?? (task.agent === "local" && loaded ? localModelName(loaded) : "Default model")}</span>
         <ChevronDown className="!size-3 opacity-60" />
       </Button>
       {open && (

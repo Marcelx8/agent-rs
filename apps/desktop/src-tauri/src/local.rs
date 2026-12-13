@@ -297,6 +297,47 @@ fn openai_tools() -> Value {
 }
 
 /// One streamed completion.
+enum Wait<T> {
+    Got(T),
+    Cancelled,
+    TimedOut,
+}
+
+/// Await `fut`, but stop when the user presses Stop or after `limit`.
+/// llama-server sends nothing while it reads a long prompt, so the read
+/// itself can't carry a timeout without cutting off slow machines.
+async fn watch<T>(
+    fut: impl std::future::Future<Output = T>,
+    cancel: &AtomicBool,
+    limit: Option<Duration>,
+) -> Wait<T> {
+    let started = Instant::now();
+    tokio::pin!(fut);
+    loop {
+        tokio::select! {
+            v = &mut fut => return Wait::Got(v),
+            _ = tokio::time::sleep(Duration::from_millis(200)) => {
+                if cancel.load(Ordering::SeqCst) {
+                    return Wait::Cancelled;
+                }
+                if limit.is_some_and(|l| started.elapsed() >= l) {
+                    return Wait::TimedOut;
+                }
+            }
+        }
+    }
+}
+
+/// How long a reply may go quiet between pieces before we call it stuck.
+/// `AGENTRS_LOCAL_STALL_SECS` shortens it for tests.
+fn stall() -> Duration {
+    let secs = std::env::var("AGENTRS_LOCAL_STALL_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(90);
+    Duration::from_secs(secs)
+}
+
 struct Reply {
     text: String,
     /// (id, name, arguments as JSON text)
@@ -315,12 +356,22 @@ async fn complete(
     // moment; try a few times before giving up.
     let mut tries = 0;
     let resp = loop {
-        let r = client(None)
+        let req = client(None)
             .post(format!("{url}/v1/chat/completions"))
             .header("Content-Type", "application/json")
             .body(body.to_string())
-            .send()
-            .await;
+            .send();
+        // No limit here: the headers come only once the prompt is read.
+        let r = match watch(req, cancel, None).await {
+            Wait::Got(r) => r,
+            _ => {
+                return Ok(Reply {
+                    text: String::new(),
+                    calls: Vec::new(),
+                    model: None,
+                })
+            }
+        };
         match r {
             Ok(r) if r.status().as_u16() == 503 && tries < 10 => {
                 // Loading its model.
@@ -344,7 +395,19 @@ async fn complete(
             .ok()
             .and_then(|v| v["error"]["message"].as_str().map(String::from))
             .unwrap_or(text);
-        return Err(format!("llama-server answered {code}: {}", msg.trim()));
+        let msg = msg.trim();
+        if code.as_u16() == 503 {
+            return Err(
+                "llama-server is still loading its model. Give it a moment, then send again."
+                    .into(),
+            );
+        }
+        if msg.contains("context") {
+            return Err(format!(
+                "This conversation no longer fits the local model's memory ({msg}). Start a new session, or restart llama-server with a bigger -c."
+            ));
+        }
+        return Err(format!("llama-server answered {code}: {msg}"));
     }
     let mut resp = resp;
     let mut buf = String::new();
@@ -353,17 +416,42 @@ async fn complete(
         calls: Vec::new(),
         model: None,
     };
+    let mut got_any = false;
+    // llama-server ends a good reply with a finish_reason and [DONE]; a
+    // stream that just stops was cut off.
+    let mut finished = false;
     'read: loop {
-        let chunk = match resp.chunk().await {
-            Ok(Some(c)) => c,
-            Ok(None) => break,
-            Err(_) if !reply.text.is_empty() => {
+        // The first piece can take as long as reading the prompt does.
+        let limit = got_any.then(stall);
+        let got = match watch(resp.chunk(), cancel, limit).await {
+            Wait::Got(r) => r,
+            Wait::Cancelled => break,
+            Wait::TimedOut if !reply.text.is_empty() => {
+                reply
+                    .text
+                    .push_str("\n\n*(The local model went quiet here, so I stopped waiting.)*");
+                break;
+            }
+            Wait::TimedOut => {
+                return Err(format!(
+                    "The local model stopped sending for {} seconds. Check llama-server, then send again.",
+                    stall().as_secs()
+                ))
+            }
+        };
+        let chunk = match got {
+            Ok(Some(c)) => {
+                got_any = true;
+                c
+            }
+            Ok(None) if finished || cancel.load(Ordering::SeqCst) => break,
+            Ok(None) | Err(_) if !reply.text.is_empty() => {
                 reply
                     .text
                     .push_str("\n\n*(The local model stopped answering here.)*");
                 break;
             }
-            Err(_) => {
+            Ok(None) | Err(_) => {
                 return Err(
                     "The local model stopped answering. Check llama-server, then send again."
                         .into(),
@@ -388,6 +476,9 @@ async fn complete(
             };
             if let Some(m) = v["model"].as_str() {
                 reply.model = Some(m.to_string());
+            }
+            if !v["choices"][0]["finish_reason"].is_null() {
+                finished = true;
             }
             let delta = &v["choices"][0]["delta"];
             if let Some(t) = delta["content"].as_str() {
@@ -438,6 +529,7 @@ async fn turn(
     let main = task.role.as_deref() == Some("main");
     let mut use_tools = main;
     let mut rounds = 0usize;
+    let mut interrupted = false;
     let mut last_text = String::new();
     let mut model = task.model.clone();
     loop {
@@ -504,6 +596,7 @@ async fn turn(
                 task_id,
                 json!({ "kind": "notice", "text": "Interrupted." }),
             );
+            interrupted = true;
             break;
         }
         if calls.is_empty() || !main || rounds >= MAX_ROUNDS {
@@ -532,7 +625,12 @@ async fn turn(
         );
     }
     let r = TurnResult {
-        subtype: "success".into(),
+        subtype: if interrupted {
+            "interrupted"
+        } else {
+            "success"
+        }
+        .into(),
         is_error: false,
         result: Some(last_text.clone()),
         session_id: None,
@@ -564,7 +662,20 @@ pub async fn local_info(core: CoreState<'_>) -> Result<LocalInfo, String> {
 pub fn running_blocking(app: &AppHandle) -> LocalInfo {
     let core = app.state::<Arc<Core>>().inner().clone();
     let url = base_url(&core);
-    tauri::async_runtime::block_on(probe(&url))
+    // Called from the tools server's own thread, which may sit inside the
+    // runtime's context: run the probe on the runtime and wait for it here.
+    let (tx, rx) = std::sync::mpsc::channel();
+    tauri::async_runtime::spawn(async move {
+        let _ = tx.send(probe(&url).await);
+    });
+    rx.recv_timeout(Duration::from_secs(8))
+        .unwrap_or_else(|_| LocalInfo {
+            running: false,
+            loading: false,
+            models: Vec::new(),
+            url: base_url(&core),
+            error: Some("no answer within 8 seconds".into()),
+        })
 }
 
 #[cfg(test)]

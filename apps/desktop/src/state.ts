@@ -233,15 +233,18 @@ async function start() {
       }),
     ),
     on<Live>("task-live", (l) => set((s) => ({ live: { ...s.live, [l.taskId]: l } }))),
-    on<{ taskId: string; entry: LogEntry }>("task-log", ({ taskId, entry }) =>
+    on<{ taskId: string; entry: LogEntry }>("task-log", ({ taskId, entry }) => {
+      // A local turn just ended, well or badly: llama-server may have come or
+      // gone, so bring the connections icon up to date.
+      if (state.tasks[taskId]?.agent === "local" && (entry.kind === "result" || entry.tone === "err")) void refreshConnections();
       set((s) => {
         const done = entry.kind === "assistant" || entry.kind === "result" || entry.kind === "session_end";
         if (done) pendingDeltas.delete(taskId);
         const streaming = done ? { ...s.streaming, [taskId]: "" } : s.streaming;
         const log = s.logs[taskId];
         return { streaming, logs: log ? { ...s.logs, [taskId]: [...log, entry] } : s.logs };
-      }),
-    ),
+      });
+    }),
     on<{ check?: LoginCheck | null; checking?: boolean }>("claude-login", (p) =>
       set((s) => {
         const claudeLogin = {

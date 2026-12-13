@@ -13,6 +13,7 @@ import {
   ListChecks,
   Map as MapIcon,
   Network,
+  CircleAlert,
   RotateCcw,
   Timer,
   Unplug,
@@ -229,6 +230,12 @@ export function Transcript({
     if (it.type === "entry" && (it.e.kind === "prompt" || it.e.kind === "update")) break;
   }
   const settledAt = (i: number) => !active || i < a.settledBefore || i < a.sessionFrom;
+  // Sent, and nothing back yet: say so, so a slow start doesn't look stuck.
+  const lastItem = items[items.length - 1];
+  const waitingSince =
+    active && !streaming && pending.length === 0 && lastItem?.type === "entry" && (lastItem.e.kind === "prompt" || lastItem.e.kind === "update")
+      ? lastItem.e.ts
+      : null;
 
   return (
     <div
@@ -263,6 +270,7 @@ export function Transcript({
           return <ToolItem key={it.key} b={it.b} ctx={ctx} settled={settledAt(it.i)} />;
         })}
         {streaming && <Reply task={task} text={streaming} head={streamingHead} />}
+        {waitingSince != null && <Waiting task={task} since={waitingSince} />}
         {!active && !streaming && <Restored task={task} entries={entries} hasProblem={lastProblem >= 0} />}
         <div ref={end} />
       </div>
@@ -307,6 +315,32 @@ function BriefBubble({ text }: { text: string }) {
         Brief from the main session
       </p>
       <div className="bubble rounded-2xl rounded-tl-md px-4 py-2.5 max-w-[88%] whitespace-pre-wrap">{text}</div>
+    </div>
+  );
+}
+
+/** Before the first word of a reply arrives. */
+function Waiting({ task, since }: { task: Task; since: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const secs = Math.max(0, Math.round((now - since) / 1000));
+  if (secs < 2) return null;
+  const label = AGENT_INFO[task.agent].label;
+  const local = task.agent === "local";
+  return (
+    <div className="row flex items-center gap-2 text-[13px] text-muted" role="status" style={scVar(task)}>
+      <span className="flex gap-1" aria-hidden>
+        {[0, 1, 2].map((k) => (
+          <span key={k} className="swatch size-1.5 rounded-full animate-pulse" style={{ animationDelay: `${k * 180}ms` }} />
+        ))}
+      </span>
+      <span>
+        {local ? `${label} is reading the conversation` : `Waiting for ${label}`}, {secs}s
+        {local && secs >= 20 ? ". Long conversations take a while on a local model; Interrupt stops it." : ""}
+      </span>
     </div>
   );
 }
@@ -357,7 +391,7 @@ const EntryRow = memo(function EntryRow({ e, ctx, current, quiet }: { e: LogEntr
     case "session_end":
       return e.code === 0 || e.code == null ? null : <SystemLine text={`The session ended with exit code ${e.code}.`} tone="err" />;
     case "notice":
-      return e.reset ? <Divider icon={<RotateCcw />} text={e.text || "New conversation"} /> : <SystemLine text={e.text} />;
+      return e.reset ? <Divider icon={<RotateCcw />} text={e.text || "New conversation"} /> : <SystemLine text={e.text} tone={e.tone === "err" ? "err" : undefined} icon={e.tone === "err" ? <CircleAlert /> : undefined} />;
     case "system":
       if (e.subtype === "compact_boundary")
         return (
@@ -419,7 +453,7 @@ function Divider({ icon, text }: { icon: ReactNode; text: string }) {
 
 function SystemLine({ text, tone, icon }: { text: string; tone?: "err"; icon?: ReactNode }) {
   return (
-    <p className={`row flex items-center gap-1.5 text-[12.5px] pl-1 [&_svg]:size-3.5 ${tone === "err" ? "text-err" : "text-muted"}`}>
+    <p className={`row flex items-start gap-1.5 text-[12.5px] pl-1 [&_svg]:size-3.5 [&_svg]:mt-0.5 [&_svg]:shrink-0 ${tone === "err" ? "text-err" : "text-muted"}`}>
       {icon}
       {text}
     </p>
@@ -834,7 +868,7 @@ function ResultRow({ r: raw, quiet }: { r: any; quiet?: boolean }) {
   };
   const secs = r.duration_ms ? Math.round(r.duration_ms / 1000) : null;
   const parts = [
-    r.is_error ? "Stopped with an error" : "Done",
+    r.is_error ? "Stopped with an error" : raw.subtype === "interrupted" ? "Stopped" : "Done",
     secs != null ? `${secs}s` : null,
     r.num_turns ? `${r.num_turns} turn${r.num_turns === 1 ? "" : "s"}` : null,
     money(r.total_cost_usd ?? 0) || null,

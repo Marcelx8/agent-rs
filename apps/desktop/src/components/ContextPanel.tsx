@@ -3,7 +3,7 @@ import { Bot, Check, Circle, CircleDot, Eye, FileText, Folder, Network, PanelRig
 import { api, type LogEntry, type Task } from "../api";
 import { AGENT_INFO } from "../agents";
 import { selectTask, showPreview, toggleContext, useApp } from "../state";
-import { canPreview, PALETTE_SIZE, scVar } from "../session";
+import { canPreview, localModelName, PALETTE_SIZE, scVar } from "../session";
 import { serviceFor, ServiceIcon, type Service } from "../services";
 import { toolTitle } from "../format";
 import { Resizer, useStoredWidth } from "./Panels";
@@ -146,6 +146,7 @@ function Section({ title, aside, children }: { title: string; aside?: string; ch
 
 function About({ task }: { task: Task }) {
   const live = useApp((s) => s.live[task.id]);
+  const loaded = useApp((s) => s.connections?.local?.models?.[0]);
   const isMain = task.role === "main";
   return (
     <section style={scVar(task)} className="space-y-2">
@@ -158,7 +159,9 @@ function About({ task }: { task: Task }) {
         <dt className="text-muted">Agent</dt>
         <dd>{AGENT_INFO[task.agent].label}</dd>
         <dt className="text-muted">Model</dt>
-        <dd className="truncate">{task.model ?? "Default"}</dd>
+        <dd className="truncate" title={task.model ?? loaded ?? undefined}>
+          {task.model ?? (task.agent === "local" && loaded ? localModelName(loaded) : "Default")}
+        </dd>
         <dt className="text-muted">Folder</dt>
         <dd className="truncate flex items-center gap-1" title={task.cwd}>
           <Folder className="size-3 text-muted shrink-0" />

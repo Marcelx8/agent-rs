@@ -88,12 +88,24 @@ pub fn start(app: &AppHandle) -> Result<McpInfo, String> {
                     let _ = req.respond(reply(400, "{}".into()));
                     continue;
                 };
-                match handle(&app, &msg) {
-                    Some(out) => {
+                // One bad call must not take the main session's tools down.
+                let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    handle(&app, &msg)
+                }));
+                match handled {
+                    Ok(Some(out)) => {
                         let _ = req.respond(reply(200, out.to_string()));
                     }
-                    None => {
+                    Ok(None) => {
                         let _ = req.respond(reply(202, String::new()));
+                    }
+                    Err(_) => {
+                        let out = json!({
+                            "jsonrpc": "2.0",
+                            "id": msg["id"].clone(),
+                            "error": { "code": -32603, "message": "agent-rs hit an internal error on that call. Try again." }
+                        });
+                        let _ = req.respond(reply(200, out.to_string()));
                     }
                 }
             }

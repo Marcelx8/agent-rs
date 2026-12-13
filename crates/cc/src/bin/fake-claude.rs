@@ -10,6 +10,7 @@
 //!   expired login does (401); `auth login` removes the file.
 //! - With `--mcp-config`, a prompt `delegate: <folder> | <brief>` calls the
 //!   config's first server's `start_session` tool, like the main session.
+//!   `delegate-local: <folder> | <brief>` does the same with agent "local".
 //! - `demo: subagent|todos|plan|compact|background|rich|mock` plays back what
 //!   Claude Code emits for that feature, to try the app's rendering.
 //! - `--resume gone...` fails the way a missing conversation does.
@@ -194,15 +195,20 @@ fn main() {
                     );
                     continue;
                 }
-                if let (Some(rest), Some(cfg)) =
-                    (text.strip_prefix("delegate:"), mcp_config.as_deref())
-                {
+                let local = text.strip_prefix("delegate-local:");
+                if let (Some(rest), Some(cfg)) = (
+                    local.or_else(|| text.strip_prefix("delegate:")),
+                    mcp_config.as_deref(),
+                ) {
                     let (folder, brief) = rest
                         .split_once('|')
                         .unwrap_or((rest, "Look around and report."));
                     let tu = "toolu_mcp_1";
-                    let input =
-                        json!({"folder":folder.trim(),"brief":brief.trim(),"name":"Delegated"});
+                    let input = if local.is_some() {
+                        json!({"folder":folder.trim(),"brief":brief.trim(),"name":"Local helper","agent":"local"})
+                    } else {
+                        json!({"folder":folder.trim(),"brief":brief.trim(),"name":"Delegated"})
+                    };
                     out(
                         json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":tu,"name":"mcp__agentrs__start_session","input":input}]},"session_id":session_id,"parent_tool_use_id":null}),
                     );

@@ -27,6 +27,7 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
   const busy = state === "running" || state === "waiting" || state === "starting";
   const withEnter = useApp((s) => s.settings?.sendWithEnter ?? true);
   const agentLabel = useApp((s) => AGENT_INFO[s.tasks[taskId]?.agent ?? "claude"].label);
+  const isLocal = useApp((s) => s.tasks[taskId]?.agent === "local");
   const live = busy || state === "idle";
 
   useEffect(() => {
@@ -178,7 +179,7 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
           }}
           rows={3}
           placeholder={
-            busy ? `Add a follow-up. It's sent when ${agentLabel} finishes this step.` : `Message ${agentLabel}. Type / for commands and skills.`
+            busy ? `Add a follow-up. It's sent when ${agentLabel} finishes this step.` : isLocal ? `Message ${agentLabel}.` : `Message ${agentLabel}. Type / for commands and skills.`
           }
           className="w-full resize-y min-h-[64px] max-h-[40vh] rounded-md border border-line bg-base px-3 py-2 outline-none focus:border-accent placeholder:text-muted"
         />
@@ -193,16 +194,20 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
                 <kbd>Enter</kbd>
                 <span className="mx-1">to send,</span>
                 <kbd>Shift</kbd> <kbd>Enter</kbd>
-                <span className="mx-1">for a new line,</span>
+                <span className="mx-1">for a new line{isLocal ? "" : ","}</span>
               </>
             ) : (
               <>
                 <kbd>Ctrl</kbd> <kbd>Enter</kbd>
-                <span className="mx-1">to send,</span>
+                <span className="mx-1">to send{isLocal ? "" : ","}</span>
               </>
             )}
-            <Slash className="size-3" aria-hidden />
-            <span>for commands</span>
+            {!isLocal && (
+              <>
+                <Slash className="size-3" aria-hidden />
+                <span>for commands</span>
+              </>
+            )}
           </span>
           <span className="flex-1" />
           {busy && (

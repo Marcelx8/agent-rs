@@ -165,9 +165,11 @@ export function NewTask({ onClose, onAgents }: { onClose: () => void; onAgents: 
             icon={<MessageSquareText />}
             title="Chat"
             text={
-              info.chat
-                ? "Messages and approvals in this app, with trust levels."
-                : `Claude Code only. ${info.label} asks for approval in its own screen.`
+              agent === "local"
+                ? "Messages in this app. A local model only talks: it can't read or change files."
+                : info.chat
+                  ? "Messages and approvals in this app, with trust levels."
+                  : `Claude Code only. ${info.label} asks for approval in its own screen.`
             }
           />
           <Choice
@@ -176,7 +178,7 @@ export function NewTask({ onClose, onAgents }: { onClose: () => void; onAgents: 
             onClick={() => setMode("terminal")}
             icon={<SquareTerminal />}
             title="Terminal"
-            text={`${info.label}'s own screen, as in any terminal.`}
+            text={agent === "local" ? "Not for local models: llama-server has no screen of its own." : `${info.label}'s own screen, as in any terminal.`}
           />
         </div>
       </fieldset>
@@ -201,11 +203,11 @@ export function NewTask({ onClose, onAgents }: { onClose: () => void; onAgents: 
         </fieldset>
       )}
 
-      <div className={`grid gap-3 ${effectiveMode === "chat" ? "grid-cols-2" : "grid-cols-1"}`}>
+      <div className={`grid gap-3 ${effectiveMode === "chat" && agent !== "local" ? "grid-cols-2" : "grid-cols-1"}`}>
         <Field label="Model">
           <ModelPicker agent={agent} backend={backend} value={model} onChange={setModel} />
         </Field>
-        {effectiveMode === "chat" && (
+        {effectiveMode === "chat" && agent !== "local" && (
           <Field label="Trust level" hint={LEVELS.find((l) => l.value === level)?.hint}>
             <select className={inputClass} value={level} onChange={(e) => setLevel(e.target.value as Level)}>
               {LEVELS.map((l) => (

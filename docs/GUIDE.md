@@ -47,6 +47,8 @@ When you reopen it, each Claude Code session picks up its own saved conversation
 
 Terminal sessions reopen Claude Code in the terminal on the same conversation. What the terminal printed before isn't kept after the app closes, but Claude's conversation is.
 
+If the window itself ever hits an error, it shows what went wrong and a **Reload window** button instead of going blank. Your sessions keep running while it reloads.
+
 ## Signing in and agents
 
 agent-rs uses each command-line tool's own login: `claude`, `codex` and `gemini`. If you're signed in in your terminal, you're signed in here.
@@ -139,11 +141,23 @@ The Wi-Fi icon at the top of the session list shows a coloured dot for how thing
 
 ## Local models with llama.cpp
 
-agent-rs can talk to a model you run yourself with llama.cpp's `llama-server`. Start it the usual way, for example `llama-server -m your-model.gguf --port 8080`, and set its address in **Settings** if it isn't `http://127.0.0.1:8080`.
+agent-rs can talk to a model you run yourself with llama.cpp's `llama-server`. Start it the usual way, for example `llama-server -m your-model.gguf --jinja --port 8080` (the Connections menu has this line with a Copy button), and set its address in **Settings** if it isn't `http://127.0.0.1:8080`.
 
 - Pick **Local model** as the agent for a new session, or ask the main session to hand a piece of work to the local model. It only does that when you ask and the model is running.
 - Local sessions can't read or change files. They're for self-contained text work: drafting, summarising, explaining.
 - **Run everything locally**, in Settings or the connections menu, makes new sessions and the main session use the local model, for when Claude is off or not connected. It's off unless you turn it on.
+- `--jinja` lets the main session use its tools (start sessions, check on them) when it runs locally. Without it the main session can still talk, but can't hand out work.
+
+### When the local model is slow or stops
+
+- Before the first word arrives you see "llama.cpp is reading the conversation" with a timer. Long conversations take a while to read on a local model. **Interrupt** stops it at any point, even before it answers.
+- If the model stops sending partway through, agent-rs waits 90 seconds, then keeps what it had and adds a note that it stopped waiting.
+- If the connection drops partway through, you keep the text so far, with a note.
+- **Still loading its model**: llama-server answers but isn't ready. agent-rs retries for about 20 seconds, then tells you to send again.
+- **No longer fits**: the conversation is longer than the context llama-server was started with. Start a new session, or restart llama-server with a bigger `-c`.
+- **Isn't answering**: nothing is running at the address. Start llama-server, or check the address in Settings.
+
+The connections icon re-checks the local model after each local reply, so it shows straight away when llama-server stops or starts.
 
 ## Settings
 
