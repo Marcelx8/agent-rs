@@ -5,7 +5,8 @@ import { AGENT_INFO } from "../agents";
 import { LEVELS } from "../format";
 import { setSettings, useApp } from "../state";
 import { selectTask } from "../state";
-import { Button, Dialog, Field, IconButton, inputClass } from "./ui";
+import { Button, Dialog, Field, IconButton, inputClass, Toggle } from "./ui";
+import { VoiceSection } from "./VoiceSettings";
 
 const STYLES = [
   { value: "brief", label: "Brief", hint: "A few sentences or a short list. No preamble, no recap." },
@@ -128,6 +129,8 @@ export function SettingsDialog({ onClose, onAgents }: { onClose: () => void; onA
         <p className="text-[12px] text-muted">Claude and local sessions use this. Open sessions pick it up with your next message.</p>
       </fieldset>
 
+      <VoiceSection voice={s.voice} onChange={(voice) => setS({ ...s, voice })} />
+
       <div className="grid grid-cols-2 gap-3">
         <Field label="Agent for new sessions">
           <select
@@ -202,26 +205,6 @@ export function SettingsDialog({ onClose, onAgents }: { onClose: () => void; onA
         </p>
       )}
     </Dialog>
-  );
-}
-
-function Toggle({ checked, onChange, label, hint }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint: string }) {
-  return (
-    <label className="flex gap-3 items-start cursor-pointer">
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        onClick={() => onChange(!checked)}
-        className={`mt-0.5 relative h-5 w-9 shrink-0 rounded-full transition-colors ${checked ? "bg-accent" : "bg-raised border border-line"}`}
-      >
-        <span className={`absolute top-1/2 -translate-y-1/2 size-3.5 rounded-full bg-white shadow transition-[left] ${checked ? "left-[18px]" : "left-[3px]"}`} />
-      </button>
-      <span onClick={() => onChange(!checked)}>
-        <span className="block text-[13px]">{label}</span>
-        <span className="block text-[12px] text-muted">{hint}</span>
-      </span>
-    </label>
   );
 }
 

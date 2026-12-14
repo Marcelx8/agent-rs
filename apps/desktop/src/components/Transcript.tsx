@@ -29,6 +29,9 @@ import { canPreview, isRich, parseReply, REACTIONS, scVar } from "../session";
 import { serviceFor, ServiceIcon } from "../services";
 import { AskCard } from "./AskCard";
 import { Md } from "./Rich";
+import { StreamMd } from "./StreamMd";
+import { VoiceButtons } from "./VoiceButtons";
+import { play } from "../voice";
 import { Button } from "./ui";
 
 type Block = Record<string, any>;
@@ -244,9 +247,11 @@ export function Transcript({
 
   const end = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  // New items jump into view; text that is still arriving is followed smoothly below.
+  const isStreaming = !!streaming;
   useEffect(() => {
-    if (stick.current) end.current?.scrollIntoView({ block: "end" });
-  }, [entries.length, streaming, pending.length]);
+    if (stick.current && !easing.current) end.current?.scrollIntoView({ block: "end" });
+  }, [entries.length, isStreaming, pending.length]);
   // Replies that grow after they arrive (diagrams, charts, code) keep the view at the bottom.
   const content = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -254,11 +259,46 @@ export function Transcript({
     const box = scroller.current;
     if (!el || !box) return;
     const ro = new ResizeObserver(() => {
-      if (stick.current && heightBefore.current == null) box.scrollTop = box.scrollHeight;
+      if (stick.current && heightBefore.current == null) follow();
     });
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      cancelAnimationFrame(easing.current);
+      easing.current = 0;
+    };
   }, [task.id]);
+
+  // While a reply is being written, the view glides after it rather than jumping
+  // a line at a time. Scrolling up yourself stops the follow at once.
+  const easing = useRef(0);
+  const lastSet = useRef(0);
+  const follow = () => {
+    const box = scroller.current;
+    if (!box) return;
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      box.scrollTop = box.scrollHeight;
+      lastSet.current = box.scrollTop;
+      return;
+    }
+    if (easing.current) return;
+    const step = () => {
+      const b = scroller.current;
+      if (!b || !stick.current) {
+        easing.current = 0;
+        return;
+      }
+      const gap = b.scrollHeight - b.clientHeight - b.scrollTop;
+      if (gap < 1) {
+        easing.current = 0;
+        return;
+      }
+      b.scrollTop += gap > 600 ? gap - 600 : Math.max(1, gap * 0.3);
+      lastSet.current = b.scrollTop;
+      easing.current = requestAnimationFrame(step);
+    };
+    easing.current = requestAnimationFrame(step);
+  };
 
   // Loading earlier items keeps what you were reading where it was.
   const scroller = useRef<HTMLDivElement>(null);
@@ -288,6 +328,21 @@ export function Transcript({
   const settledAt = (i: number) => !active || i < a.settledBefore || i < a.sessionFrom;
   // Reactions sit under the newest reply; older replies show them on hover.
   const lastTextKey = [...items].reverse().find((it) => it.type === "text")?.key;
+  // Read aloud: when a turn ends while you're watching, its last reply is read.
+  const autoRead = useApp((s) => !!s.settings?.voice?.autoRead);
+  const openedAt = useRef(Date.now());
+  const wasActive = useRef(active);
+  useEffect(() => {
+    const ended = wasActive.current && !active;
+    wasActive.current = active;
+    if (!ended || !autoRead) return;
+    const last = [...items].reverse().find((it) => it.type === "text");
+    if (last?.type !== "text") return;
+    const ts = entries[last.i]?.ts;
+    if (ts == null || ts < openedAt.current) return;
+    const { body } = parseReply(last.text, false);
+    if (body) void play(`${task.id}:${ts}`, body);
+  }, [active, autoRead, items, entries, task.id]);
   // Sent, and nothing back yet: say so, so a slow start doesn't look stuck.
   const lastItem = items[items.length - 1];
   const waitingSince =
@@ -300,7 +355,13 @@ export function Transcript({
       ref={scroller}
       onScroll={(e) => {
         const el = e.currentTarget;
-        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+        // At the very bottom stays stuck, even when the page moved the view itself
+        // (a reply being swapped for its final version shortens the page for a moment).
+        // During our own glide, only a move back up is yours.
+        if (gap < 2) stick.current = true;
+        else if (easing.current) stick.current = el.scrollTop >= lastSet.current - 2;
+        else stick.current = gap < 80;
         if (el.scrollTop < 300 && hidden > 0 && heightBefore.current == null) showEarlier();
       }}
       className="flex-1 min-h-0 overflow-y-auto"
@@ -387,7 +448,7 @@ const Reply = memo(function Reply({
       )}
       {body && (
         <div className={`bubble relative rounded-2xl rounded-tl-md px-4 py-2.5 ${wide ? "w-full" : "max-w-[min(680px,88%)]"}`}>
-          <Md text={body} />
+          {streaming ? <StreamMd text={body} /> : <Md text={body} />}
           {!!reacts?.length && (
             <span className="absolute -bottom-2.5 right-3 flex gap-0.5 rounded-full border border-line bg-panel px-1.5 text-[13px] leading-5" aria-label="Your reactions">
               {[...new Set(reacts)].join("")}
@@ -396,7 +457,12 @@ const Reply = memo(function Reply({
         </div>
       )}
       {learn && !streaming && <KeepChip text={learn} />}
-      {target != null && !streaming && body && <ReactionBar taskId={task.id} target={target} chosen={reacts} always={!!showBar} />}
+      {target != null && !streaming && body && (
+        <div className="flex flex-wrap items-center">
+          <ReactionBar taskId={task.id} target={target} chosen={reacts} always={!!showBar} />
+          <VoiceButtons id={`${task.id}:${target}`} text={body} always={!!showBar} />
+        </div>
+      )}
     </div>
   );
 });

@@ -192,6 +192,56 @@ pub struct Settings {
     /// Preferences the user chose to keep, shown and editable in Settings.
     #[serde(default)]
     pub learned: Vec<Learned>,
+    /// Reading replies aloud (Kokoro) and typing what you say (Whisper).
+    #[serde(default)]
+    pub voice: VoiceSettings,
+}
+
+/// One voice in the blend, with its share.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoicePart {
+    /// A Kokoro voice id, such as `af_heart` or `bm_george`.
+    pub id: String,
+    /// Its share of the blend, 1 to 10.
+    pub weight: u8,
+}
+
+/// Voice settings. Both models run on this computer, as local servers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct VoiceSettings {
+    /// Kokoro-FastAPI's address.
+    pub kokoro_url: String,
+    /// The voices blended into one, by weight.
+    pub voices: Vec<VoicePart>,
+    /// 0.5 to 2.0.
+    pub speed: f32,
+    /// Silence after a sentence that ends with a full stop, in ms.
+    pub pause_ms: u32,
+    /// Read each new reply aloud as it finishes, in the session you're looking at.
+    pub auto_read: bool,
+    /// whisper.cpp's `whisper-server` address.
+    pub whisper_url: String,
+    /// A language code such as "en", or "auto".
+    pub whisper_language: String,
+}
+
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        VoiceSettings {
+            kokoro_url: "http://127.0.0.1:8880".into(),
+            voices: vec![VoicePart {
+                id: "af_heart".into(),
+                weight: 1,
+            }],
+            speed: 1.0,
+            pause_ms: 350,
+            auto_read: false,
+            whisper_url: "http://127.0.0.1:8081".into(),
+            whisper_language: "en".into(),
+        }
+    }
 }
 
 /// One preference the user saved from a reply ("Remember this").
@@ -245,6 +295,7 @@ impl Default for Settings {
             react_instead_of_repeating: true,
             pushback: true,
             learned: Vec::new(),
+            voice: VoiceSettings::default(),
         }
     }
 }

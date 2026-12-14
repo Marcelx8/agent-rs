@@ -9,6 +9,7 @@ mod local;
 mod mcp;
 mod pty;
 mod style;
+mod voice;
 
 use agent_cc::{Agent, AgentStatus, Backend, Mode, ModelOption, ProgramPaths};
 use agent_core::{Gate, Level};
@@ -679,6 +680,10 @@ pub fn run() {
             claude::task_commands,
             mcp::open_main_session,
             local::local_info,
+            voice::voice_status,
+            voice::tts_speak,
+            voice::tts_prepare,
+            voice::stt_transcribe,
             conn::connections,
             pty::pty_open,
             pty::pty_write,

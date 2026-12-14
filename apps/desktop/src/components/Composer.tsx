@@ -4,6 +4,7 @@ import { api, type LiveState, type SlashCommand } from "../api";
 import { AGENT_INFO } from "../agents";
 import { loadCommands, requestSignIn, useApp } from "../state";
 import { Button } from "./ui";
+import { MicButton } from "./MicButton";
 
 /** Commands agent-rs handles itself; Claude's own versions only work in its terminal screen. */
 const LOCAL: (SlashCommand & { local: true })[] = [
@@ -22,6 +23,8 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
   const [menuIndex, setMenuIndex] = useState(0);
   const [menuClosed, setMenuClosed] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
+  /** Where the cursor was when the box lost focus, for speech typed in after. */
+  const lastCaret = useRef<[number, number] | null>(null);
   const warmed = useRef(false);
   const remote = useApp((s) => s.commands[taskId]);
   const busy = state === "running" || state === "waiting" || state === "starting";
@@ -56,6 +59,26 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
     setMenuIndex(0);
     if (query === undefined) setMenuClosed(false);
   }, [query]);
+
+  // What you said goes in where the cursor is, with a space either side as needed.
+  const insertSpoken = (spoken: string) => {
+    const el = ref.current;
+    const sel = el && document.activeElement === el ? [el.selectionStart, el.selectionEnd] : lastCaret.current;
+    const at = Math.min(sel?.[0] ?? text.length, text.length);
+    const end = Math.min(sel?.[1] ?? text.length, text.length);
+    const before = text.slice(0, at);
+    const after = text.slice(end);
+    const lead = before && !/\s$/.test(before) ? " " : "";
+    const tail = after && !/^\s/.test(after) ? " " : "";
+    const next = before + lead + spoken + tail + after;
+    setText(next);
+    requestAnimationFrame(() => {
+      if (!el) return;
+      el.focus();
+      const caret = (before + lead + spoken).length;
+      el.setSelectionRange(caret, caret);
+    });
+  };
 
   const warm = () => {
     // Start Claude Code in the background so commands, skills and hooks are
@@ -149,6 +172,7 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
           ref={ref}
           value={text}
           onFocus={warm}
+          onBlur={(e) => (lastCaret.current = [e.currentTarget.selectionStart, e.currentTarget.selectionEnd])}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (menuOpen) {
@@ -188,6 +212,7 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
             <SendHorizontal />
             Send
           </Button>
+          <MicButton onText={insertSpoken} onError={setError} />
           <span className="text-[12px] text-muted flex items-center gap-1">
             {withEnter ? (
               <>

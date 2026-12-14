@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useState, type ReactNode } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, Copy, Eye, Maximize2 } from "lucide-react";
@@ -16,6 +16,20 @@ export const Md = memo(function Md({ text }: { text: string }) {
   );
 });
 
+/** True for the part of a reply that is still being written. */
+export const StillWriting = createContext(false);
+
+/** One block of markdown with no wrapper, for replies split into blocks. */
+export const MdPart = memo(function MdPart({ text, writing }: { text: string; writing?: boolean }) {
+  return (
+    <StillWriting.Provider value={!!writing}>
+      <Markdown remarkPlugins={[remarkGfm]} components={COMPONENTS}>
+        {text}
+      </Markdown>
+    </StillWriting.Provider>
+  );
+});
+
 function codeOf(children: ReactNode): { lang: string; code: string } {
   const el = (Array.isArray(children) ? children[0] : children) as any;
   const cls: string = el?.props?.className ?? "";
@@ -28,8 +42,7 @@ function codeOf(children: ReactNode): { lang: string; code: string } {
 const COMPONENTS: Components = {
   pre({ children }) {
     const { lang, code } = codeOf(children);
-    if (lang === "mermaid") return <Wide title="Diagram" expand={() => showPreview({ title: "Diagram", mermaid: code })}><Diagram code={code} /></Wide>;
-    if (lang === "chart") return <ChartBlock code={code} />;
+    if (lang === "mermaid" || lang === "chart") return <Drawing lang={lang} code={code} />;
     return <CodeBlock lang={lang} code={code} />;
   },
   table({ children }) {
@@ -50,6 +63,20 @@ const COMPONENTS: Components = {
     );
   },
 };
+
+/** A diagram or chart, drawn once its code is complete. While the reply is still
+ * writing it, a placeholder of the same height holds its place so nothing jumps. */
+function Drawing({ lang, code }: { lang: string; code: string }) {
+  const writing = useContext(StillWriting);
+  if (writing)
+    return (
+      <div className="my-2 h-48 w-full rounded-xl border border-line bg-panel/60 grid place-items-center text-[12.5px] text-muted animate-pulse">
+        {lang === "mermaid" ? "Drawing the diagram…" : "Drawing the chart…"}
+      </div>
+    );
+  if (lang === "mermaid") return <Wide title="Diagram" expand={() => showPreview({ title: "Diagram", mermaid: code })}><Diagram code={code} /></Wide>;
+  return <ChartBlock code={code} />;
+}
 
 /** The table's own markdown is gone by now; rebuild it from the cells. */
 function tableMarkdown(btn: HTMLElement): string {

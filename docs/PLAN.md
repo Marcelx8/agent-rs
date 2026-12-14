@@ -234,7 +234,11 @@ Asked for on 2026-12-13: a Rust app that runs several Claude Code tasks side by 
   - Found by running the build: "Resumed the saved conversation" repeated once per app start (now once); the conversation didn't stay at the bottom when a reply grew after arriving (ResizeObserver); a session you ended yourself showed "The app was closed while this session was working" after a restart; opening a saved session added a false "Replied" line to Activity; the main session card now says when one of its sessions needs you.
   - `Live.stepSince`: rows and the conversation time the current step ("Running npm test, 12s"), and the conversation also shows the time into the turn.
   - `fake-claude` gained `demo: work`, a slow multi-step turn for checking the activity line.
-- Next: Marcel's Windows run of the security, main-session, speed and overnight changes.
+- **Round 5, voice and smooth replies (2026-12-14).** Marcel's Windows run of the overnight build: "works great and is super fast".
+  - Smooth replies: streamed text is revealed at an even pace (`useSmoothText`, about a fifth of a second behind at most, off under reduced motion); the reply is split into blocks at blank lines outside code fences and only the block being written redraws (`StreamMd`, `MdPart`); a table is held back until its divider line arrives and a half-written row is held back; diagrams and charts show a fixed-size placeholder until they're complete; the view glides after the text instead of jumping a line at a time, and scrolling up stops the follow.
+  - Voice (`src-tauri/src/voice.rs`, `src/voice.ts`): Kokoro-FastAPI (`POST /v1/audio/speech`, WAV, `voice` as a weighted blend `af_heart(2)+bm_george(1)`, `speed`) and whisper.cpp `whisper-server` (`POST /inference`, multipart, `response_format=json`). Both addresses must be loopback. `tts_prepare` cleans a reply (no code, tables, links, commit ids, emoji; keeps times and amounts, rand spelled out) and splits sentences, with tests. Playback through Web Audio, one sentence at a time with two made ahead, pause after full stops, pause/carry on/replay/stop per reply, optional auto-read. Mic: Web Audio capture, 16 kHz mono 16-bit WAV made in the page, sent as raw bytes to `stt_transcribe`.
+  - Settings: `voice` (kokoroUrl, voices, speed, pauseMs, autoRead, whisperUrl, whisperLanguage).
+- Next: Marcel's Windows run with Kokoro and whisper-server running.
 - **Metric:** Marcel runs his daily agent work from it instead of Warp for a week.
 
 ## Testing

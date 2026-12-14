@@ -196,6 +196,40 @@ agent-rs can talk to a model you run yourself with llama.cpp's `llama-server`. S
 
 The connections icon re-checks the local model after each local reply, so it shows straight away when llama-server stops or starts.
 
+## Voice
+
+agent-rs can read replies aloud with **Kokoro** and type what you say with **Whisper**. Both run on your computer as small servers you start yourself, the same way as llama.cpp. agent-rs only talks to them on this computer (127.0.0.1 or localhost) and refuses an address anywhere else. **Settings > Voice** shows whether each one is running.
+
+### Reading replies aloud (Kokoro)
+
+Start Kokoro-FastAPI. With Docker that's one line:
+
+```
+docker run -d --name kokoro -p 8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest
+```
+
+Use `kokoro-fastapi-gpu` instead of `-cpu` with an NVIDIA card (add `--gpus all`). It listens on `http://127.0.0.1:8880`, which is the default address in Settings.
+
+- Under each reply, next to the reactions, is a speaker. **Read aloud** starts it; while it reads you get **Pause** (and **Carry on**), **Replay from the start**, **Stop**, and which sentence it's on.
+- **Voice blend** in Settings has a row each for US female, US male, UK female and UK male. Pick a voice in any of them and set its share; Kokoro blends them into one voice. **Try this voice** plays a line with the settings before you save.
+- **Speed** runs from 0.5× to 2×. **Pause after a full stop** adds silence after each sentence that ends with a full stop, question mark or exclamation mark. Headings and list items get a short gap.
+- **Read new replies aloud** (off by default) reads the last reply of a turn when it finishes in the session you're looking at.
+- What's skipped: code blocks, inline code, tables, diagrams, charts, links, emoji and commit ids such as `5d0ff89`. Paths read as their file name. What's kept: times such as 14:30 or 3pm and amounts such as $5.20 or R1,200 (read as "1,200 rand"), even inside code marks.
+- Each sentence is made while the one before it plays, so it starts after the first sentence, not the whole reply. Replay uses what it already made.
+
+### Speaking instead of typing (Whisper)
+
+Get whisper.cpp's `whisper-server` (the Windows release zip includes `whisper-server.exe`) and a model such as `ggml-base.en.bin` or `ggml-small.bin`, then start it on port 8081 so it doesn't clash with llama-server:
+
+```
+whisper-server -m models/ggml-base.en.bin --host 127.0.0.1 --port 8081
+```
+
+- The **mic** button sits next to **Send**. Click it and speak; it shows **Listening** with a timer and a dot that moves with your voice. **Done** sends the recording to Whisper and types the words where your cursor was. **Esc** or **×** throws it away.
+- A recording stops by itself after 3 minutes.
+- **Language** in Settings is a code such as `en` or `af`, or `auto`. A `.en` model only knows English.
+- The first time, Windows may ask whether agent-rs can use the mic. If it's blocked, allow it in **Settings > Privacy & security > Microphone** and try again.
+
 ## Reactions and feedback
 
 Under every reply there's a row of four reactions. The newest reply always shows it; older replies show it when you point at them.
@@ -235,6 +269,7 @@ What carries across sessions: the preferences it keeps (above), the main session
 - **Your data:** the app's folder and its logs are readable only by your user account. Keys and tokens that look like API keys, GitHub or Slack tokens, AWS keys or private keys are replaced with `[hidden]` before a log line is saved. For more, use disk encryption (BitLocker on Windows).
 - **The window:** a strict content policy (no outside scripts, frames or form posts), only the app permissions it needs, and links that try to load inside the window open in your browser instead.
 - **Previews and diagrams:** mocks run in a sandbox with scripts off; diagrams render in strict mode.
+- **Voice:** Kokoro and Whisper are reached only from the app's backend, never from the page, and only at an address on this computer. Your recording goes to Whisper and nowhere else, and isn't saved.
 - **Local models:** the default address is 127.0.0.1, and the app warns you if the address points at another computer. Start `llama-server` with `--host 127.0.0.1`.
 
 ## Speed

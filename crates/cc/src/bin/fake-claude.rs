@@ -11,7 +11,7 @@
 //! - With `--mcp-config`, a prompt `delegate: <folder> | <brief>` calls the
 //!   config's first server's `start_session` tool, like the main session.
 //!   `delegate-local: <folder> | <brief>` does the same with agent "local".
-//! - `demo: work|subagent|todos|plan|compact|background|rich|mock|learn|big` plays back what
+//! - `demo: work|stream|subagent|todos|plan|compact|background|rich|mock|learn|big` plays back what
 //!   Claude Code emits for that feature, to try the app's rendering.
 //! - `--resume gone...` fails the way a missing conversation does.
 
@@ -358,6 +358,8 @@ fn main() {
 }
 
 /// Play back what Claude Code emits for one feature. Returns the closing reply.
+const STREAM_DEMO: &str = "Here's where the release stands. The build passed at 14:30 and the installer is ready.\n\n## What changed\n\n- Replies now write in smoothly instead of jumping a line at a time.\n- Each reply can be read aloud, with a pause after every full stop.\n- The mic button types what you say into the prompt.\n\nThe fix landed in 5d0ff89, and the hosting bill for the month was R1,200, about $65.\n\n| Step | Before | After |\n|---|---|---|\n| Open a session | 310 ms | 140 ms |\n| First word | 2.1 s | 1.9 s |\n| Long reply | jumpy | smooth |\n\nTo try it yourself, run this:\n\n```bash\nnpm run tauri dev\n```\n\nThat's everything for today. Tell me if a voice sounds off and I'll adjust the blend.";
+
 fn demo(which: &str, sid: &str, cwd: &str) -> String {
     let say = |parent: Option<&str>, content: Value| {
         out(
@@ -494,6 +496,24 @@ fn demo(which: &str, sid: &str, cwd: &str) -> String {
             "I made a mock of the sign-in screen in mock.html.".into()
         }
         "learn" => "Switched the scripts to pnpm.\n\nlearn: Use pnpm, not npm".into(),
+        "stream" => {
+            // A long reply sent in small bursts, like a fast model.
+            let text = STREAM_DEMO;
+            let mut rest = text;
+            while !rest.is_empty() {
+                let mut cut = rest.len().min(7);
+                while !rest.is_char_boundary(cut) {
+                    cut += 1;
+                }
+                let (chunk, tail) = rest.split_at(cut);
+                out(
+                    json!({"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":chunk}},"session_id":sid}),
+                );
+                rest = tail;
+                std::thread::sleep(std::time::Duration::from_millis(12));
+            }
+            text.into()
+        }
         "big" => {
             out(
                 json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Read the whole repo."}],"usage":{"input_tokens":12,"cache_creation_input_tokens":4100,"cache_read_input_tokens":148000,"output_tokens":320}},"session_id":sid,"parent_tool_use_id":null}),
@@ -501,7 +521,7 @@ fn demo(which: &str, sid: &str, cwd: &str) -> String {
             "That was a lot of files. The context is filling up.".into()
         }
         _ => format!(
-            "No demo called {which}. Try subagent, todos, plan, compact, background, rich, mock, learn or big."
+            "No demo called {which}. Try work, stream, subagent, todos, plan, compact, background, rich, mock, learn or big."
         ),
     }
 }

@@ -132,6 +132,39 @@ export interface Settings {
   reactInsteadOfRepeating: boolean;
   pushback: boolean;
   learned: Learned[];
+  voice: VoiceSettings;
+}
+
+export interface VoicePart {
+  id: string;
+  weight: number;
+}
+
+export interface VoiceSettings {
+  kokoroUrl: string;
+  voices: VoicePart[];
+  speed: number;
+  pauseMs: number;
+  autoRead: boolean;
+  whisperUrl: string;
+  whisperLanguage: string;
+}
+
+export interface ServerState {
+  running: boolean;
+  url: string;
+  error: string | null;
+}
+
+export interface VoiceStatus {
+  kokoro: ServerState;
+  voices: string[];
+  whisper: ServerState;
+}
+
+export interface Sentence {
+  text: string;
+  stop: boolean;
 }
 
 export interface LocalInfo {
@@ -167,6 +200,12 @@ export type Decision = "allow" | "always" | "deny" | "deny_and_stop";
 export const api = {
   appInfo: () => invoke<{ build: string; dataDir: string; os: string; recovered?: string[] }>("app_info"),
   listTasks: () => invoke<Task[]>("list_tasks"),
+  voiceStatus: () => invoke<VoiceStatus>("voice_status"),
+  ttsPrepare: (text: string) => invoke<Sentence[]>("tts_prepare", { text }),
+  /** One sentence as WAV audio. */
+  ttsSpeak: (text: string, voice?: VoiceSettings) => invoke<ArrayBuffer>("tts_speak", { text, voice: voice ?? null }),
+  /** A WAV recording, typed out. */
+  sttTranscribe: (wav: Uint8Array) => invoke<string>("stt_transcribe", wav),
   liveStates: () => invoke<Live[]>("live_states"),
   createTask: (task: {
     name: string;
