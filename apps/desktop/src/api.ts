@@ -141,6 +141,8 @@ export interface VoicePart {
 }
 
 export interface VoiceSettings {
+  /** "builtin" runs Kokoro and Whisper inside the app; "servers" uses your own. */
+  engine: "builtin" | "servers";
   kokoroUrl: string;
   voices: VoicePart[];
   speed: number;
@@ -156,10 +158,30 @@ export interface ServerState {
   error: string | null;
 }
 
+export interface ModelState {
+  id: string;
+  title: string;
+  bytes: number;
+  installed: boolean;
+  downloading: boolean;
+  loaded: boolean;
+  inUse: boolean;
+}
+
 export interface VoiceStatus {
+  engine: "builtin" | "servers";
   kokoro: ServerState;
   voices: string[];
   whisper: ServerState;
+  models: ModelState[];
+}
+
+export interface VoiceDownload {
+  id: string;
+  phase: "downloading" | "unpacking" | "ready" | "cancelled" | "error";
+  done?: number;
+  total?: number;
+  error?: string;
 }
 
 export interface Sentence {
@@ -206,6 +228,12 @@ export const api = {
   ttsSpeak: (text: string, voice?: VoiceSettings) => invoke<ArrayBuffer>("tts_speak", { text, voice: voice ?? null }),
   /** A WAV recording, typed out. */
   sttTranscribe: (wav: Uint8Array) => invoke<string>("stt_transcribe", wav),
+  /** Fetch a built-in voice model; progress comes as `voice-download` events. */
+  voiceDownload: (id: string) => invoke<void>("voice_download", { id }),
+  voiceCancelDownload: (id: string) => invoke<void>("voice_cancel_download", { id }),
+  voiceRemove: (id: string) => invoke<void>("voice_remove", { id }),
+  /** Load Kokoro or Whisper ahead of use, so the first sentence comes quicker. */
+  voiceWarm: (which: "kokoro" | "whisper") => invoke<void>("voice_warm", { which }),
   liveStates: () => invoke<Live[]>("live_states"),
   createTask: (task: {
     name: string;

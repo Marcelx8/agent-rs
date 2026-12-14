@@ -1,14 +1,28 @@
 //! Voice: replies read aloud by Kokoro, and speech typed into the prompt by
-//! Whisper. Both run on this computer as small servers the user starts
-//! (Kokoro-FastAPI and whisper.cpp's `whisper-server`); the app only talks to
-//! them on this machine, and only from here, never from the page.
+//! Whisper. By default both run inside the app (see `voice_engine`). Anyone
+//! who'd rather run Kokoro-FastAPI and whisper.cpp's `whisper-server`
+//! themselves can point the app at them instead; it only talks to servers on
+//! this machine, and only from here, never from the page.
 
+use crate::voice_engine::{self, Engine};
 use crate::CoreState;
 use agent_store::VoiceSettings;
 use serde::Serialize;
 use serde_json::{json, Value};
+use std::sync::Arc;
 use std::time::Duration;
 use tauri::ipc::{InvokeBody, Request, Response};
+use tauri::{AppHandle, State};
+
+type EngineState<'a> = State<'a, Arc<Engine>>;
+
+fn builtin(v: &VoiceSettings) -> bool {
+    v.engine != "servers"
+}
+
+fn parts(v: &VoiceSettings) -> Vec<(String, u8)> {
+    v.voices.iter().map(|p| (p.id.clone(), p.weight)).collect()
+}
 
 fn client(timeout: Duration) -> reqwest::Client {
     reqwest::Client::builder()
@@ -47,10 +61,28 @@ pub struct ServerState {
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VoiceStatus {
+    /// "builtin" or "servers".
+    pub engine: String,
     pub kokoro: ServerState,
     /// The voices Kokoro offers, such as `af_heart`.
     pub voices: Vec<String>,
     pub whisper: ServerState,
+    /// The built-in models, downloaded or not.
+    pub models: Vec<ModelState>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelState {
+    pub id: String,
+    pub title: String,
+    pub bytes: u64,
+    pub installed: bool,
+    pub downloading: bool,
+    /// Loaded in memory right now.
+    pub loaded: bool,
+    /// The one the current settings use.
+    pub in_use: bool,
 }
 
 async fn kokoro_state(url: &str) -> (ServerState, Vec<String>) {
@@ -136,15 +168,103 @@ async fn whisper_state(url: &str) -> ServerState {
 }
 
 #[tauri::command]
-pub async fn voice_status(core: CoreState<'_>) -> Result<VoiceStatus, String> {
+pub async fn voice_status(
+    core: CoreState<'_>,
+    engine: EngineState<'_>,
+) -> Result<VoiceStatus, String> {
     let v = core.settings().voice;
+    let whisper_model = voice_engine::whisper_for(&v.whisper_language);
+    let models = voice_engine::MODELS
+        .iter()
+        .map(|m| ModelState {
+            id: m.id.into(),
+            title: m.title.into(),
+            bytes: m.bytes,
+            installed: engine.installed(m),
+            downloading: engine.downloading(m),
+            loaded: if m.id == voice_engine::KOKORO.id {
+                engine.kokoro_loaded()
+            } else {
+                engine.whisper_loaded(m)
+            },
+            in_use: m.id == voice_engine::KOKORO.id || m.id == whisper_model.id,
+        })
+        .collect();
+    if builtin(&v) {
+        let state = |m: &voice_engine::Model| ServerState {
+            running: engine.installed(m),
+            url: String::new(),
+            error: (!engine.installed(m)).then(|| voice_engine::need(m)),
+        };
+        return Ok(VoiceStatus {
+            engine: "builtin".into(),
+            kokoro: state(&voice_engine::KOKORO),
+            voices: voice_engine::english_voices(),
+            whisper: state(whisper_model),
+            models,
+        });
+    }
     let ((kokoro, voices), whisper) =
         tokio::join!(kokoro_state(&v.kokoro_url), whisper_state(&v.whisper_url));
     Ok(VoiceStatus {
+        engine: "servers".into(),
         kokoro,
         voices,
         whisper,
+        models,
     })
+}
+
+/// Download a built-in model. Progress arrives as `voice-download` events.
+#[tauri::command]
+pub fn voice_download(app: AppHandle, engine: EngineState<'_>, id: String) -> Result<(), String> {
+    let m = voice_engine::model(&id).ok_or("There's no such voice model.")?;
+    if engine.installed(m) || engine.downloading(m) {
+        return Ok(());
+    }
+    let engine = engine.inner().clone();
+    std::thread::spawn(move || {
+        let _ = engine.download(&app, m);
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn voice_cancel_download(engine: EngineState<'_>, id: String) {
+    engine.cancel_download(&id);
+}
+
+#[tauri::command]
+pub fn voice_remove(engine: EngineState<'_>, id: String) -> Result<(), String> {
+    let m = voice_engine::model(&id).ok_or("There's no such voice model.")?;
+    engine.remove(m)
+}
+
+/// Load a model ahead of use: Whisper while the mic records, Kokoro when
+/// replies are read aloud on their own. Quietly does nothing when the model
+/// isn't downloaded or the user runs their own servers.
+#[tauri::command]
+pub async fn voice_warm(
+    core: CoreState<'_>,
+    engine: EngineState<'_>,
+    which: String,
+) -> Result<(), String> {
+    let v = core.settings().voice;
+    if !builtin(&v) {
+        return Ok(());
+    }
+    let engine = engine.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _ = match which.as_str() {
+            "whisper" => engine.warm_whisper(
+                voice_engine::whisper_for(&v.whisper_language),
+                &v.whisper_language,
+            ),
+            _ => engine.warm_kokoro(&parts(&v)),
+        };
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 // ---- Reading aloud ----
@@ -179,16 +299,26 @@ fn valid_voice_id(id: &str) -> bool {
 #[tauri::command]
 pub async fn tts_speak(
     core: CoreState<'_>,
+    engine: EngineState<'_>,
     text: String,
     voice: Option<VoiceSettings>,
 ) -> Result<Response, String> {
     // Settings not yet saved, for trying a voice out.
     let v = voice.unwrap_or_else(|| core.settings().voice);
-    let base = local_address(&v.kokoro_url)?;
     let text: String = text.chars().take(1200).collect();
     if text.trim().is_empty() {
         return Err("Nothing to read.".into());
     }
+    if builtin(&v) {
+        let engine = engine.inner().clone();
+        let parts = parts(&v);
+        let wav =
+            tauri::async_runtime::spawn_blocking(move || engine.speak(&text, &parts, v.speed))
+                .await
+                .map_err(|e| e.to_string())??;
+        return Ok(Response::new(wav));
+    }
+    let base = local_address(&v.kokoro_url)?;
     let body = json!({
         "model": "kokoro",
         "input": text,
@@ -537,7 +667,11 @@ fn push_piece(out: &mut Vec<Sentence>, s: &str, stop: bool) {
 
 /// A WAV recording from the mic, typed out by Whisper.
 #[tauri::command]
-pub async fn stt_transcribe(core: CoreState<'_>, request: Request<'_>) -> Result<String, String> {
+pub async fn stt_transcribe(
+    core: CoreState<'_>,
+    engine: EngineState<'_>,
+    request: Request<'_>,
+) -> Result<String, String> {
     let InvokeBody::Raw(wav) = request.body() else {
         return Err("Expected the recording as audio.".into());
     };
@@ -548,6 +682,16 @@ pub async fn stt_transcribe(core: CoreState<'_>, request: Request<'_>) -> Result
         return Err("That recording is too long. Keep it under a few minutes.".into());
     }
     let v = core.settings().voice;
+    if builtin(&v) {
+        let engine = engine.inner().clone();
+        let wav = wav.to_vec();
+        let text = tauri::async_runtime::spawn_blocking(move || {
+            engine.transcribe(&wav, &v.whisper_language)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        return Ok(tidy(&text));
+    }
     let base = local_address(&v.whisper_url)?;
     let lang = v.whisper_language.trim();
     let lang = if lang.is_empty() { "auto" } else { lang };
@@ -606,7 +750,10 @@ fn multipart(boundary: &str, wav: &[u8], language: &str) -> Vec<u8> {
 
 /// Whisper's text, tidied: one line, no "[BLANK_AUDIO]" or similar markers.
 fn transcript(v: &Value) -> String {
-    let text = v["text"].as_str().unwrap_or_default();
+    tidy(v["text"].as_str().unwrap_or_default())
+}
+
+fn tidy(text: &str) -> String {
     let mut out = String::new();
     let mut depth = 0;
     for c in text.chars() {

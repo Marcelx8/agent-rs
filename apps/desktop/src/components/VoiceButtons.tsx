@@ -1,5 +1,7 @@
 import { Loader2, Pause, Play, RotateCcw, Square, Volume2 } from "lucide-react";
 import { clearVoiceError, pause, play, resume, stop, usePlayerFor } from "../voice";
+import { needModel } from "../voiceModels";
+import { ModelOffer } from "./ModelOffer";
 
 /** Read a reply aloud: play, pause and carry on, replay from the start, stop. */
 export function VoiceButtons({ id, text, always }: { id: string; text: string; always: boolean }) {
@@ -49,7 +51,18 @@ export function VoiceButtons({ id, text, always }: { id: string; text: string; a
           )}
         </>
       )}
-      {p.error && (
+      {p.error && needModel(p.error) && (
+        <span className="ml-1">
+          <ModelOffer
+            {...needModel(p.error)!}
+            onReady={() => {
+              clearVoiceError();
+              void play(id, text);
+            }}
+          />
+        </span>
+      )}
+      {p.error && !needModel(p.error) && (
         <button className="ml-1 max-w-[520px] text-left text-[12px] text-err hover:underline" title="Dismiss" onClick={clearVoiceError}>
           {p.error}
         </button>

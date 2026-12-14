@@ -1,0 +1,1072 @@
+//! Built-in voice: Kokoro (reading aloud) and Whisper (the mic) run inside the
+//! app through sherpa-onnx, so there's nothing else to install or start.
+//!
+//! The models aren't in the installer. Each one is downloaded once, on the
+//! user's say-so, from sherpa-onnx's GitHub releases, checked against a pinned
+//! SHA-256 and unpacked under the app's local data folder. A model is loaded on
+//! first use (or warmed when the mic starts), stays loaded while it's in use,
+//! and is let go after a quiet spell so it isn't holding memory all day.
+
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter};
+
+use sherpa_rs::tts::{CommonTtsConfig, KokoroTts, KokoroTtsConfig};
+use sherpa_rs::whisper::{WhisperConfig, WhisperRecognizer};
+use sherpa_rs::OnnxConfig;
+
+// ---- The models ----
+
+#[derive(Debug)]
+pub struct Model {
+    pub id: &'static str,
+    /// Shown in Settings.
+    pub title: &'static str,
+    url: &'static str,
+    sha256: &'static str,
+    /// The download's size, for the button and the progress bar.
+    pub bytes: u64,
+    /// The folder at the top of the archive.
+    top: &'static str,
+    /// Files in the archive that aren't needed (test clips, full-size copies).
+    skip: &'static [&'static str],
+}
+
+const RELEASES: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download";
+
+pub const KOKORO: Model = Model {
+    id: "kokoro",
+    title: "Kokoro voices",
+    url: "tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2",
+    sha256: "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653",
+    bytes: 132_353_410,
+    top: "kokoro-int8-multi-lang-v1_0",
+    skip: &["README.md", "dict/generate_user_dict.py"],
+};
+
+pub const WHISPER_EN: Model = Model {
+    id: "whisper-base.en",
+    title: "Whisper, English",
+    url: "asr-models/sherpa-onnx-whisper-base.en.tar.bz2",
+    sha256: "475bc7052ce299c007f6d5d5407ba8601f819a2867f6eecee510ed17df581542",
+    bytes: 208_576_005,
+    top: "sherpa-onnx-whisper-base.en",
+    skip: &["test_wavs/", "base.en-encoder.onnx", "base.en-decoder.onnx"],
+};
+
+pub const WHISPER_MULTI: Model = Model {
+    id: "whisper-base",
+    title: "Whisper, any language",
+    url: "asr-models/sherpa-onnx-whisper-base.tar.bz2",
+    sha256: "911b2083efd7c0dca2ac3b358b75222660dc09fb716d64fbfc417ba6c99ff3de",
+    bytes: 207_557_382,
+    top: "sherpa-onnx-whisper-base",
+    skip: &["test_wavs/", "base-encoder.onnx", "base-decoder.onnx"],
+};
+
+pub const MODELS: [&Model; 3] = [&KOKORO, &WHISPER_EN, &WHISPER_MULTI];
+
+pub fn model(id: &str) -> Option<&'static Model> {
+    MODELS.iter().copied().find(|m| m.id == id)
+}
+
+/// The Whisper model for a language setting: English uses the smaller,
+/// English-only model; anything else (or "auto") the one for any language.
+pub fn whisper_for(language: &str) -> &'static Model {
+    match language.trim() {
+        "" | "en" => &WHISPER_EN,
+        _ => &WHISPER_MULTI,
+    }
+}
+
+/// Kokoro v1.0's speakers, in the order of its voices file.
+pub const KOKORO_SPEAKERS: [&str; 54] = [
+    "af_alloy",
+    "af_aoede",
+    "af_bella",
+    "af_heart",
+    "af_jessica",
+    "af_kore",
+    "af_nicole",
+    "af_nova",
+    "af_river",
+    "af_sarah",
+    "af_sky",
+    "am_adam",
+    "am_echo",
+    "am_eric",
+    "am_fenrir",
+    "am_liam",
+    "am_michael",
+    "am_onyx",
+    "am_puck",
+    "am_santa",
+    "bf_alice",
+    "bf_emma",
+    "bf_isabella",
+    "bf_lily",
+    "bm_daniel",
+    "bm_fable",
+    "bm_george",
+    "bm_lewis",
+    "ef_dora",
+    "em_alex",
+    "ff_siwis",
+    "hf_alpha",
+    "hf_beta",
+    "hm_omega",
+    "hm_psi",
+    "if_sara",
+    "im_nicola",
+    "jf_alpha",
+    "jf_gongitsune",
+    "jf_nezumi",
+    "jf_tebukuro",
+    "jm_kumo",
+    "pf_dora",
+    "pm_alex",
+    "pm_santa",
+    "zf_xiaobei",
+    "zf_xiaoni",
+    "zf_xiaoxiao",
+    "zf_xiaoyi",
+    "zm_yunjian",
+    "zm_yunxi",
+    "zm_yunxia",
+    "zm_yunyang",
+    "em_santa",
+];
+
+/// The English voices, the ones the blend offers.
+pub fn english_voices() -> Vec<String> {
+    KOKORO_SPEAKERS
+        .iter()
+        .filter(|v| {
+            ["af_", "am_", "bf_", "bm_"]
+                .iter()
+                .any(|p| v.starts_with(p))
+        })
+        .map(|v| v.to_string())
+        .collect()
+}
+
+/// One speaker's style in the voices file: 510 rows of 256 floats.
+const STYLE_FLOATS: usize = 510 * 256;
+
+// ---- State ----
+
+struct Loaded<T> {
+    inner: T,
+    /// What it was built from: the voice recipe, or the model id.
+    key: String,
+    last_used: Instant,
+}
+
+struct Kokoro {
+    tts: KokoroTts,
+    sid: i32,
+}
+
+pub struct Engine {
+    dir: PathBuf,
+    kokoro: Mutex<Option<Loaded<Kokoro>>>,
+    whisper: Mutex<Option<Loaded<WhisperRecognizer>>>,
+    /// Downloads under way, each with its cancel flag.
+    downloads: Mutex<HashMap<&'static str, Arc<AtomicBool>>>,
+}
+
+/// After this long unused, a loaded model is let go.
+const IDLE: Duration = Duration::from_secs(15 * 60);
+
+/// What a reply or mic press needs when a model isn't downloaded yet. The page
+/// turns this into a Download button.
+pub fn need(m: &Model) -> String {
+    format!(
+        "need-model:{}:{} needs a one-time {} MB download.",
+        m.id,
+        m.title,
+        m.bytes / 1_000_000
+    )
+}
+
+fn threads() -> i32 {
+    std::thread::available_parallelism()
+        .map(|n| n.get().clamp(1, 4) as i32)
+        .unwrap_or(2)
+}
+
+impl Engine {
+    pub fn new(dir: PathBuf) -> Arc<Engine> {
+        let engine = Arc::new(Engine {
+            dir,
+            kokoro: Mutex::new(None),
+            whisper: Mutex::new(None),
+            downloads: Mutex::new(HashMap::new()),
+        });
+        // Let go of models nobody has used for a while.
+        let weak = Arc::downgrade(&engine);
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(60));
+            let Some(e) = weak.upgrade() else { return };
+            e.drop_idle(IDLE);
+        });
+        engine
+    }
+
+    fn drop_idle(&self, after: Duration) {
+        if let Ok(mut k) = self.kokoro.try_lock() {
+            if k.as_ref().is_some_and(|l| l.last_used.elapsed() > after) {
+                *k = None;
+            }
+        }
+        if let Ok(mut w) = self.whisper.try_lock() {
+            if w.as_ref().is_some_and(|l| l.last_used.elapsed() > after) {
+                *w = None;
+            }
+        }
+    }
+
+    fn model_dir(&self, m: &Model) -> PathBuf {
+        self.dir.join(m.id)
+    }
+
+    pub fn installed(&self, m: &Model) -> bool {
+        self.model_dir(m).join(".complete").exists()
+    }
+
+    pub fn downloading(&self, m: &Model) -> bool {
+        self.downloads.lock().unwrap().contains_key(m.id)
+    }
+
+    pub fn kokoro_loaded(&self) -> bool {
+        self.kokoro.lock().map(|k| k.is_some()).unwrap_or(true)
+    }
+
+    pub fn whisper_loaded(&self, m: &Model) -> bool {
+        self.whisper
+            .lock()
+            .map(|w| {
+                w.as_ref()
+                    .is_some_and(|l| l.key.split(':').next() == Some(m.id))
+            })
+            .unwrap_or(true)
+    }
+
+    // ---- Reading aloud ----
+
+    /// One piece of text as WAV bytes. Blocking: run it off the async runtime.
+    pub fn speak(&self, text: &str, parts: &[(String, u8)], speed: f32) -> Result<Vec<u8>, String> {
+        if !self.installed(&KOKORO) {
+            return Err(need(&KOKORO));
+        }
+        let parts = valid_parts(parts);
+        let key = recipe(&parts);
+        let mut slot = self
+            .kokoro
+            .lock()
+            .map_err(|_| "Voice is busy.".to_string())?;
+        if slot.as_ref().map(|l| l.key != key).unwrap_or(true) {
+            // Free the old voice first: two copies of the model at once is
+            // memory for nothing.
+            *slot = None;
+            let k = self.load_kokoro(&parts)?;
+            *slot = Some(Loaded {
+                inner: k,
+                key,
+                last_used: Instant::now(),
+            });
+        }
+        let l = slot.as_mut().expect("loaded above");
+        l.last_used = Instant::now();
+        let audio = l
+            .inner
+            .tts
+            .create(text, l.inner.sid, speed.clamp(0.5, 2.0))
+            .map_err(|e| format!("Kokoro couldn't read that: {e}"))?;
+        Ok(wav(&audio.samples, audio.sample_rate))
+    }
+
+    fn load_kokoro(&self, parts: &[(usize, u8)]) -> Result<Kokoro, String> {
+        let dir = self.model_dir(&KOKORO);
+        // sherpa-onnx ends the whole process on a missing file, so check first.
+        let data = dir.join("espeak-ng-data");
+        for f in [
+            dir.join("model.int8.onnx"),
+            dir.join("voices.bin"),
+            dir.join("tokens.txt"),
+            dir.join("lexicon-us-en.txt"),
+            dir.join("lexicon-gb-en.txt"),
+            dir.join("dict/jieba.dict.utf8"),
+            dir.join("dict/hmm_model.utf8"),
+            dir.join("dict/user.dict.utf8"),
+            dir.join("dict/idf.utf8"),
+            dir.join("dict/stop_words.utf8"),
+            data.join("phontab"),
+            data.join("phonindex"),
+            data.join("phondata"),
+            data.join("intonations"),
+        ] {
+            if !f.exists() {
+                let _ = fs::remove_file(dir.join(".complete"));
+                return Err(format!(
+                    "The Kokoro download is incomplete ({} is missing). Download it again in Settings > Voice.",
+                    f.file_name().unwrap_or_default().to_string_lossy()
+                ));
+            }
+        }
+        let (voices, sid) = match parts {
+            [(one, _)] => (dir.join("voices.bin"), *one as i32),
+            many => (self.blend_file(many)?, 0),
+        };
+        // British voices read better with the British word list.
+        let british: u32 = many_weight(parts, "b");
+        let american: u32 = many_weight(parts, "a");
+        let lexicon = if british > american {
+            "lexicon-gb-en.txt"
+        } else {
+            "lexicon-us-en.txt"
+        };
+        let s = |p: PathBuf| p.to_string_lossy().into_owned();
+        let tts = KokoroTts::new(KokoroTtsConfig {
+            model: s(dir.join("model.int8.onnx")),
+            voices: s(voices),
+            tokens: s(dir.join("tokens.txt")),
+            data_dir: s(data),
+            dict_dir: s(dir.join("dict")),
+            lexicon: s(dir.join(lexicon)),
+            length_scale: 1.0,
+            onnx_config: OnnxConfig {
+                provider: "cpu".into(),
+                debug: false,
+                num_threads: threads(),
+            },
+            common_config: CommonTtsConfig {
+                max_num_sentences: 1,
+                silence_scale: 0.2,
+                ..Default::default()
+            },
+            lang: String::new(),
+        });
+        Ok(Kokoro { tts, sid })
+    }
+
+    /// A copy of the voices file with the blend in the first speaker's place.
+    /// Kokoro checks the file's size against its speaker count, so the copy
+    /// keeps every speaker and swaps only the first.
+    fn blend_file(&self, parts: &[(usize, u8)]) -> Result<PathBuf, String> {
+        let dir = self.model_dir(&KOKORO);
+        let name = format!(
+            "blend-{}.bin",
+            parts
+                .iter()
+                .map(|(i, w)| format!("{i}x{w}"))
+                .collect::<Vec<_>>()
+                .join("-")
+        );
+        let out = dir.join("blends").join(&name);
+        if out.exists() {
+            return Ok(out);
+        }
+        let bytes = fs::read(dir.join("voices.bin")).map_err(|e| e.to_string())?;
+        let floats = bytes.len() / 4;
+        if bytes.len() % 4 != 0 || floats % STYLE_FLOATS != 0 {
+            return Err("Kokoro's voices file isn't the expected size.".into());
+        }
+        let speakers = floats / STYLE_FLOATS;
+        let blended = blend_styles(&bytes, speakers, parts)?;
+        let mut copy = bytes;
+        copy[..blended.len()].copy_from_slice(&blended);
+        let blends = dir.join("blends");
+        fs::create_dir_all(&blends).map_err(|e| e.to_string())?;
+        // Keep a handful of recent blends; each is the size of the voices file.
+        if let Ok(rd) = fs::read_dir(&blends) {
+            let mut old: Vec<_> = rd
+                .flatten()
+                .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+                .collect();
+            old.sort();
+            while old.len() >= 4 {
+                let _ = fs::remove_file(old.remove(0).1);
+            }
+        }
+        let tmp = blends.join(format!("{name}.part"));
+        fs::write(&tmp, &copy).map_err(|e| e.to_string())?;
+        fs::rename(&tmp, &out).map_err(|e| e.to_string())?;
+        Ok(out)
+    }
+
+    // ---- The mic ----
+
+    /// Load Whisper ahead of time, so it's ready when the recording ends.
+    pub fn warm_whisper(&self, m: &'static Model, language: &str) -> Result<(), String> {
+        if !self.installed(m) {
+            return Err(need(m));
+        }
+        let key = format!("{}:{}", m.id, language.trim());
+        let mut slot = self
+            .whisper
+            .lock()
+            .map_err(|_| "The mic is busy.".to_string())?;
+        if slot.as_ref().map(|l| l.key != key).unwrap_or(true) {
+            *slot = None;
+            *slot = Some(Loaded {
+                inner: self.load_whisper(m, language)?,
+                key,
+                last_used: Instant::now(),
+            });
+        }
+        Ok(())
+    }
+
+    pub fn warm_kokoro(&self, parts: &[(String, u8)]) -> Result<(), String> {
+        if !self.installed(&KOKORO) {
+            return Err(need(&KOKORO));
+        }
+        let parts = valid_parts(parts);
+        let key = recipe(&parts);
+        let mut slot = self
+            .kokoro
+            .lock()
+            .map_err(|_| "Voice is busy.".to_string())?;
+        if slot.as_ref().map(|l| l.key != key).unwrap_or(true) {
+            *slot = None;
+            *slot = Some(Loaded {
+                inner: self.load_kokoro(&parts)?,
+                key,
+                last_used: Instant::now(),
+            });
+        }
+        Ok(())
+    }
+
+    fn load_whisper(&self, m: &Model, language: &str) -> Result<WhisperRecognizer, String> {
+        let dir = self.model_dir(m);
+        let stem = m.top.trim_start_matches("sherpa-onnx-whisper-");
+        let encoder = dir.join(format!("{stem}-encoder.int8.onnx"));
+        let decoder = dir.join(format!("{stem}-decoder.int8.onnx"));
+        let tokens = dir.join(format!("{stem}-tokens.txt"));
+        for f in [&encoder, &decoder, &tokens] {
+            if !f.exists() {
+                let _ = fs::remove_file(dir.join(".complete"));
+                return Err(
+                    "The Whisper download is incomplete. Download it again in Settings > Voice."
+                        .into(),
+                );
+            }
+        }
+        let lang = match language.trim() {
+            "auto" => "",
+            l => l,
+        };
+        let s = |p: &PathBuf| p.to_string_lossy().into_owned();
+        WhisperRecognizer::new(WhisperConfig {
+            encoder: s(&encoder),
+            decoder: s(&decoder),
+            tokens: s(&tokens),
+            // The English-only model takes no language.
+            language: if m.id == WHISPER_EN.id {
+                String::new()
+            } else {
+                lang.to_string()
+            },
+            provider: Some("cpu".into()),
+            num_threads: Some(threads()),
+            ..Default::default()
+        })
+        .map_err(|e| format!("Whisper didn't start: {e}"))
+    }
+
+    /// A WAV recording typed out. Blocking: run it off the async runtime.
+    pub fn transcribe(&self, wav_bytes: &[u8], language: &str) -> Result<String, String> {
+        let m = whisper_for(language);
+        let (rate, samples) = read_wav(wav_bytes)?;
+        let samples = to_16k(&samples, rate);
+        self.warm_whisper(m, language)?;
+        let mut slot = self
+            .whisper
+            .lock()
+            .map_err(|_| "The mic is busy.".to_string())?;
+        let l = slot.as_mut().ok_or("Whisper didn't load.")?;
+        l.last_used = Instant::now();
+        let mut text = Vec::new();
+        // Whisper hears up to 30 seconds at a time, so longer recordings are
+        // cut at their quietest moments.
+        for piece in pieces(&samples, 16_000) {
+            let r = l.inner.transcribe(16_000, piece);
+            let t = r.text.trim().to_string();
+            if !t.is_empty() {
+                text.push(t);
+            }
+        }
+        l.last_used = Instant::now();
+        Ok(text.join(" "))
+    }
+
+    // ---- Downloads ----
+
+    /// Download, check and unpack a model, reporting progress as
+    /// `voice-download` events. Blocking: run it on its own thread.
+    pub fn download(&self, app: &AppHandle, m: &'static Model) -> Result<(), String> {
+        let cancel = {
+            let mut d = self.downloads.lock().unwrap();
+            if d.contains_key(m.id) {
+                return Ok(());
+            }
+            let flag = Arc::new(AtomicBool::new(false));
+            d.insert(m.id, flag.clone());
+            flag
+        };
+        let result = self.fetch_and_unpack(app, m, &cancel);
+        self.downloads.lock().unwrap().remove(m.id);
+        let event = match &result {
+            Ok(()) => json!({ "id": m.id, "phase": "ready" }),
+            Err(e) if cancel.load(Ordering::Relaxed) => {
+                let _ = e;
+                json!({ "id": m.id, "phase": "cancelled" })
+            }
+            Err(e) => json!({ "id": m.id, "phase": "error", "error": e }),
+        };
+        let _ = app.emit("voice-download", event);
+        result
+    }
+
+    pub fn cancel_download(&self, id: &str) {
+        if let Some(flag) = self.downloads.lock().unwrap().get(id) {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn fetch_and_unpack(
+        &self,
+        app: &AppHandle,
+        m: &'static Model,
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        let part = self.dir.join(format!("{}.tar.bz2.part", m.id));
+        let url = format!("{RELEASES}/{}", m.url);
+        let progress = |phase: &str, done: u64| {
+            let _ = app.emit(
+                "voice-download",
+                json!({ "id": m.id, "phase": phase, "done": done, "total": m.bytes }),
+            );
+        };
+        progress("downloading", 0);
+
+        // Fetch on a small runtime of its own; this runs on a plain thread.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?;
+        let hash = rt.block_on(async {
+            let client = reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(20))
+                .read_timeout(Duration::from_secs(60))
+                .build()
+                .map_err(|e| e.to_string())?;
+            let mut r = client
+                .get(&url)
+                .send()
+                .await
+                .map_err(|e| format!("The download didn't start: {e}"))?;
+            if !r.status().is_success() {
+                return Err(format!(
+                    "The download failed: GitHub answered {}.",
+                    r.status()
+                ));
+            }
+            let mut file = fs::File::create(&part).map_err(|e| e.to_string())?;
+            let mut hasher = Sha256::new();
+            let mut done = 0u64;
+            let mut last = Instant::now();
+            while let Some(chunk) = r
+                .chunk()
+                .await
+                .map_err(|e| format!("The download stopped: {e}"))?
+            {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("Cancelled.".to_string());
+                }
+                hasher.update(&chunk);
+                file.write_all(&chunk).map_err(|e| e.to_string())?;
+                done += chunk.len() as u64;
+                if done > m.bytes + 1_000_000 {
+                    return Err("The download is bigger than expected, so it was stopped.".into());
+                }
+                if last.elapsed() > Duration::from_millis(250) {
+                    progress("downloading", done);
+                    last = Instant::now();
+                }
+            }
+            file.flush().map_err(|e| e.to_string())?;
+            Ok::<_, String>(hex(&hasher.finalize()))
+        });
+        let hash = match hash {
+            Ok(h) => h,
+            Err(e) => {
+                let _ = fs::remove_file(&part);
+                return Err(e);
+            }
+        };
+        if hash != m.sha256 {
+            let _ = fs::remove_file(&part);
+            return Err(
+                "The download didn't match its expected checksum, so it wasn't used. Try again."
+                    .into(),
+            );
+        }
+
+        progress("unpacking", m.bytes);
+        let target = self.model_dir(m);
+        let staging = self.dir.join(format!("{}.unpacking", m.id));
+        let _ = fs::remove_dir_all(&staging);
+        let unpacked = unpack(&part, m, &staging, cancel);
+        let _ = fs::remove_file(&part);
+        if let Err(e) = unpacked {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(e);
+        }
+        fs::write(staging.join(".complete"), m.sha256).map_err(|e| e.to_string())?;
+        let _ = fs::remove_dir_all(&target);
+        fs::rename(&staging, &target).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Remove a downloaded model to free the space.
+    pub fn remove(&self, m: &Model) -> Result<(), String> {
+        if m.id == KOKORO.id {
+            *self.kokoro.lock().unwrap() = None;
+        } else if self.whisper_loaded(m) {
+            *self.whisper.lock().unwrap() = None;
+        }
+        let dir = self.model_dir(m);
+        if dir.exists() {
+            fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+/// Unpack only the model's own files, refusing anything that would land
+/// outside its folder.
+fn unpack(archive: &Path, m: &Model, to: &Path, cancel: &AtomicBool) -> Result<(), String> {
+    let file = fs::File::open(archive).map_err(|e| e.to_string())?;
+    let mut tar = tar::Archive::new(bzip2::read::BzDecoder::new(std::io::BufReader::new(file)));
+    fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    let mut files = 0;
+    for entry in tar.entries().map_err(|e| e.to_string())? {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled.".into());
+        }
+        let mut entry = entry.map_err(|e| format!("The download is damaged: {e}"))?;
+        let kind = entry.header().entry_type();
+        let path = entry.path().map_err(|e| e.to_string())?.into_owned();
+        let Some(rel) = safe_relative(&path, m.top) else {
+            continue;
+        };
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        if rel_str.is_empty()
+            || m.skip
+                .iter()
+                .any(|s| rel_str == *s || (s.ends_with('/') && rel_str.starts_with(s)))
+        {
+            continue;
+        }
+        let out = to.join(&rel);
+        if kind.is_dir() {
+            fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+        } else if kind.is_file() {
+            if let Some(p) = out.parent() {
+                fs::create_dir_all(p).map_err(|e| e.to_string())?;
+            }
+            let mut f = fs::File::create(&out).map_err(|e| e.to_string())?;
+            let mut buf = vec![0u8; 1 << 16];
+            loop {
+                let n = entry
+                    .read(&mut buf)
+                    .map_err(|e| format!("The download is damaged: {e}"))?;
+                if n == 0 {
+                    break;
+                }
+                f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
+            }
+            files += 1;
+        }
+        // Links and anything else are left out.
+    }
+    if files == 0 {
+        return Err("The download held none of the expected files.".into());
+    }
+    Ok(())
+}
+
+/// The path inside the model's folder, or None if it's outside it or tries to
+/// climb out.
+fn safe_relative(path: &Path, top: &str) -> Option<PathBuf> {
+    let mut comps = path.components();
+    match comps.next()? {
+        Component::Normal(first) if first == top => {}
+        _ => return None,
+    }
+    let mut rel = PathBuf::new();
+    for c in comps {
+        match c {
+            Component::Normal(p) => rel.push(p),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    Some(rel)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+// ---- Voices ----
+
+/// Known English voices with their shares, capped at 10 each.
+fn valid_parts(parts: &[(String, u8)]) -> Vec<(usize, u8)> {
+    let mut out: Vec<(usize, u8)> = parts
+        .iter()
+        .filter(|(_, w)| *w > 0)
+        .filter_map(|(id, w)| {
+            let i = KOKORO_SPEAKERS.iter().position(|s| s == id)?;
+            Some((i, (*w).min(10)))
+        })
+        .collect();
+    out.sort();
+    out.dedup_by_key(|(i, _)| *i);
+    if out.is_empty() {
+        out.push((3, 1)); // af_heart
+    }
+    out
+}
+
+fn recipe(parts: &[(usize, u8)]) -> String {
+    parts
+        .iter()
+        .map(|(i, w)| format!("{i}x{w}"))
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+fn many_weight(parts: &[(usize, u8)], accent: &str) -> u32 {
+    parts
+        .iter()
+        .filter(|(i, _)| KOKORO_SPEAKERS[*i].starts_with(accent))
+        .map(|(_, w)| *w as u32)
+        .sum()
+}
+
+/// The weighted average of the chosen speakers' styles, as little-endian bytes.
+fn blend_styles(voices: &[u8], speakers: usize, parts: &[(usize, u8)]) -> Result<Vec<u8>, String> {
+    let total: f32 = parts.iter().map(|(_, w)| *w as f32).sum();
+    let mut acc = vec![0f32; STYLE_FLOATS];
+    for (i, w) in parts {
+        if *i >= speakers {
+            return Err("That voice isn't in Kokoro's voices file.".into());
+        }
+        let start = i * STYLE_FLOATS * 4;
+        let share = *w as f32 / total;
+        for (k, a) in acc.iter_mut().enumerate() {
+            let o = start + k * 4;
+            let v = f32::from_le_bytes([voices[o], voices[o + 1], voices[o + 2], voices[o + 3]]);
+            *a += v * share;
+        }
+    }
+    Ok(acc.iter().flat_map(|f| f.to_le_bytes()).collect())
+}
+
+// ---- Audio ----
+
+/// 16-bit mono WAV.
+pub fn wav(samples: &[f32], rate: u32) -> Vec<u8> {
+    let data_len = (samples.len() * 2) as u32;
+    let mut out = Vec::with_capacity(44 + data_len as usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&1u16.to_le_bytes()); // mono
+    out.extend_from_slice(&rate.to_le_bytes());
+    out.extend_from_slice(&(rate * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    for s in samples {
+        let v = (s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out
+}
+
+/// A 16-bit PCM WAV as mono floats, with its sample rate.
+pub fn read_wav(b: &[u8]) -> Result<(u32, Vec<f32>), String> {
+    let bad = || "That recording isn't a WAV file the mic makes.".to_string();
+    if b.len() < 12 || &b[..4] != b"RIFF" || &b[8..12] != b"WAVE" {
+        return Err(bad());
+    }
+    let (mut channels, mut rate, mut bits) = (0u16, 0u32, 0u16);
+    let mut i = 12;
+    while i + 8 <= b.len() {
+        let id = &b[i..i + 4];
+        let len = u32::from_le_bytes([b[i + 4], b[i + 5], b[i + 6], b[i + 7]]) as usize;
+        let body = i + 8;
+        let end = body.saturating_add(len).min(b.len());
+        if id == b"fmt " && end - body >= 16 {
+            let format = u16::from_le_bytes([b[body], b[body + 1]]);
+            channels = u16::from_le_bytes([b[body + 2], b[body + 3]]);
+            rate = u32::from_le_bytes([b[body + 4], b[body + 5], b[body + 6], b[body + 7]]);
+            bits = u16::from_le_bytes([b[body + 14], b[body + 15]]);
+            if format != 1 {
+                return Err(bad());
+            }
+        } else if id == b"data" {
+            if channels == 0 || bits != 16 || rate == 0 {
+                return Err(bad());
+            }
+            let frame = channels as usize * 2;
+            let data = &b[body..end];
+            let samples = data
+                .chunks_exact(frame)
+                .map(|f| {
+                    let sum: f32 = f
+                        .chunks_exact(2)
+                        .map(|s| i16::from_le_bytes([s[0], s[1]]) as f32 / 32768.0)
+                        .sum();
+                    sum / channels as f32
+                })
+                .collect();
+            return Ok((rate, samples));
+        }
+        i = body + len + (len & 1);
+    }
+    Err(bad())
+}
+
+/// Resampled to 16 kHz, which Whisper expects.
+fn to_16k(samples: &[f32], rate: u32) -> Vec<f32> {
+    if rate == 16_000 || samples.is_empty() {
+        return samples.to_vec();
+    }
+    let ratio = rate as f64 / 16_000.0;
+    let n = (samples.len() as f64 / ratio) as usize;
+    (0..n)
+        .map(|i| {
+            let pos = i as f64 * ratio;
+            let j = pos as usize;
+            let frac = (pos - j as f64) as f32;
+            let a = samples[j];
+            let b = *samples.get(j + 1).unwrap_or(&a);
+            a + (b - a) * frac
+        })
+        .collect()
+}
+
+/// Pieces of at most 28 seconds, each cut at the quietest moment between 20
+/// and 28 seconds in, so words aren't split.
+fn pieces(samples: &[f32], rate: usize) -> Vec<&[f32]> {
+    let max = 28 * rate;
+    let min = 20 * rate;
+    let win = rate / 10; // 100 ms
+    let mut out = Vec::new();
+    let mut rest = samples;
+    while rest.len() > max {
+        let mut best = max;
+        let mut quietest = f32::MAX;
+        let mut at = min;
+        while at + win <= max {
+            let energy: f32 = rest[at..at + win].iter().map(|s| s * s).sum();
+            if energy < quietest {
+                quietest = energy;
+                best = at + win / 2;
+            }
+            at += win / 2;
+        }
+        let (head, tail) = rest.split_at(best);
+        out.push(head);
+        rest = tail;
+    }
+    if rest.len() > rate / 4 {
+        out.push(rest);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn archive_paths_stay_inside_the_model_folder() {
+        let top = "kokoro-int8-multi-lang-v1_0";
+        assert_eq!(
+            safe_relative(Path::new("kokoro-int8-multi-lang-v1_0/dict/idf.utf8"), top),
+            Some(PathBuf::from("dict/idf.utf8"))
+        );
+        assert_eq!(
+            safe_relative(Path::new("kokoro-int8-multi-lang-v1_0/../evil"), top),
+            None
+        );
+        assert_eq!(safe_relative(Path::new("/etc/passwd"), top), None);
+        assert_eq!(safe_relative(Path::new("other/model.onnx"), top), None);
+    }
+
+    #[test]
+    fn voices_are_checked_and_ordered() {
+        let parts = valid_parts(&[
+            ("bm_george".into(), 1),
+            ("af_heart".into(), 2),
+            ("nope".into(), 3),
+            ("af_heart".into(), 5),
+        ]);
+        assert_eq!(parts, vec![(3, 2), (26, 1)]);
+        assert_eq!(valid_parts(&[]), vec![(3, 1)]);
+        assert_eq!(english_voices().len(), 28);
+        assert_eq!(KOKORO_SPEAKERS[26], "bm_george");
+    }
+
+    #[test]
+    fn blend_is_the_weighted_average() {
+        let speakers = 3;
+        let mut voices = Vec::new();
+        for s in 0..speakers {
+            for _ in 0..STYLE_FLOATS {
+                voices.extend_from_slice(&(s as f32).to_le_bytes());
+            }
+        }
+        // Speaker 0 at 1 share and speaker 2 at 3 shares: (0*1 + 2*3) / 4 = 1.5.
+        let b = blend_styles(&voices, speakers, &[(0, 1), (2, 3)]).unwrap();
+        let first = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+        assert!((first - 1.5).abs() < 1e-6);
+        assert_eq!(b.len(), STYLE_FLOATS * 4);
+    }
+
+    #[test]
+    fn wav_round_trip() {
+        let s = vec![0.0, 0.5, -0.5, 0.25];
+        let (rate, back) = read_wav(&wav(&s, 24_000)).unwrap();
+        assert_eq!(rate, 24_000);
+        for (a, b) in s.iter().zip(back) {
+            assert!((a - b).abs() < 1e-3);
+        }
+        assert!(read_wav(b"not a wav").is_err());
+    }
+
+    #[test]
+    fn long_recordings_are_cut_at_quiet_points() {
+        let rate = 16_000;
+        // 60 s of tone with silence at 25 s and 50 s.
+        let mut s: Vec<f32> = (0..60 * rate)
+            .map(|i| ((i as f32) * 0.05).sin() * 0.5)
+            .collect();
+        for q in [25 * rate, 50 * rate] {
+            for x in &mut s[q - 1600..q + 1600] {
+                *x = 0.0;
+            }
+        }
+        let p = pieces(&s, rate);
+        assert_eq!(p.len(), 3);
+        assert!(p.iter().all(|x| x.len() <= 28 * rate));
+        let first = p[0].len() as f32 / rate as f32;
+        assert!((first - 25.0).abs() < 0.2, "cut at {first}s");
+        assert_eq!(p.iter().map(|x| x.len()).sum::<usize>(), s.len());
+        // Short ones stay whole; a blip under a quarter second is dropped.
+        assert_eq!(pieces(&s[..5 * rate], rate).len(), 1);
+        assert!(pieces(&s[..1000], rate).is_empty());
+    }
+
+    #[test]
+    fn resampling_keeps_the_length_right() {
+        let s = vec![0.0f32; 48_000];
+        assert_eq!(to_16k(&s, 48_000).len(), 16_000);
+        assert_eq!(to_16k(&s, 16_000).len(), 48_000);
+    }
+
+    /// The real thing: unpack the downloaded archives the way the app does,
+    /// read a sentence with Kokoro, then type it back with Whisper.
+    /// `AGENTRS_VOICE_ARCHIVES=/folder/with/the/archives cargo test -- --ignored`
+    #[test]
+    #[ignore]
+    fn kokoro_reads_and_whisper_hears_it() {
+        let Ok(src) = std::env::var("AGENTRS_VOICE_ARCHIVES") else {
+            return;
+        };
+        let src = PathBuf::from(src);
+        let dir = std::env::temp_dir().join("agentrs-voice-test");
+        let no = AtomicBool::new(false);
+        for (m, file) in [
+            (&KOKORO, "kokoro.tar.bz2"),
+            (&WHISPER_EN, "whisper.tar.bz2"),
+        ] {
+            let to = dir.join(m.id);
+            if !to.join(".complete").exists() {
+                let _ = fs::remove_dir_all(&to);
+                unpack(&src.join(file), m, &to, &no).unwrap();
+                fs::write(to.join(".complete"), m.sha256).unwrap();
+            }
+        }
+        assert!(!dir.join("whisper-base.en/test_wavs").exists());
+        assert!(!dir.join("whisper-base.en/base.en-encoder.onnx").exists());
+        let e = Engine::new(dir);
+        let heart = [("af_heart".to_string(), 1)];
+        let mix = [("af_heart".to_string(), 2), ("bm_george".to_string(), 1)];
+        let t = Instant::now();
+        let one = e
+            .speak("The build passed at half past two.", &heart, 1.0)
+            .unwrap();
+        eprintln!("first sentence, with loading: {:?}", t.elapsed());
+        let t = Instant::now();
+        let mixed = e
+            .speak("Release notes are ready for review.", &mix, 1.1)
+            .unwrap();
+        eprintln!("blended voice, with loading: {:?}", t.elapsed());
+        let t = Instant::now();
+        let again = e
+            .speak("Second sentence, already loaded.", &mix, 1.0)
+            .unwrap();
+        eprintln!("next sentence: {:?}", t.elapsed());
+        for w in [&one, &mixed, &again] {
+            let (rate, s) = read_wav(w).unwrap();
+            assert_eq!(rate, 24_000);
+            assert!(s.len() > rate as usize / 2, "too short");
+            assert!(s.iter().any(|x| x.abs() > 0.05), "silent");
+        }
+        let out = std::env::temp_dir().join("agentrs-voice-test-out");
+        let _ = fs::create_dir_all(&out);
+        fs::write(out.join("one.wav"), &one).unwrap();
+        fs::write(out.join("mixed.wav"), &mixed).unwrap();
+        let t = Instant::now();
+        let heard = e.transcribe(&one, "en").unwrap();
+        eprintln!("whisper, with loading: {:?} -> {heard}", t.elapsed());
+        let heard = heard.to_lowercase();
+        assert!(
+            heard.contains("build") && heard.contains("passed"),
+            "{heard}"
+        );
+        let heard = e.transcribe(&mixed, "en").unwrap().to_lowercase();
+        eprintln!("blended -> {heard}");
+        assert!(
+            heard.contains("release") && heard.contains("review"),
+            "{heard}"
+        );
+    }
+
+    #[test]
+    fn whisper_model_follows_the_language() {
+        assert_eq!(whisper_for("en").id, "whisper-base.en");
+        assert_eq!(whisper_for("").id, "whisper-base.en");
+        assert_eq!(whisper_for("af").id, "whisper-base");
+        assert_eq!(whisper_for("auto").id, "whisper-base");
+    }
+}

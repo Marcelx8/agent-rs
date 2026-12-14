@@ -10,6 +10,7 @@ mod mcp;
 mod pty;
 mod style;
 mod voice;
+mod voice_engine;
 
 use agent_cc::{Agent, AgentStatus, Backend, Mode, ModelOption, ProgramPaths};
 use agent_core::{Gate, Level};
@@ -613,6 +614,14 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(nav_guard())
         .setup(|app| {
+            #[cfg(not(windows))]
+            {
+                // HTTPS, used only to download the voice models, runs on ring.
+                #[allow(deprecated)]
+                let _ = rustls::crypto::ring::default_provider().install_default();
+            }
+            let models = app.path().app_local_data_dir()?.join("voice-models");
+            app.manage(voice_engine::Engine::new(models));
             let dir = app.path().app_data_dir()?;
             let store = Store::open(dir)?;
             let settings = store.settings().clone();
@@ -684,6 +693,10 @@ pub fn run() {
             voice::tts_speak,
             voice::tts_prepare,
             voice::stt_transcribe,
+            voice::voice_download,
+            voice::voice_cancel_download,
+            voice::voice_remove,
+            voice::voice_warm,
             conn::connections,
             pty::pty_open,
             pty::pty_write,

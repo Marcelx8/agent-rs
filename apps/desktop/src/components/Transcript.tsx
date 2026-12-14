@@ -334,7 +334,10 @@ export function Transcript({
   const wasActive = useRef(active);
   useEffect(() => {
     const ended = wasActive.current && !active;
+    const started = !wasActive.current && active;
     wasActive.current = active;
+    // A reply is on its way and will be read: load Kokoro now, not after it.
+    if (started && autoRead) void api.voiceWarm("kokoro").catch(() => {});
     if (!ended || !autoRead) return;
     const last = [...items].reverse().find((it) => it.type === "text");
     if (last?.type !== "text") return;

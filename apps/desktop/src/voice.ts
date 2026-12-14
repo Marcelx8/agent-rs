@@ -58,7 +58,7 @@ const AHEAD = 2;
 
 function recipe(): string {
   const v = getState().settings?.voice;
-  return v ? JSON.stringify([v.kokoroUrl, v.voices, v.speed]) : "";
+  return v ? JSON.stringify([v.engine, v.kokoroUrl, v.voices, v.speed]) : "";
 }
 
 function audio(i: number): Promise<AudioBuffer> {

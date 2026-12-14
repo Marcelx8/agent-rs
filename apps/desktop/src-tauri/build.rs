@@ -1,4 +1,15 @@
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// sherpa-onnx's Windows libraries, which the installer puts next to the exe.
+const WINDOWS_LIBS: [&str; 5] = [
+    "onnxruntime.dll",
+    "onnxruntime_providers_shared.dll",
+    "sherpa-onnx-c-api.dll",
+    "sherpa-onnx-cxx-api.dll",
+    "cargs.dll",
+];
 
 fn main() {
     // Stamp the git commit into the app so a stale build is easy to spot.
@@ -14,5 +25,69 @@ fn main() {
     println!("cargo:rustc-env=AGENT_BUILD={id}");
     println!("cargo:rerun-if-changed=../../../.git/HEAD");
     println!("cargo:rerun-if-changed=../../../.git/refs/heads");
+    // sherpa-onnx (built-in voice) is a shared library copied next to the
+    // binary; on Linux, look for it there.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
+    }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        gather_windows_libs();
+    }
     tauri_build::build()
+}
+
+/// The installer bundles sherpa-onnx's DLLs from `voice-libs/` (see
+/// tauri.windows.conf.json). sherpa-rs-sys's own build puts them next to the
+/// binary, or in its download cache; copy them from there.
+fn gather_windows_libs() {
+    let out = PathBuf::from("voice-libs");
+    let _ = fs::create_dir_all(&out);
+    let profile_dir = profile_dir();
+    let cache = sherpa_cache();
+    for name in WINDOWS_LIBS {
+        let dst = out.join(name);
+        let from = profile_dir
+            .as_ref()
+            .map(|d| d.join(name))
+            .filter(|p| p.exists())
+            .or_else(|| cache.iter().map(|d| d.join(name)).find(|p| p.exists()));
+        if let Some(src) = &from {
+            println!("cargo:rerun-if-changed={}", src.display());
+            if fs::metadata(src).map(|m| m.len()).ok() != fs::metadata(&dst).map(|m| m.len()).ok() {
+                let _ = fs::copy(src, &dst);
+            }
+        } else if let Some(d) = &profile_dir {
+            // Not there yet: build again once sherpa-rs-sys has put it in place.
+            println!("cargo:rerun-if-changed={}", d.join(name).display());
+            println!("cargo:warning={name} isn't built yet; if the build stops, run it again");
+        }
+    }
+}
+
+/// target/<profile>, worked out from OUT_DIR the way sherpa-rs-sys does it.
+fn profile_dir() -> Option<PathBuf> {
+    let out = PathBuf::from(std::env::var("OUT_DIR").ok()?);
+    let profile = std::env::var("PROFILE").ok()?;
+    out.ancestors()
+        .find(|p| p.ends_with(&profile))
+        .map(Path::to_path_buf)
+}
+
+/// Every `lib` folder of the sherpa-onnx downloads cached for this target.
+fn sherpa_cache() -> Vec<PathBuf> {
+    let base = std::env::var("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .or_else(|_| std::env::var("XDG_CACHE_HOME").map(PathBuf::from))
+        .or_else(|_| std::env::var("HOME").map(|h| Path::new(&h).join(".cache")));
+    let (Ok(base), Ok(target)) = (base, std::env::var("TARGET")) else {
+        return Vec::new();
+    };
+    let root = base.join("sherpa-rs").join(target);
+    let mut libs = Vec::new();
+    for sum in fs::read_dir(root).into_iter().flatten().flatten() {
+        for dist in fs::read_dir(sum.path()).into_iter().flatten().flatten() {
+            libs.push(dist.path().join("lib"));
+        }
+    }
+    libs
 }

@@ -198,20 +198,36 @@ The connections icon re-checks the local model after each local reply, so it sho
 
 ## Voice
 
-agent-rs can read replies aloud with **Kokoro** and type what you say with **Whisper**. Both run on your computer as small servers you start yourself, the same way as llama.cpp. agent-rs only talks to them on this computer (127.0.0.1 or localhost) and refuses an address anywhere else. **Settings > Voice** shows whether each one is running.
+agent-rs can read replies aloud with **Kokoro** and type what you say with **Whisper**. Both run inside agent-rs: they start and stop with the app, and there's nothing else to install or keep running.
 
-### Reading replies aloud (Kokoro)
+### Getting them
 
-Start Kokoro-FastAPI. With Docker that's one line:
+Each needs a one-time download the first time you use it. Press **Download** in **Settings > Voice**, or on the note that shows under a reply's speaker or under the prompt box the first time you try one. Progress shows there, and **Cancel** stops it.
+
+| Model | Size | For |
+|---|---|---|
+| Kokoro | 132 MB | Reading replies aloud |
+| Whisper, English | 209 MB | The mic, when the language is `en` |
+| Whisper, many languages | 208 MB | The mic, for `af`, `auto` or any other code |
+
+- The downloads come from the sherpa-onnx releases on GitHub and are checked against a fingerprint built into agent-rs before they're used, so a changed or broken file is thrown away.
+- They're kept in `%LOCALAPPDATA%\dev.marcel.agent-rs\voice-models`. The bin icon next to a model deletes it.
+- Nothing loads until you use it. Kokoro loads with the first sentence it reads (or when a turn starts, if **Read new replies aloud** is on), and Whisper loads while you're still speaking. A model you haven't used for 15 minutes is let go to free the memory. **Settings > Voice** shows **Loaded** while one is in memory.
+- Everything runs on the CPU. Nothing you say or have read leaves your computer.
+
+### Your own servers instead
+
+If you already run Kokoro-FastAPI and whisper.cpp's `whisper-server`, pick **My own servers** in **Settings > Voice** and put in their addresses. agent-rs only talks to them on this computer (127.0.0.1 or localhost) and refuses an address anywhere else.
 
 ```
 docker run -d --name kokoro -p 8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest
+whisper-server -m models/ggml-base.en.bin --host 127.0.0.1 --port 8081
 ```
 
-Use `kokoro-fastapi-gpu` instead of `-cpu` with an NVIDIA card (add `--gpus all`). It listens on `http://127.0.0.1:8880`, which is the default address in Settings.
+### Reading replies aloud (Kokoro)
 
 - Under each reply, next to the reactions, is a speaker. **Read aloud** starts it; while it reads you get **Pause** (and **Carry on**), **Replay from the start**, **Stop**, and which sentence it's on.
-- **Voice blend** in Settings has a row each for US female, US male, UK female and UK male. Pick a voice in any of them and set its share; Kokoro blends them into one voice. **Try this voice** plays a line with the settings before you save.
+- **Voice blend** in Settings has a row each for US female, US male, UK female and UK male. Pick a voice in any of them and set its share; Kokoro blends them into one voice. Built in, there are 28 English voices to pick from. **Try this voice** plays a line with the settings before you save.
 - **Speed** runs from 0.5× to 2×. **Pause after a full stop** adds silence after each sentence that ends with a full stop, question mark or exclamation mark. Headings and list items get a short gap.
 - **Read new replies aloud** (off by default) reads the last reply of a turn when it finishes in the session you're looking at.
 - What's skipped: code blocks, inline code, tables, diagrams, charts, links, emoji and commit ids such as `5d0ff89`. Paths read as their file name. What's kept: times such as 14:30 or 3pm and amounts such as $5.20 or R1,200 (read as "1,200 rand"), even inside code marks.
@@ -219,15 +235,10 @@ Use `kokoro-fastapi-gpu` instead of `-cpu` with an NVIDIA card (add `--gpus all`
 
 ### Speaking instead of typing (Whisper)
 
-Get whisper.cpp's `whisper-server` (the Windows release zip includes `whisper-server.exe`) and a model such as `ggml-base.en.bin` or `ggml-small.bin`, then start it on port 8081 so it doesn't clash with llama-server:
-
-```
-whisper-server -m models/ggml-base.en.bin --host 127.0.0.1 --port 8081
-```
-
 - The **mic** button sits next to **Send**. Click it and speak; it shows **Listening** with a timer and a dot that moves with your voice. **Done** sends the recording to Whisper and types the words where your cursor was. **Esc** or **×** throws it away.
 - A recording stops by itself after 3 minutes.
-- **Language** in Settings is a code such as `en` or `af`, or `auto`. A `.en` model only knows English.
+- **Language you speak** in Settings is a code such as `en` or `af`, or `auto`. `en` uses the English model, which is more accurate for English; anything else uses the one that knows many languages. With your own server, a `.en` model only knows English.
+- Whisper works on 30 seconds at a time, so a longer recording is cut at the quietest moment before each 30 seconds and typed out in one go.
 - The first time, Windows may ask whether agent-rs can use the mic. If it's blocked, allow it in **Settings > Privacy & security > Microphone** and try again.
 
 ## Reactions and feedback
@@ -269,7 +280,7 @@ What carries across sessions: the preferences it keeps (above), the main session
 - **Your data:** the app's folder and its logs are readable only by your user account. Keys and tokens that look like API keys, GitHub or Slack tokens, AWS keys or private keys are replaced with `[hidden]` before a log line is saved. For more, use disk encryption (BitLocker on Windows).
 - **The window:** a strict content policy (no outside scripts, frames or form posts), only the app permissions it needs, and links that try to load inside the window open in your browser instead.
 - **Previews and diagrams:** mocks run in a sandbox with scripts off; diagrams render in strict mode.
-- **Voice:** Kokoro and Whisper are reached only from the app's backend, never from the page, and only at an address on this computer. Your recording goes to Whisper and nowhere else, and isn't saved.
+- **Voice:** Kokoro and Whisper run inside the app's backend, never in the page. Their models are downloaded only when you press Download, and only used if they match the fingerprint built into agent-rs. With your own servers, only an address on this computer is allowed. Your recording goes to Whisper and nowhere else, and isn't saved.
 - **Local models:** the default address is 127.0.0.1, and the app warns you if the address points at another computer. Start `llama-server` with `--host 127.0.0.1`.
 
 ## Speed

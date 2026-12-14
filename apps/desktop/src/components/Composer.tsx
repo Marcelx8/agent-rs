@@ -5,6 +5,8 @@ import { AGENT_INFO } from "../agents";
 import { loadCommands, requestSignIn, useApp } from "../state";
 import { Button } from "./ui";
 import { MicButton } from "./MicButton";
+import { ModelOffer } from "./ModelOffer";
+import { needModel } from "../voiceModels";
 
 /** Commands agent-rs handles itself; Claude's own versions only work in its terminal screen. */
 const LOCAL: (SlashCommand & { local: true })[] = [
@@ -249,7 +251,14 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
           )}
         </div>
         {notice && <p className="text-muted text-[13px] mt-2">{notice}</p>}
-        {error && <p className="text-err text-[13px] mt-2 whitespace-pre-wrap">{error}</p>}
+        {error &&
+          (needModel(error) ? (
+            <p className="mt-2">
+              <ModelOffer {...needModel(error)!} onReady={() => setError(null)} />
+            </p>
+          ) : (
+            <p className="text-err text-[13px] mt-2 whitespace-pre-wrap">{error}</p>
+          ))}
       </div>
     </div>
   );

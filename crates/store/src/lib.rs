@@ -207,10 +207,14 @@ pub struct VoicePart {
     pub weight: u8,
 }
 
-/// Voice settings. Both models run on this computer, as local servers.
+/// Voice settings. Both models run on this computer: inside the app by
+/// default, or as servers the user runs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct VoiceSettings {
+    /// "builtin": Kokoro and Whisper run inside the app. "servers": the app
+    /// talks to Kokoro-FastAPI and whisper-server at the addresses below.
+    pub engine: String,
     /// Kokoro-FastAPI's address.
     pub kokoro_url: String,
     /// The voices blended into one, by weight.
@@ -230,6 +234,7 @@ pub struct VoiceSettings {
 impl Default for VoiceSettings {
     fn default() -> Self {
         VoiceSettings {
+            engine: "builtin".into(),
             kokoro_url: "http://127.0.0.1:8880".into(),
             voices: vec![VoicePart {
                 id: "af_heart".into(),

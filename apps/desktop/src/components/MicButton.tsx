@@ -41,6 +41,8 @@ export function MicButton({ onText, onError }: { onText: (text: string) => void;
       rec.current = await record(setLevel, () => void finish());
       setSince(Date.now());
       setPhase("listening");
+      // Load Whisper while you talk, so typing it out doesn't wait for it.
+      void api.voiceWarm("whisper").catch(() => {});
     } catch (e) {
       onError(e instanceof Error ? e.message : String(e));
       setPhase("idle");
