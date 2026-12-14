@@ -114,17 +114,30 @@ export async function play(key: string, text: string) {
   }
 }
 
+/** Fade at each end of a sentence, so its edges and the pauses don't click. */
+const FADE_S = 0.005;
+
 function playBuffer(buf: AudioBuffer): Promise<void> {
   return new Promise((done) => {
-    const s = ctx!.createBufferSource();
+    const c = ctx!;
+    const s = c.createBufferSource();
     s.buffer = buf;
-    s.connect(ctx!.destination);
+    const g = c.createGain();
+    const t = c.currentTime;
+    const end = t + buf.duration;
+    const f = Math.min(FADE_S, buf.duration / 2);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(1, t + f);
+    g.gain.setValueAtTime(1, end - f);
+    g.gain.linearRampToValueAtTime(0, end);
+    s.connect(g).connect(c.destination);
     s.onended = () => {
+      g.disconnect();
       if (source === s) source = null;
       done();
     };
     source = s;
-    s.start();
+    s.start(t);
   });
 }
 
