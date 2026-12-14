@@ -15,8 +15,10 @@ export function sessionLine(t: Task, l: Live | undefined, now: number): string {
   if (state === "starting") return "Starting";
   if (state === "running") {
     if (t.mode === "terminal") return `Terminal open, ${t.model ?? "default model"}`;
+    // A step's own time reads truer than the whole turn's ("Running npm test, 12s").
+    const step = l?.activity && l.stepSince && now ? took(now - l.stepSince) : forHow;
     const doing = l?.activity || "Working";
-    return forHow ? `${doing}, ${forHow}` : doing;
+    return step ? `${doing}, ${step}` : doing;
   }
   if (state === "error") return `Stopped with an error, ${ago(l?.since || t.updatedAt)}`;
   if (state === "stopped") return `Ended, ${ago(l?.since || t.updatedAt)}`;

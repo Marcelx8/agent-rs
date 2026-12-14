@@ -61,6 +61,8 @@ export interface Live {
   activity?: string | null;
   /** When it entered its current state (ms since the epoch). */
   since?: number;
+  /** When it started what `activity` describes (ms since the epoch). */
+  stepSince?: number;
 }
 
 export interface ProgramPaths {

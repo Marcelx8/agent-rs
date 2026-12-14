@@ -61,6 +61,8 @@ pub struct Live {
     pub activity: Option<String>,
     /// When it entered its current state, in ms since the epoch.
     pub since: u64,
+    /// When it started its current step (`activity`), in ms since the epoch.
+    pub step_since: u64,
 }
 
 type CoreState<'a> = State<'a, Arc<Core>>;
@@ -113,6 +115,7 @@ impl Core {
             }
             if !matches!(l.state.as_str(), "running" | "waiting" | "starting") {
                 l.activity = None;
+                l.step_since = 0;
             }
             l.clone()
         };

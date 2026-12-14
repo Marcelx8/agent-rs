@@ -557,7 +557,9 @@ function Working({ task }: { task: Task }) {
     <div className="row flex items-center gap-2 text-[13px] text-muted" role="status" style={scVar(task)}>
       <span className="swatch size-1.5 rounded-full animate-pulse" aria-hidden />
       <span>
-        {live.activity || "Working"}, {took(now - live.since)} so far
+        {live.activity && live.stepSince
+          ? `${live.activity} for ${took(now - live.stepSince)}, ${took(now - live.since)} into this turn`
+          : `Working, ${took(now - live.since)} so far`}
       </span>
     </div>
   );

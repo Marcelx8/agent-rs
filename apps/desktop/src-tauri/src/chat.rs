@@ -389,6 +389,7 @@ fn set_activity(
     core.set_live(app, task_id, |l| {
         if matches!(l.state.as_str(), "running" | "waiting" | "starting") {
             l.activity = Some(doing);
+            l.step_since = agent_store::now_ms();
         }
     });
 }
