@@ -11,7 +11,7 @@
 //! - With `--mcp-config`, a prompt `delegate: <folder> | <brief>` calls the
 //!   config's first server's `start_session` tool, like the main session.
 //!   `delegate-local: <folder> | <brief>` does the same with agent "local".
-//! - `demo: subagent|todos|plan|compact|background|rich|mock|learn|big` plays back what
+//! - `demo: work|subagent|todos|plan|compact|background|rich|mock|learn|big` plays back what
 //!   Claude Code emits for that feature, to try the app's rendering.
 //! - `--resume gone...` fails the way a missing conversation does.
 
@@ -370,6 +370,23 @@ fn demo(which: &str, sid: &str, cwd: &str) -> String {
         );
     };
     match which {
+        // A slow turn with several steps, to watch the session list and the
+        // activity line follow along.
+        "work" => {
+            let steps: [(&str, Value, &str); 4] = [
+                ("Read", json!({"file_path": format!("{cwd}/src/main.rs")}), "fn main() { ... }"),
+                ("Grep", json!({"pattern": "TODO", "path": "src"}), "src/main.rs:12: TODO"),
+                ("Edit", json!({"file_path": format!("{cwd}/src/main.rs"), "old_string": "a", "new_string": "b"}), "Edited."),
+                ("Bash", json!({"command": "cargo test --quiet"}), "test result: ok. 12 passed"),
+            ];
+            for (i, (name, input, out_text)) in steps.into_iter().enumerate() {
+                let id = format!("toolu_work_{i}");
+                say(None, json!([{"type":"tool_use","id":id,"name":name,"input":input}]));
+                std::thread::sleep(std::time::Duration::from_millis(2500));
+                result(None, &id, out_text);
+            }
+            "Done: fixed the TODO in main.rs and the tests pass.".into()
+        }
         "subagent" => {
             let t = "toolu_task_1";
             say(

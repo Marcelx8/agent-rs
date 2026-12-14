@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Bot, Check, Circle, CircleDot, Eye, FileText, Folder, Network, PanelRightClose } from "lucide-react";
 import { api, type LogEntry, type Task } from "../api";
 import { AGENT_INFO } from "../agents";
-import { selectTask, showPreview, toggleContext, timed, useApp, useRenderTimer } from "../state";
+import { selectTask, showPreview, toggleContext, timed, useApp, useNow, useRenderTimer } from "../state";
+import { BUSY, sessionLine } from "../status";
 import { canPreview, localModelName, PALETTE_SIZE, scVar } from "../session";
 import { serviceFor, ServiceIcon, type Service } from "../services";
-import { toolTitle } from "../format";
+import { shortPath, toolTitle } from "../format";
 import { Resizer, useStoredWidth } from "./Panels";
 import { Md } from "./Rich";
 import { IconButton, Lamp } from "./ui";
@@ -254,7 +255,7 @@ function About({ task }: { task: Task }) {
         <dt className="text-muted">Folder</dt>
         <dd className="truncate flex items-center gap-1" title={task.cwd}>
           <Folder className="size-3 text-muted shrink-0" />
-          {task.cwd}
+          <span className="truncate">{shortPath(task.cwd)}</span>
         </dd>
         {task.totalCostUsd > 0 && (
           <>
@@ -291,6 +292,7 @@ function MainContext({ task, entries }: { task: Task; entries: LogEntry[] }) {
     () => Object.values(tasks).filter((t) => t.parent === task.id && !t.archived).sort((a, b) => b.updatedAt - a.updatedAt),
     [tasks, task.id],
   );
+  const now = useNow(children.some((c) => BUSY.includes(live[c.id]?.state ?? "")));
   const [notes, setNotes] = useState<string | null>(null);
   // Re-read the notes when the main session finishes a turn.
   const turns = entries.filter((e) => e.kind === "result").length;
@@ -307,10 +309,15 @@ function MainContext({ task, entries }: { task: Task; entries: LogEntry[] }) {
           <ul className="space-y-0.5">
             {children.map((c) => (
               <li key={c.id} style={scVar(c)}>
-                <button type="button" onClick={() => selectTask(c.id)} className="w-full flex items-center gap-2 rounded-md px-1.5 py-1 -mx-1.5 hover:bg-raised text-left">
-                  <span className="swatch w-[3px] h-4 rounded-full shrink-0" />
-                  <span className="truncate flex-1">{c.name}</span>
-                  <Lamp state={live[c.id]?.state ?? "stopped"} />
+                <button type="button" onClick={() => selectTask(c.id)} className="w-full flex items-start gap-2 rounded-md px-1.5 py-1 -mx-1.5 hover:bg-raised text-left">
+                  <span className="swatch w-[3px] h-8 rounded-full shrink-0" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{c.name}</span>
+                    <span className="block truncate text-[12px] text-muted">{sessionLine(c, live[c.id], now)}</span>
+                  </span>
+                  <span className="mt-1">
+                    <Lamp state={live[c.id]?.state ?? "idle"} />
+                  </span>
                 </button>
               </li>
             ))}

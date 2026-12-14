@@ -284,6 +284,9 @@ pub struct Store {
     dir: PathBuf,
     tasks: Vec<Task>,
     settings: Settings,
+    /// Files that couldn't be read on open and were set aside, so the app can
+    /// say so instead of refusing to start.
+    recovered: Vec<String>,
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -305,13 +308,40 @@ fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<T>
     }
 }
 
+/// Read a JSON file, or, if it is damaged, move it aside as
+/// `<name>.broken-<time>` and start from the default. Only parse errors are
+/// recovered; a file that can't be read at all still fails.
+fn read_json_or_set_aside<T: serde::de::DeserializeOwned + Default>(
+    path: &Path,
+    recovered: &mut Vec<String>,
+) -> Result<T> {
+    match read_json(path) {
+        Ok(v) => Ok(v),
+        Err(StoreError::Json(e)) => {
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+            let aside = path.with_file_name(format!("{name}.broken-{}", now_ms()));
+            fs::rename(path, &aside)?;
+            recovered.push(format!(
+                "{name} couldn't be read ({e}). It was kept as {} and the app started without it.",
+                aside
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("a backup")
+            ));
+            Ok(T::default())
+        }
+        Err(e) => Err(e),
+    }
+}
+
 impl Store {
     pub fn open(dir: impl Into<PathBuf>) -> Result<Self> {
         let dir = dir.into();
         fs::create_dir_all(dir.join("logs"))?;
         private_dir(&dir)?;
         private_dir(&dir.join("logs"))?;
-        let mut tasks: Vec<Task> = read_json(&dir.join("tasks.json"))?;
+        let mut recovered = Vec::new();
+        let mut tasks: Vec<Task> = read_json_or_set_aside(&dir.join("tasks.json"), &mut recovered)?;
         // Tasks from before colours: hand them out in the order they were made.
         tasks.sort_by_key(|t| t.created_at);
         for i in 0..tasks.len() {
@@ -320,12 +350,20 @@ impl Store {
                 tasks[i].color = Some(c);
             }
         }
-        let settings: Settings = read_json::<Settings>(&dir.join("settings.json"))?.migrate();
+        let settings: Settings =
+            read_json_or_set_aside::<Settings>(&dir.join("settings.json"), &mut recovered)?
+                .migrate();
         Ok(Store {
             dir,
             tasks,
             settings,
+            recovered,
         })
+    }
+
+    /// What was set aside on open, if anything.
+    pub fn recovered(&self) -> &[String] {
+        &self.recovered
     }
 
     pub fn dir(&self) -> &Path {
@@ -670,6 +708,22 @@ fn redact(v: &mut Value) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_damaged_tasks_file_is_set_aside_not_fatal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fs::write(dir.join("tasks.json"), b"{ not json").unwrap();
+        let store = Store::open(dir).unwrap();
+        assert!(store.tasks().is_empty());
+        assert_eq!(store.recovered().len(), 1);
+        let aside = fs::read_dir(dir).unwrap().filter_map(|e| e.ok()).any(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("tasks.json.broken-")
+        });
+        assert!(aside);
+    }
+
     #[test]
     fn long_logs_read_from_the_end() {
         let dir = tempfile::tempdir().unwrap();

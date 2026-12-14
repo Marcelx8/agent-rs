@@ -66,6 +66,11 @@ export default function App() {
 
   useEffect(() => {
     boot().catch((e) => setBootError(String(e)));
+    // A damaged settings or session file was set aside on start: say so once.
+    api
+      .appInfo()
+      .then((i) => i.recovered?.length && setQuickError(i.recovered.join(" ")))
+      .catch(() => {});
   }, []);
 
   const order = useMemo(

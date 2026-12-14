@@ -7,6 +7,7 @@ import {
   CircleStop,
   Folder,
   MoreHorizontal,
+  Network,
   PanelRight,
   Pencil,
   RotateCcw,
@@ -18,7 +19,7 @@ import { AGENT_INFO } from "../agents";
 import { toggleContext, useApp } from "../state";
 import { localModelName } from "../session";
 import { scVar } from "../session";
-import { backendLabel, LEVELS, money } from "../format";
+import { backendLabel, LEVELS, money, shortPath } from "../format";
 import { AgentMark } from "./AgentMark";
 import { Composer } from "./Composer";
 import { ModelPicker } from "./ModelPicker";
@@ -140,11 +141,17 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
             </h1>
           )}
           <p className="flex items-center gap-3 text-[12px] text-muted mt-0.5 min-w-0 overflow-hidden whitespace-nowrap [&_svg]:size-3 [&_svg]:shrink-0">
-            <span className="inline-flex items-center gap-1 min-w-0">
-              <Folder />
-              <span className="truncate">{task.role === "main" ? "Keeps its notes in NOTES.md here" : task.cwd}</span>
-            </span>
-            {task.role === "main" && <span className="truncate min-w-[40px] text-accent">Hands work to your other sessions</span>}
+            {task.role === "main" ? (
+              <span className="inline-flex items-center gap-1 min-w-0 text-accent" title={`Its notes: NOTES.md in ${task.cwd}`}>
+                <Network />
+                <span className="truncate">Hands out work</span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 min-w-0" title={task.cwd}>
+                <Folder />
+                <span className="truncate">{shortPath(task.cwd)}</span>
+              </span>
+            )}
             <span className="shrink-0">{AGENT_INFO[task.agent].label}{task.backend.kind === "wsl" ? ` in ${backendLabel(task)}` : ""}</span>
             {money(task.totalCostUsd) && <span className="shrink-0">{money(task.totalCostUsd)} so far</span>}
           </p>

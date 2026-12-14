@@ -1,8 +1,8 @@
 import type { Level, Risk, Task } from "./api";
 
 export const LEVELS: { value: Level; label: string; hint: string }[] = [
-  { value: "draft", label: "Ask for every change", hint: "Every edit and command waits for you." },
-  { value: "ask", label: "Ask before changes", hint: "Reads run; edits and commands wait for you. You can allow a tool for the rest of the task." },
+  { value: "draft", label: "Ask every time", hint: "Reads run; every edit and command waits for you, every time. Always isn't offered." },
+  { value: "ask", label: "Ask before changes", hint: "Reads run; edits and commands wait for you. Always on an approval allows that tool for the rest of the session." },
   { value: "act_then_report", label: "Act, then flag", hint: "Edits and commands run and are marked for review." },
   { value: "autonomous", label: "Act freely", hint: "Runs on its own. Deleting, force-pushing and similar still wait for you." },
 ];
@@ -102,6 +102,13 @@ export function folderName(p: string): string {
   return parts[parts.length - 1] || p;
 }
 
+/** A long path cut to its last two folders: "…\\code\\agent-rs". */
+export function shortPath(p: string): string {
+  const sep = p.includes("\\") ? "\\" : "/";
+  const parts = p.replace(/[\\/]+$/, "").split(/[\\/]/);
+  return parts.length > 3 ? `…${sep}${parts.slice(-2).join(sep)}` : p;
+}
+
 export function backendLabel(t: Pick<Task, "backend">): string {
   return t.backend.kind === "wsl" ? `WSL${t.backend.distro ? ` (${t.backend.distro})` : ""}` : "Native";
 }
@@ -109,6 +116,14 @@ export function backendLabel(t: Pick<Task, "backend">): string {
 export function money(usd: number): string {
   if (!usd) return "";
   return usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`;
+}
+
+/** A length of time, short: "12s", "1m 20s", "1h 5m". */
+export function took(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 }
 
 export function ago(ms: number): string {

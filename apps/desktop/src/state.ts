@@ -43,7 +43,19 @@ interface State {
   checkingConnections: boolean;
   /** A file or snippet shown in the preview window. */
   preview: Preview | null;
+  /** What happened across all sessions, newest last. */
+  feed: FeedItem[];
+  /** When the activity list was last opened. */
+  feedSeen: number;
   ready: boolean;
+}
+
+export type FeedKind = "started" | "finished" | "needs_you" | "error" | "ended" | "new";
+export interface FeedItem {
+  ts: number;
+  taskId: string;
+  kind: FeedKind;
+  text: string;
 }
 
 export interface Preview {
@@ -77,6 +89,8 @@ let state: State = {
   connections: null,
   checkingConnections: false,
   preview: null,
+  feed: loadFeed(),
+  feedSeen: Number(localStorage.getItem("agentrs.feedSeen") ?? 0),
   ready: false,
 };
 const subs = new Set<() => void>();
@@ -99,16 +113,88 @@ export function useApp<T>(pick: (s: State) => T): T {
 
 export const getState = () => state;
 
+const FEED_KEEP = 200;
+function loadFeed(): FeedItem[] {
+  try {
+    const v = JSON.parse(localStorage.getItem("agentrs.feed") ?? "[]");
+    return Array.isArray(v) ? v.filter((f: FeedItem) => f?.kind !== "started").slice(-FEED_KEEP) : [];
+  } catch {
+    return [];
+  }
+}
+let feedSave: number | undefined;
+function saveFeedSoon() {
+  clearTimeout(feedSave);
+  feedSave = window.setTimeout(() => localStorage.setItem("agentrs.feed", JSON.stringify(state.feed)), 1500);
+}
+function pushFeed(item: FeedItem) {
+  set((s) => ({ feed: [...s.feed.slice(-(FEED_KEEP - 1)), item] }));
+  saveFeedSoon();
+}
+export function markFeedSeen() {
+  const now = Date.now();
+  localStorage.setItem("agentrs.feedSeen", String(now));
+  set({ feedSeen: now });
+}
+export function clearFeed() {
+  localStorage.removeItem("agentrs.feed");
+  set({ feed: [] });
+}
+
+const BUSY_STATES = ["running", "waiting", "starting"];
+/** Turn a change of a session's state into a line for the activity list. */
+function feedFor(prev: Live | undefined, l: Live, task: Task | undefined): FeedItem | null {
+  if (!task) return null;
+  const was = prev?.state ?? "idle";
+  const ts = l.since || Date.now();
+  const base = { ts, taskId: l.taskId };
+  // A turn starting is shown live on the session's row; the feed keeps what you'd come back for.
+  if (l.state === "waiting" && was !== "waiting") {
+    const a = l.pending[0];
+    return { ...base, kind: "needs_you", text: a ? `Wants to use ${a.toolName}` : "Waiting on you" };
+  }
+  if (!BUSY_STATES.includes(was)) return null;
+  // Opening a saved conversation goes starting -> idle without a turn.
+  if (l.state === "idle" && was === "starting") return null;
+  if (l.state === "idle") {
+    const said = (task.lastResult ?? "").replace(/<\/?[a-z][\w-]*[^>]*>/gi, " ").replace(/\s+/g, " ").trim();
+    return { ...base, kind: "finished", text: said ? `Replied: ${said.slice(0, 120)}` : "Finished its turn" };
+  }
+  if (l.state === "error") return { ...base, kind: "error", text: l.error ?? "Stopped with an error" };
+  if (l.state === "stopped") return { ...base, kind: "ended", text: "Ended" };
+  return null;
+}
+
 /** When this run of the app started, to tell a saved conversation from one started now. */
 export const BOOTED_AT = Date.now();
+
+/** Entries that arrive while a session's history is still being read. */
+const arriving = new Map<string, LogEntry[]>();
+/** Most entries kept in memory per session; older ones stay on disk. */
+const KEEP = 5000;
 
 export async function selectTask(id: string | null) {
   set({ selected: id });
   // Reopen on the same session next time.
   if (id) localStorage.setItem("agentrs.selected", id);
-  if (id && !state.logs[id]) {
+  if (id && !state.logs[id] && !arriving.has(id)) {
+    arriving.set(id, []);
     const t0 = performance.now();
-    const entries = await api.history(id);
+    let entries: LogEntry[];
+    try {
+      entries = await api.history(id);
+    } catch (e) {
+      arriving.delete(id);
+      throw e;
+    }
+    // Whatever came in meanwhile is newer than the read, unless the read
+    // already caught it (entries are saved before they're sent).
+    const late = arriving.get(id) ?? [];
+    arriving.delete(id);
+    const lastTs = entries.length ? entries[entries.length - 1].ts : 0;
+    const seen = new Set(entries.filter((e) => e.ts === lastTs).map((e) => JSON.stringify(e)));
+    const extra = late.filter((e) => e.ts > lastTs || (e.ts === lastTs && !seen.has(JSON.stringify(e))));
+    if (extra.length) entries = [...entries, ...extra];
     const loaded = performance.now();
     set((s) => ({ logs: { ...s.logs, [id]: entries } }));
     afterPaint(() =>
@@ -247,6 +333,34 @@ let perfOn = false;
 const perfTimes: Record<string, number> = {};
 
 /** Time a component's render and commit, including its children (perf mode only). */
+/* One shared clock for elapsed times, ticking only while something shows one. */
+let clockNow = Date.now();
+let clockTimer: number | undefined;
+const clockSubs = new Set<() => void>();
+function subscribeClock(cb: () => void) {
+  clockSubs.add(cb);
+  if (clockTimer === undefined) {
+    clockNow = Date.now();
+    clockTimer = window.setInterval(() => {
+      clockNow = Date.now();
+      clockSubs.forEach((f) => f());
+    }, 1000);
+  }
+  return () => {
+    clockSubs.delete(cb);
+    if (clockSubs.size === 0 && clockTimer !== undefined) {
+      clearInterval(clockTimer);
+      clockTimer = undefined;
+    }
+  };
+}
+const noClock = () => () => {};
+
+/** The time now, updated every second while `on`; 0 when off. */
+export function useNow(on: boolean): number {
+  return useSyncExternalStore(on ? subscribeClock : noClock, () => (on ? clockNow : 0));
+}
+
 export function useRenderTimer(name: string) {
   const t0 = performance.now();
   useLayoutEffect(() => {
@@ -272,7 +386,11 @@ function takeTimes() {
 async function start() {
   perfOn = await api.perfMark("page loaded");
   await Promise.all([
-    on<Task>("task-updated", (t) => set((s) => ({ tasks: { ...s.tasks, [t.id]: t } }))),
+    on<Task>("task-updated", (t) => {
+      if (!state.tasks[t.id] && t.parent && state.ready)
+        pushFeed({ ts: Date.now(), taskId: t.id, kind: "new", text: "Started by the main session" });
+      set((s) => ({ tasks: { ...s.tasks, [t.id]: t } }));
+    }),
     on<{ taskId: string }>("task-deleted", ({ taskId }) =>
       set((s) => {
         const tasks = { ...s.tasks };
@@ -280,7 +398,11 @@ async function start() {
         return { tasks, selected: s.selected === taskId ? null : s.selected };
       }),
     ),
-    on<Live>("task-live", (l) => set((s) => ({ live: { ...s.live, [l.taskId]: l } }))),
+    on<Live>("task-live", (l) => {
+      const item = feedFor(state.live[l.taskId], l, state.tasks[l.taskId]);
+      set((s) => ({ live: { ...s.live, [l.taskId]: l } }));
+      if (item) pushFeed(item);
+    }),
     on<{ taskId: string; entry: LogEntry }>("task-log", ({ taskId, entry }) => {
       if (perfOn && taskId === state.selected) {
         const t0 = performance.now();
@@ -295,7 +417,12 @@ async function start() {
         if (done) pendingDeltas.delete(taskId);
         const streaming = done ? { ...s.streaming, [taskId]: "" } : s.streaming;
         const log = s.logs[taskId];
-        return { streaming, logs: log ? { ...s.logs, [taskId]: [...log, entry] } : s.logs };
+        if (!log) {
+          arriving.get(taskId)?.push(entry);
+          return { streaming };
+        }
+        const next = log.length >= KEEP + 500 ? [...log.slice(-KEEP), entry] : [...log, entry];
+        return { streaming, logs: { ...s.logs, [taskId]: next } };
       });
     }),
     on<{ check?: LoginCheck | null; checking?: boolean }>("claude-login", (p) =>

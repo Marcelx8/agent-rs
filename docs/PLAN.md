@@ -228,7 +228,12 @@ Asked for on 2026-12-13: a Rust app that runs several Claude Code tasks side by 
   - Launch to ready: about 1.0 s warm on both builds (about 0.6 s of it is the window and web view starting).
   - `AGENTRS_PERF=1` prints these timings to stderr (`[perf] ...`); off by default.
   - Not done: incremental `analyse`/`itemize` (about 11 ms of the 30 ms per entry at 3,000 entries); first-token time is the CLI's, the app adds no wait once the session is warm.
-- Next: Marcel's Windows run of the security, main-session and speed changes.
+- **Round 4, overnight review (2026-12-14).** Wrote a long explainer of the app, then reviewed it and the code.
+  - Fixes: one lock around starting a session's process (two could start for one session); the CLI reader keeps going past bad UTF-8 instead of stopping and letting the pipe fill; **End session** is a normal stop, not a crash reported to the main session; **Start fresh** refused while an approval waits; archiving marks the session stopped and clears its approvals; a damaged `tasks.json` or `settings.json` is set aside as `.broken-<ms>` instead of stopping start-up; sessions are ended at the same time on exit; the main session hears only about turns it asked for; relaying pauses after 30 updates with no message from the user; log lines that arrive while a history loads are kept, and logs in memory are capped at 5,000 lines.
+  - Additions: `Live.activity` and `Live.since` (what a session is doing, from its latest tool call, and since when); a status line per session row and under **Sessions it started**; a "… so far" line in the conversation during long steps; an **Activity** feed across sessions with an unseen dot; taskbar flash when a turn ends in the background; the main session's header no longer cut off; agents footer reads "x of 4 ready"; **Ask every time** renamed and the **Always** button explained.
+  - Found by running the build: "Resumed the saved conversation" repeated once per app start (now once); the conversation didn't stay at the bottom when a reply grew after arriving (ResizeObserver); a session you ended yourself showed "The app was closed while this session was working" after a restart; opening a saved session added a false "Replied" line to Activity; the main session card now says when one of its sessions needs you.
+  - `fake-claude` gained `demo: work`, a slow multi-step turn for checking the activity line.
+- Next: Marcel's Windows run of the security, main-session, speed and overnight changes.
 - **Metric:** Marcel runs his daily agent work from it instead of Warp for a week.
 
 ## Testing

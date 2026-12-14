@@ -46,12 +46,12 @@ How to work:
 
 const NOTES_START: &str = "# Notes\n\nShort, dated notes the main session keeps: decisions, which session works on what, open questions.\n";
 
-/// The variable that carries the main session's key. The config file only
-/// names it, so the key itself is never written to disk, and only the main
-/// session's process is given it.
 /// Environment variables for one process.
 pub type EnvVars = Vec<(String, String)>;
 
+/// The variable that carries the main session's key. The config file only
+/// names it, so the key itself is never written to disk, and only the main
+/// session's process is given it.
 pub const KEY_VAR: &str = "AGENTRS_MAIN_LINK";
 
 /// Set when a request arrives with the variable unexpanded (an older Claude
@@ -692,9 +692,51 @@ fn notify_main(app: &AppHandle, core: &Arc<Core>, child: &Task, text: String) {
         return;
     }
     let entry = json!({ "kind": "update", "text": text, "taskId": child.id, "name": child.name });
+    // A loop between the main session and its sessions (each reply prompting
+    // another) would run up cost unseen. Past a limit with no word from the
+    // user, keep showing the updates but stop handing them to the main session.
+    let streak = updates_since_user(core, &main.id);
+    if streak >= RELAY_LIMIT {
+        let mut held = entry;
+        held["held"] = json!(true);
+        core.record(app, &main.id, held);
+        if streak == RELAY_LIMIT {
+            core.record(app, &main.id, json!({ "kind": "notice", "text": format!("Paused passing updates to the main session after {RELAY_LIMIT} in a row with no message from you, in case it's going round in circles. Send it a message to carry on.") }));
+        }
+        return;
+    }
     if let Err(e) = send_text(app, core, &main.id, &text, entry) {
         core.record(app, &main.id, json!({ "kind": "notice", "text": format!("Couldn't pass on an update from \"{}\": {e}", child.name) }));
     }
+}
+
+/// Updates the main session may take in a row without a message from the user.
+const RELAY_LIMIT: usize = 30;
+
+/// How many updates reached the main session since the user last wrote to it.
+fn updates_since_user(core: &Core, main_id: &str) -> usize {
+    let Ok(events) = core.store.lock().unwrap().read_events(main_id, 600) else {
+        return 0;
+    };
+    events
+        .iter()
+        .rev()
+        .take_while(|e| !(e["kind"] == "prompt" && e.get("from").is_none()))
+        .filter(|e| e["kind"] == "update" && e.get("fresh").is_none())
+        .count()
+}
+
+/// Whether the session's current turn was started by the main session rather
+/// than by the user typing in it. Only those turns are reported back.
+fn turn_from_main(core: &Core, task_id: &str) -> bool {
+    let Ok(events) = core.store.lock().unwrap().read_events(task_id, 400) else {
+        return true;
+    };
+    events
+        .iter()
+        .rev()
+        .find(|e| e["kind"] == "prompt")
+        .is_none_or(|e| e["from"] == "main")
 }
 
 /// Mark another session's words as data, so they can't pose as the app or
@@ -710,7 +752,7 @@ pub fn fence(text: &str) -> String {
 /// A session the main session started ended a turn.
 pub fn report_to_main(app: &AppHandle, core: &Arc<Core>, task_id: &str, r: &TurnResult) {
     let Ok(t) = core.task(task_id) else { return };
-    if t.parent.is_none() {
+    if t.parent.is_none() || !turn_from_main(core, task_id) {
         return;
     }
     let text = format!(
@@ -728,7 +770,7 @@ pub fn report_to_main(app: &AppHandle, core: &Arc<Core>, task_id: &str, r: &Turn
 /// A session the main session started waits for the user's approval.
 pub fn ask_to_main(app: &AppHandle, core: &Arc<Core>, task_id: &str, tool: &str, input: &Value) {
     let Ok(t) = core.task(task_id) else { return };
-    if t.parent.is_none() {
+    if t.parent.is_none() || !turn_from_main(core, task_id) {
         return;
     }
     let what = ["command", "file_path", "url", "description"]

@@ -18,6 +18,8 @@ pub struct ChatRun {
     pub pending: HashMap<String, Pending>,
     /// Which process this is, so a late exit of an old one is ignored.
     pub generation: u64,
+    /// The person ended it with End session, so its exit isn't a crash.
+    pub user_stop: bool,
 }
 
 #[derive(Clone)]
@@ -59,6 +61,7 @@ pub fn ensure_session(
     core: &Arc<Core>,
     task_id: &str,
 ) -> Result<ChatSession, String> {
+    let _one_at_a_time = core.spawning.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(run) = core.chats.lock().unwrap().get(task_id) {
         return Ok(run.session.clone());
     }
@@ -92,6 +95,7 @@ pub fn ensure_session(
             session: session.clone(),
             pending: HashMap::new(),
             generation,
+            user_stop: false,
         },
     );
     core.record(
@@ -123,6 +127,8 @@ async fn pump(
         .is_some();
     let mut got_init = false;
     let mut last_stderr: Option<String> = None;
+    // What the left panel says it is doing; only sent when it changes.
+    let mut activity: Option<String> = None;
     while let Some(ev) = events.recv().await {
         match ev {
             SessionEvent::Message(Incoming::Init {
@@ -144,6 +150,7 @@ async fn pump(
             }) => {
                 if parent_tool_use_id.is_none() {
                     let _ = app.emit("task-delta", json!({ "taskId": task_id, "text": text }));
+                    set_activity(&app, &core, &task_id, &mut activity, "Writing a reply");
                 }
             }
             SessionEvent::Message(Incoming::Assistant {
@@ -152,6 +159,9 @@ async fn pump(
                 error,
             }) => {
                 let text = message_text(&message);
+                if let Some(doing) = activity_of(&message, parent_tool_use_id.is_some()) {
+                    set_activity(&app, &core, &task_id, &mut activity, &doing);
+                }
                 core.record(
                     &app,
                     &task_id,
@@ -182,6 +192,7 @@ async fn pump(
                 refresh_live(&app, &core, &task_id, None);
             }
             SessionEvent::Message(Incoming::Result(r)) => {
+                activity = None;
                 let text = r.result.clone().unwrap_or_default();
                 let auth = r.is_error && agent_cc::protocol::is_auth_failure(None, &text);
                 if auth {
@@ -221,6 +232,13 @@ async fn pump(
                     Some(if r.is_error { "error" } else { "idle" }),
                 );
                 crate::mcp::report_to_main(&app, &core, &task_id, &r);
+                // A finished turn is easy to miss from another window.
+                if let Some(w) = app.get_webview_window("main") {
+                    if !w.is_focused().unwrap_or(true) {
+                        let _ =
+                            w.request_user_attention(Some(tauri::UserAttentionType::Informational));
+                    }
+                }
             }
             SessionEvent::Message(Incoming::ControlResponse {
                 ok: false, error, ..
@@ -258,14 +276,15 @@ async fn pump(
                     .map(|l| l.state.clone())
                     .unwrap_or_default();
                 let mid_turn = matches!(was.as_str(), "running" | "waiting" | "starting");
-                let mine = {
+                let (mine, user_stop) = {
                     let mut chats = core.chats.lock().unwrap();
                     match chats.get(&task_id) {
                         Some(r) if r.generation == generation => {
+                            let stop = r.user_stop;
                             chats.remove(&task_id);
-                            true
+                            (true, stop)
                         }
-                        _ => false,
+                        _ => (false, false),
                     }
                 };
                 core.record(
@@ -273,6 +292,20 @@ async fn pump(
                     &task_id,
                     json!({ "kind": "session_end", "code": code }),
                 );
+                if mine && user_stop {
+                    // End session: a stop the person asked for, not a crash.
+                    core.record(
+                        &app,
+                        &task_id,
+                        json!({ "kind": "notice", "ended": true, "text": "Ended the session. Your next message picks the conversation back up." }),
+                    );
+                    core.set_live(&app, &task_id, |l| {
+                        l.state = "stopped".into();
+                        l.pending.clear();
+                        l.error = None;
+                    });
+                    break;
+                }
                 let resume_failed = mine && resuming && !got_init && code != Some(0);
                 if resume_failed {
                     // Start the next message as a new conversation, so the user isn't
@@ -338,6 +371,85 @@ async fn pump(
                 break;
             }
         }
+    }
+}
+
+fn set_activity(
+    app: &AppHandle,
+    core: &Core,
+    task_id: &str,
+    current: &mut Option<String>,
+    doing: &str,
+) {
+    if current.as_deref() == Some(doing) {
+        return;
+    }
+    *current = Some(doing.to_string());
+    let doing = doing.to_string();
+    core.set_live(app, task_id, |l| {
+        if matches!(l.state.as_str(), "running" | "waiting" | "starting") {
+            l.activity = Some(doing);
+        }
+    });
+}
+
+/// What an assistant message shows the session doing, from its last tool
+/// call. Work inside a subagent reads as the subagent's.
+pub fn activity_of(message: &Value, in_subagent: bool) -> Option<String> {
+    let blocks = message.get("content")?.as_array()?;
+    let tool = blocks.iter().rev().find(|b| b["type"] == "tool_use")?;
+    let name = tool["name"].as_str().unwrap_or("a tool");
+    let doing = describe_tool(name, &tool["input"]);
+    Some(if in_subagent {
+        format!("Subagent: {doing}")
+    } else {
+        doing
+    })
+}
+
+/// A tool call in a few plain words, for the session list.
+pub fn describe_tool(name: &str, input: &Value) -> String {
+    let s = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("");
+    let file = |k: &str| {
+        let p = s(k);
+        p.rsplit(['/', '\\']).next().unwrap_or(p).to_string()
+    };
+    let short = |t: &str, n: usize| {
+        let t = t.lines().next().unwrap_or("").trim();
+        if t.chars().count() > n {
+            format!("{}…", t.chars().take(n).collect::<String>())
+        } else {
+            t.to_string()
+        }
+    };
+    match name {
+        "Bash" | "PowerShell" => format!("Running {}", short(s("command"), 48)),
+        "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => {
+            let f = if s("file_path").is_empty() {
+                file("notebook_path")
+            } else {
+                file("file_path")
+            };
+            format!("Editing {f}")
+        }
+        "Read" => format!("Reading {}", file("file_path")),
+        "Grep" | "Glob" => format!("Searching for {}", short(s("pattern"), 40)),
+        "WebSearch" => format!("Searching the web for {}", short(s("query"), 40)),
+        "WebFetch" => "Reading a web page".into(),
+        "Task" | "Agent" => format!("Running a subagent: {}", short(s("description"), 40)),
+        "TodoWrite" => "Updating its to-do list".into(),
+        "ExitPlanMode" => "Proposing a plan".into(),
+        "mcp__agentrs__start_session" => "Starting a session".into(),
+        "mcp__agentrs__send_to_session" => "Messaging a session".into(),
+        "mcp__agentrs__read_session" => "Reading a session".into(),
+        "mcp__agentrs__list_sessions" => "Checking on sessions".into(),
+        n if n.starts_with("mcp__") => {
+            let mut parts = n.splitn(3, "__").skip(1);
+            let server = parts.next().unwrap_or("a tool");
+            let tool = parts.next().unwrap_or("").replace('_', " ");
+            format!("Using {server}: {tool}")
+        }
+        n => format!("Using {n}"),
     }
 }
 
@@ -440,6 +552,24 @@ fn on_permission(app: &AppHandle, core: &Arc<Core>, task_id: &str, req: Permissi
 mod tests {
     use super::always_key;
     use agent_core::Risk;
+
+    #[test]
+    fn tool_calls_read_as_plain_activity() {
+        use super::describe_tool;
+        use serde_json::json;
+        assert_eq!(
+            describe_tool("Bash", &json!({ "command": "npm test\necho done" })),
+            "Running npm test"
+        );
+        assert_eq!(
+            describe_tool("Edit", &json!({ "file_path": "C:\\code\\src\\App.tsx" })),
+            "Editing App.tsx"
+        );
+        assert_eq!(
+            describe_tool("mcp__github__create_issue", &json!({})),
+            "Using github: create issue"
+        );
+    }
 
     #[test]
     fn always_allow_keeps_shell_risks_apart() {
@@ -771,12 +901,10 @@ pub async fn stop_task(core: CoreState<'_>, task_id: String) -> Result<(), Strin
     if crate::local::interrupt(&core, &task_id) {
         return Ok(());
     }
-    let session = core
-        .chats
-        .lock()
-        .unwrap()
-        .get(&task_id)
-        .map(|r| r.session.clone());
+    let session = core.chats.lock().unwrap().get_mut(&task_id).map(|r| {
+        r.user_stop = true;
+        r.session.clone()
+    });
     if let Some(s) = session {
         s.kill().await;
     }
@@ -802,9 +930,12 @@ pub async fn fresh_start(
         .lock()
         .unwrap()
         .get(&task_id)
-        .is_some_and(|l| l.state == "running" || l.state == "starting")
+        .is_some_and(|l| matches!(l.state.as_str(), "running" | "starting" | "waiting"))
     {
-        return Err("Wait for the main session to finish its turn first.".into());
+        return Err(
+            "Wait for the main session to finish its turn, or answer what it's waiting on, first."
+                .into(),
+        );
     }
     let old = core.chats.lock().unwrap().remove(&task_id);
     if let Some(run) = old {

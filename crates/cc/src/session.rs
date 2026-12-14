@@ -11,6 +11,25 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::{mpsc, oneshot, Mutex};
 
+/// Read one line, replacing bytes that aren't UTF-8 instead of stopping.
+/// `lines()` gives up on the first bad byte (a Windows code page in stderr is
+/// enough), and a reader that stops lets the pipe fill and hangs the process.
+async fn next_line_lossy<R: tokio::io::AsyncBufRead + Unpin>(
+    r: &mut R,
+    buf: &mut Vec<u8>,
+) -> Option<String> {
+    buf.clear();
+    match r.read_until(b'\n', buf).await {
+        Ok(0) | Err(_) => None,
+        Ok(_) => {
+            while matches!(buf.last(), Some(b'\n' | b'\r')) {
+                buf.pop();
+            }
+            Some(String::from_utf8_lossy(buf).into_owned())
+        }
+    }
+}
+
 /// What a session reports to its owner.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -117,8 +136,9 @@ impl ChatSession {
         let stdout = child.stdout.take().expect("piped stdout");
         let tx = events_tx.clone();
         let reader = tokio::spawn(async move {
-            let mut lines = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
+            let mut out = BufReader::new(stdout);
+            let mut buf = Vec::new();
+            while let Some(line) = next_line_lossy(&mut out, &mut buf).await {
                 if line.trim().is_empty() {
                     continue;
                 }
@@ -135,8 +155,9 @@ impl ChatSession {
         let stderr = child.stderr.take().expect("piped stderr");
         let tx = events_tx.clone();
         let err_reader = tokio::spawn(async move {
-            let mut lines = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
+            let mut err = BufReader::new(stderr);
+            let mut buf = Vec::new();
+            while let Some(line) = next_line_lossy(&mut err, &mut buf).await {
                 let _ = tx.send(SessionEvent::Stderr { line });
             }
         });
@@ -212,5 +233,29 @@ impl ChatSession {
         if let Some(tx) = self.kill.lock().await.take() {
             let _ = tx.send(());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_line_lossy;
+    use tokio::io::BufReader;
+
+    #[tokio::test]
+    async fn bad_bytes_do_not_stop_the_reader() {
+        let data: &[u8] = b"ok\r\nbad \xff\xfe here\nlast";
+        let mut r = BufReader::new(data);
+        let mut buf = Vec::new();
+        assert_eq!(
+            next_line_lossy(&mut r, &mut buf).await.as_deref(),
+            Some("ok")
+        );
+        let bad = next_line_lossy(&mut r, &mut buf).await.unwrap();
+        assert!(bad.starts_with("bad ") && bad.ends_with(" here"));
+        assert_eq!(
+            next_line_lossy(&mut r, &mut buf).await.as_deref(),
+            Some("last")
+        );
+        assert_eq!(next_line_lossy(&mut r, &mut buf).await, None);
     }
 }

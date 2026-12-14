@@ -57,6 +57,10 @@ export interface Live {
   pending: Ask[];
   error: string | null;
   authError?: boolean;
+  /** What it is doing right now, in a few words ("Running npm test"). */
+  activity?: string | null;
+  /** When it entered its current state (ms since the epoch). */
+  since?: number;
 }
 
 export interface ProgramPaths {
@@ -159,7 +163,7 @@ export type LogEntry = { kind: string; ts: number } & Record<string, any>;
 export type Decision = "allow" | "always" | "deny" | "deny_and_stop";
 
 export const api = {
-  appInfo: () => invoke<{ build: string; dataDir: string; os: string }>("app_info"),
+  appInfo: () => invoke<{ build: string; dataDir: string; os: string; recovered?: string[] }>("app_info"),
   listTasks: () => invoke<Task[]>("list_tasks"),
   liveStates: () => invoke<Live[]>("live_states"),
   createTask: (task: {

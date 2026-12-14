@@ -13,11 +13,13 @@ import {
 } from "lucide-react";
 import { AGENTS, type Task } from "../api";
 import { AGENT_INFO, statusLine } from "../agents";
-import { selectTask, toggleRail, useApp, useRenderTimer } from "../state";
-import { ago, folderName, money } from "../format";
+import { selectTask, toggleRail, useApp, useNow, useRenderTimer } from "../state";
+import { money } from "../format";
+import { BUSY, sessionLine } from "../status";
 import { scVar } from "../session";
 import { AgentMark } from "./AgentMark";
 import { AskCard } from "./AskCard";
+import { ActivityButton } from "./Activity";
 import { ConnectionsButton } from "./Connections";
 import { Resizer, useStoredWidth } from "./Panels";
 import { IconButton, Lamp } from "./ui";
@@ -73,6 +75,7 @@ function Full({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain }: Pro
     <>
       <div className="flex items-center gap-1 pl-4 pr-2 pt-3.5 pb-2">
         <span className="font-semibold text-[15px] tracking-tight flex-1">agent-rs</span>
+        <ActivityButton />
         <ConnectionsButton onAgents={onAgents} onSettings={onSettings} />
         <IconButton label="Hide the session list" onClick={() => toggleRail(false)}>
           <PanelLeftClose />
@@ -156,7 +159,9 @@ function Full({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain }: Pro
             ))}
           </span>
           <span className="ml-auto text-[12px] whitespace-nowrap">
-            {checking && Object.keys(statuses).length === 0 ? "Checking" : `${ready} ready`}
+            {checking && Object.keys(statuses).length === 0
+              ? "Checking agents"
+              : `${ready} of ${AGENTS.length} ready`}
           </span>
         </button>
         <IconButton label="Guide" onClick={onGuide}>
@@ -184,7 +189,11 @@ function MainCard({ main, onMain }: { main?: Task; onMain: () => void }) {
         ).length
       : 0,
   );
+  const waitingKids = useApp((s) =>
+    main ? Object.values(s.tasks).filter((t) => t.parent === main.id && !t.archived && s.live[t.id]?.state === "waiting").length : 0,
+  );
   const isSel = !!main && selected === main.id;
+  const now = useNow(!!main && BUSY.includes(live?.state ?? ""));
   return (
     <button
       type="button"
@@ -210,10 +219,10 @@ function MainCard({ main, onMain }: { main?: Task; onMain: () => void }) {
         <span className="block text-[12px] text-muted truncate">
           {!main
             ? "Start here: it hands out work and keeps track"
-            : live?.state === "running"
-              ? "Working"
-              : live?.state === "waiting"
-                ? "Waiting on you"
+            : live && BUSY.includes(live.state)
+              ? sessionLine(main, live, now)
+              : waitingKids
+                ? `${waitingKids} of its sessions need${waitingKids > 1 ? "" : "s"} you`
                 : busyKids
                   ? `${busyKids} session${busyKids > 1 ? "s" : ""} working for it`
                   : "Hands out work and keeps track"}
@@ -226,6 +235,7 @@ function MainCard({ main, onMain }: { main?: Task; onMain: () => void }) {
 function SessionItem({ t, i, selected, fromMain }: { t: Task; i: number; selected: boolean; fromMain: boolean }) {
   const l = useApp((s) => s.live[t.id]);
   const state = l?.state ?? "idle";
+  const now = useNow(BUSY.includes(state));
   return (
     <button
       type="button"
@@ -252,19 +262,12 @@ function SessionItem({ t, i, selected, fromMain }: { t: Task; i: number; selecte
             </span>
           )}
         </span>
-        <span className="block text-[12px] text-muted truncate">
-          {l?.authError
-            ? "Sign in again to carry on"
-            : state === "waiting"
-              ? `Waiting on you: ${l?.pending.length ?? 0}`
-              : state === "running"
-                ? t.mode === "terminal"
-                  ? `Terminal open, ${t.model ?? "default model"}`
-                  : "Working"
-                : state === "error"
-                  ? "Stopped with an error"
-                  : [folderName(t.cwd), t.model, ago(t.updatedAt)].filter(Boolean).join(", ")}
-          {money(t.totalCostUsd) && state !== "waiting" ? `, ${money(t.totalCostUsd)}` : ""}
+        <span
+          className={`block text-[12px] truncate ${state === "waiting" ? "text-wait" : state === "error" ? "text-err" : "text-muted"}`}
+          title={sessionLine(t, l, now)}
+        >
+          {sessionLine(t, l, now)}
+          {money(t.totalCostUsd) && !BUSY.includes(state) ? `, ${money(t.totalCostUsd)}` : ""}
         </span>
       </span>
     </button>
@@ -282,6 +285,7 @@ function Strip({ onNew, onSettings, onAgents, onGuide, onMain }: Props) {
         <PanelLeftOpen />
       </IconButton>
       <ConnectionsButton onAgents={onAgents} onSettings={onSettings} />
+      <ActivityButton />
       <div className="w-6 border-t border-line my-1.5" />
       <button
         type="button"

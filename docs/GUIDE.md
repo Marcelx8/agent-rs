@@ -30,6 +30,12 @@ It stays lean on purpose. It sees each session as a goal, a state and its last r
 
 Session replies reach the main session marked as information, not instructions, so text inside one session's output can't make the main session act on the others.
 
+### When it pauses relaying
+
+If the main session and its side sessions keep passing updates back and forth with no message from you (30 in a row), the app stops passing them on and says so in the main session, in case they're going round in circles. Send the main session any message and relaying carries on.
+
+Updates also only go to the main session for turns it asked for. If you talk to a side session directly, that conversation stays between you and that session.
+
 ### Start fresh
 
 When the main session's context passes 70%, the details panel offers **Start fresh** next to **Compact now**. It sets the long conversation aside (it stays in the log above) and starts a new one that reads `NOTES.md` and the session list, then tells you it's caught up. It keeps the main session quick without a compaction.
@@ -46,7 +52,24 @@ Each session gets a colour. Its replies, its row in the list and the line beside
 
 **Chat** sessions are what this guide describes. **Terminal** sessions run the agent's own text interface in a terminal, exactly as it looks in your shell.
 
+Each row says what the session is doing right now, in plain words, and for how long:
+
+- **Running npm test, 12s**, **Editing main.rs, 4s**, **Writing a reply, 2s** while it works. A step inside a subagent starts with **Subagent:**.
+- **Waiting on you (1) for 2m 5s** when an approval is waiting.
+- **Replied 3m ago, agent-rs/apps** when it's idle, with the last part of its folder.
+- **Ended, 1h ago** or **Stopped with an error, 5m ago** when it's no longer running.
+
+The same line shows under **Sessions it started** in the main session's details panel, so you can follow every side session without opening it. In a conversation, while nothing has come back yet for a few seconds, a line under the last reply says what it's doing and how long it has taken so far.
+
+**…** then **End session** stops the session's process. That is a normal stop, not a crash: the session shows as ended, the main session isn't told it failed, and your next message picks the conversation back up.
+
 Double-click a session's name to rename it. The **…** menu archives or deletes it; deleting removes it from agent-rs, and the agent's own copy of the conversation stays on disk.
+
+## Activity
+
+The clock button at the top of the session list opens **Activity**: one list of what happened across every session, newest first. It shows when a session started (and whether the main session started it), finished a turn, needed you, stopped with an error or ended. A dot on the button means something finished, needs you or failed since you last looked. Click a line to open that session. **Clear** empties the list. It keeps the last 200 lines between runs. The main session's card at the top of the list also says when one of its sessions needs you.
+
+When a session finishes a turn while the app is in the background, the taskbar icon flashes.
 
 ## Closing and reopening
 
@@ -58,6 +81,8 @@ When you reopen it, each Claude Code session picks up its own saved conversation
 - **If Claude can't find the saved conversation** (for example it was cleared, or the app's data came from another computer), the session shows **Couldn't pick up the saved conversation**. The history stays on screen, but Claude won't remember it; your next message starts a new conversation in the same folder. If a message was on its way, **Send it in a new conversation** sends it again.
 
 Terminal sessions reopen Claude Code in the terminal on the same conversation. What the terminal printed before isn't kept after the app closes, but Claude's conversation is.
+
+If a saved file is damaged (for example by a power cut mid-write), the app doesn't refuse to start. It sets the damaged file aside next to the original as `….broken-<time>`, starts with a fresh one, and tells you once in a notice at the top of the window.
 
 If the window itself ever hits an error, it shows what went wrong and a **Reload window** button instead of going blank. Your sessions keep running while it reloads.
 
@@ -83,12 +108,12 @@ When a session wants to do something that changes things, like edit a file or ru
 
 The trust level in a session's header sets how much it may do without asking:
 
-- **Ask for every change**: every edit and command waits for you.
-- **Ask before changes**: reads run; edits and commands wait for you.
+- **Ask every time**: reads run; every edit and command waits for you, every time. Approvals have no **Always** button.
+- **Ask before changes**: reads run; edits and commands wait for you, and **Always** on an approval lets that tool run for the rest of the session.
 - **Act, then flag**: edits and commands run, and are marked **For review** in the conversation.
 - **Act freely**: it runs on its own. Deleting, force-pushing and similar still wait for you.
 
-**Always** on an approval allows that tool for the rest of the session. **Ask again for …** in the **…** menu takes that back.
+**Always** (offered only under **Ask before changes**) allows that tool for the rest of the session. **Ask again for …** in the **…** menu takes that back.
 
 ## Reading a conversation
 

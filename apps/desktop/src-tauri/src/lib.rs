@@ -41,6 +41,9 @@ pub struct Core {
     pub mcp: Mutex<Option<mcp::McpInfo>>,
     /// Local-model sessions working on a turn.
     pub locals: Mutex<HashMap<String, local::LocalRun>>,
+    /// Held while a Claude process is started, so two callers (opening a
+    /// session and sending to it at once) can't start two for one session.
+    pub spawning: Mutex<()>,
 }
 
 /// Runtime state of a task, sent to the UI as `task-live`.
@@ -54,6 +57,10 @@ pub struct Live {
     pub error: Option<String>,
     /// Claude rejected the login in this task's last turn.
     pub auth_error: bool,
+    /// What it is doing right now, in a few words ("Running npm test").
+    pub activity: Option<String>,
+    /// When it entered its current state, in ms since the epoch.
+    pub since: u64,
 }
 
 type CoreState<'a> = State<'a, Arc<Core>>;
@@ -96,9 +103,17 @@ impl Core {
             let l = map.entry(task_id.to_string()).or_insert_with(|| Live {
                 task_id: task_id.to_string(),
                 state: "idle".into(),
+                since: agent_store::now_ms(),
                 ..Default::default()
             });
+            let before = l.state.clone();
             f(l);
+            if l.state != before {
+                l.since = agent_store::now_ms();
+            }
+            if !matches!(l.state.as_str(), "running" | "waiting" | "starting") {
+                l.activity = None;
+            }
             l.clone()
         };
         let _ = app.emit("task-live", &snapshot);
@@ -107,7 +122,8 @@ impl Core {
 
 #[tauri::command]
 fn app_info(core: CoreState<'_>) -> Value {
-    json!({ "build": BUILD, "dataDir": core.store.lock().unwrap().dir(), "os": std::env::consts::OS })
+    let store = core.store.lock().unwrap();
+    json!({ "build": BUILD, "dataDir": store.dir(), "os": std::env::consts::OS, "recovered": store.recovered() })
 }
 
 #[tauri::command]
@@ -193,6 +209,10 @@ fn archive_task(
 ) -> Result<(), String> {
     if archived {
         stop_everything_for(&core, &task_id);
+        core.set_live(&app, &task_id, |l| {
+            l.state = "stopped".into();
+            l.pending.clear();
+        });
     }
     core.update_task(&app, &task_id, false, |t| t.archived = archived);
     Ok(())
@@ -608,6 +628,7 @@ pub fn run() {
                 claude: Mutex::new(claude::ClaudeInfo::default()),
                 mcp: Mutex::new(mcp),
                 locals: Mutex::new(HashMap::new()),
+                spawning: Mutex::new(()),
             }));
             if settings.check_login_on_start && !settings.local_only {
                 // Use the saved /login once, so a stale token shows up as
@@ -676,9 +697,14 @@ pub fn run() {
                 .drain()
                 .map(|(_, r)| r.session)
                 .collect();
+            // All at once: one by one, a slow exit on each adds up on close.
             tauri::async_runtime::block_on(async {
-                for s in chats {
-                    s.kill().await;
+                let kills: Vec<_> = chats
+                    .into_iter()
+                    .map(|s| tauri::async_runtime::spawn(async move { s.kill().await }))
+                    .collect();
+                for k in kills {
+                    let _ = k.await;
                 }
             });
             for (_, mut p) in core.ptys.lock().unwrap().drain() {

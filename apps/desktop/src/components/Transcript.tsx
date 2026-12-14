@@ -23,8 +23,8 @@ import {
 } from "lucide-react";
 import { api, type Ask, type LogEntry, type Task } from "../api";
 import { AGENT_INFO } from "../agents";
-import { money, toolSummary, toolTitle } from "../format";
-import { BOOTED_AT, refreshConnections, requestSignIn, saveSettings, selectTask, showPreview, timed, useApp, useRenderTimer } from "../state";
+import { money, took, toolSummary, toolTitle } from "../format";
+import { BOOTED_AT, refreshConnections, requestSignIn, saveSettings, selectTask, showPreview, timed, useApp, useNow, useRenderTimer } from "../state";
 import { canPreview, isRich, parseReply, REACTIONS, scVar } from "../session";
 import { serviceFor, ServiceIcon } from "../services";
 import { AskCard } from "./AskCard";
@@ -160,6 +160,10 @@ function itemize(entries: LogEntry[]): Item[] {
     }
     if (e.kind === "tool_result" && !userText(e)) return;
     if (["init", "decision", "auto_allowed", "ask_cancelled"].includes(e.kind)) return;
+    if (e.kind === "session_start" && !e.resume) return;
+    // Reopening the app several times without a word in between says "Resumed" once.
+    const last = out[out.length - 1];
+    if (e.kind === "session_start" && last?.type === "entry" && last.e.kind === "session_start") return;
     out.push({ key: String(i), type: "entry", e, i });
   });
   return out;
@@ -243,6 +247,18 @@ export function Transcript({
   useEffect(() => {
     if (stick.current) end.current?.scrollIntoView({ block: "end" });
   }, [entries.length, streaming, pending.length]);
+  // Replies that grow after they arrive (diagrams, charts, code) keep the view at the bottom.
+  const content = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = content.current;
+    const box = scroller.current;
+    if (!el || !box) return;
+    const ro = new ResizeObserver(() => {
+      if (stick.current && heightBefore.current == null) box.scrollTop = box.scrollHeight;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [task.id]);
 
   // Loading earlier items keeps what you were reading where it was.
   const scroller = useRef<HTMLDivElement>(null);
@@ -289,7 +305,7 @@ export function Transcript({
       }}
       className="flex-1 min-h-0 overflow-y-auto"
     >
-      <div className="max-w-[880px] mx-auto px-6 py-5 space-y-2.5">
+      <div ref={content} className="max-w-[880px] mx-auto px-6 py-5 space-y-2.5">
         {hidden > 0 && (
           <div className="text-center">
             <Button small tone="quiet" onClick={showEarlier}>
@@ -325,7 +341,11 @@ export function Transcript({
           return <ToolItem key={it.key} b={it.b} ctx={ctx} settled={settledAt(it.i)} />;
         })}
         {streaming && <Reply task={task} text={streaming} head={streamingHead} streaming />}
-        {waitingSince != null && <Waiting task={task} since={waitingSince} />}
+        {waitingSince != null ? (
+          <Waiting task={task} since={waitingSince} />
+        ) : (
+          active && !streaming && pending.length === 0 && <Working task={task} />
+        )}
         {!active && !streaming && <Restored task={task} entries={entries} hasProblem={lastProblem >= 0} />}
         <div ref={end} />
       </div>
@@ -506,11 +526,7 @@ function BriefBubble({ text }: { text: string }) {
 
 /** Before the first word of a reply arrives. */
 function Waiting({ task, since }: { task: Task; since: number }) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
+  const now = useNow(true) || Date.now();
   const secs = Math.max(0, Math.round((now - since) / 1000));
   if (secs < 2) return null;
   const label = AGENT_INFO[task.agent].label;
@@ -525,6 +541,23 @@ function Waiting({ task, since }: { task: Task; since: number }) {
       <span>
         {local ? `${label} is reading the conversation` : `Waiting for ${label}`}, {secs}s
         {local && secs >= 20 ? ". Long conversations take a while on a local model; Interrupt stops it." : ""}
+      </span>
+    </div>
+  );
+}
+
+/** During a turn, between bursts of text: what it's doing and for how long. */
+function Working({ task }: { task: Task }) {
+  const live = useApp((s) => s.live[task.id]);
+  const now = useNow(live?.state === "running");
+  if (live?.state !== "running" || !live.since || !now || task.mode === "terminal") return null;
+  const secs = (now - live.since) / 1000;
+  if (secs < 3) return null;
+  return (
+    <div className="row flex items-center gap-2 text-[13px] text-muted" role="status" style={scVar(task)}>
+      <span className="swatch size-1.5 rounded-full animate-pulse" aria-hidden />
+      <span>
+        {live.activity || "Working"}, {took(now - live.since)} so far
       </span>
     </div>
   );
@@ -991,7 +1024,15 @@ function Restored({ task, entries, hasProblem }: { task: Task; entries: LogEntry
   let lastResult = -1;
   before.forEach((e, i) => {
     if (e.kind === "prompt" || e.kind === "update") lastPrompt = i;
-    if (e.kind === "result" || e.kind === "auth_error" || e.kind === "crash" || e.kind === "net_error" || e.kind === "resume_failed")
+    // A turn you ended yourself isn't one the app cut short.
+    if (
+      e.kind === "result" ||
+      e.kind === "auth_error" ||
+      e.kind === "crash" ||
+      e.kind === "net_error" ||
+      e.kind === "resume_failed" ||
+      (e.kind === "notice" && (e.ended || e.text === "Ended the session. Your next message picks the conversation back up."))
+    )
       lastResult = i;
   });
   const cutOff = lastPrompt > lastResult;
