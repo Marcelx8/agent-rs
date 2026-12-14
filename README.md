@@ -43,7 +43,7 @@ Limits: chat mode with in-app approvals is Claude Code only, because it's the on
 
 ### Run it on Windows
 
-You need Rust (MSVC toolchain), Node 20+, the WebView2 runtime (already on Windows 11) and at least one of the agents above.
+You need Rust (MSVC toolchain), Node 20+, **LLVM** (`winget install LLVM.LLVM`), the WebView2 runtime (already on Windows 11) and at least one of the agents above. LLVM is only for building: the built-in voice engine (sherpa-onnx) is reached through `bindgen`, which needs `libclang`. If it's installed somewhere other than `C:\Program Files\LLVM`, set `LIBCLANG_PATH` to its `bin` folder.
 
 ```powershell
 cd apps\desktop
@@ -51,6 +51,8 @@ npm install
 npm run tauri dev      # run from source with hot reload
 npm run tauri build    # installer in ..\..\target\release\bundle\nsis (and msi)
 ```
+
+Both commands first run `scripts/voice-libs.mjs`, which builds the voice engine (`cargo build -p sherpa-rs-sys`) and creates `target\<profile>\deps` so its libraries are in place before the app is built; a clean build works the first time. You can run it on its own with `node scripts/voice-libs.mjs --release`.
 
 It works the same from Git Bash. Only one copy runs at a time: starting it again brings the open window forward. Closing the window ends every session it started.
 

@@ -215,6 +215,10 @@ Each needs a one-time download the first time you use it. Press **Download** in 
 - Nothing loads until you use it. Kokoro loads with the first sentence it reads (or when a turn starts, if **Read new replies aloud** is on), and Whisper loads while you're still speaking. A model you haven't used for 15 minutes is let go to free the memory. **Settings > Voice** shows **Loaded** while one is in memory.
 - Everything runs on the CPU. Nothing you say or have read leaves your computer.
 
+### Building with voice on Windows
+
+Building agent-rs from source needs **LLVM** for the voice engine (`winget install LLVM.LLVM`; set `LIBCLANG_PATH` if it isn't in `C:\Program Files\LLVM`). `npm run tauri dev` and `npm run tauri build` build the voice engine first and put its libraries where the app build and the installer expect them, so a clean build needs no retries. The installed app doesn't need LLVM.
+
 ### Your own servers instead
 
 If you already run Kokoro-FastAPI and whisper.cpp's `whisper-server`, pick **My own servers** in **Settings > Voice** and put in their addresses. agent-rs only talks to them on this computer (127.0.0.1 or localhost) and refuses an address anywhere else.
