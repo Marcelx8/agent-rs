@@ -8,7 +8,7 @@ The window has three parts:
 - **Middle, the conversation** with the session you picked.
 - **Right, the details panel.** What that session is working on: its to-dos, the files it changed, the tools it used, and for the main session the sessions it started and its shared notes.
 
-Press **Ctrl+/** at any time for the keyboard shortcuts. This guide is also in the repository as `docs/GUIDE.md`.
+Press **Ctrl+/** (**⌘/** on a Mac) at any time for the keyboard shortcuts. On a Mac every shortcut in this guide uses **⌘** where it says Ctrl. This guide is also in the repository as `docs/GUIDE.md`.
 
 ## The main session
 
@@ -215,7 +215,7 @@ Each needs a one-time download the first time you use it. Press **Download** in 
 | Whisper, many languages | 208 MB | The mic, for `af`, `auto` or any other code |
 
 - The downloads come from the sherpa-onnx releases on GitHub and are checked against a fingerprint built into agent-rs before they're used, so a changed or broken file is thrown away.
-- They're kept in `%LOCALAPPDATA%\dev.marcel.agent-rs\voice-models`. The bin icon next to a model deletes it.
+- They're kept in `%LOCALAPPDATA%\dev.marcel.agent-rs\voice-models` (on a Mac, `~/Library/Application Support/dev.marcel.agent-rs/voice-models`). The bin icon next to a model deletes it.
 - Nothing loads until you use it. Kokoro loads with the first sentence it reads (or when a turn starts, if **Read new replies aloud** is on), and Whisper loads while you're still speaking. A model you haven't used for 15 minutes is let go to free the memory. **Settings > Voice** shows **Loaded** while one is in memory.
 - Everything runs on the CPU. Nothing you say or have read leaves your computer.
 
@@ -248,6 +248,7 @@ whisper-server -m models/ggml-base.en.bin --host 127.0.0.1 --port 8081
 - **Language you speak** in Settings is a code such as `en` or `af`, or `auto`. `en` uses the English model, which is more accurate for English; anything else uses the one that knows many languages. With your own server, a `.en` model only knows English.
 - Whisper works on 30 seconds at a time, so a longer recording is cut at the quietest moment before each 30 seconds and typed out in one go.
 - The first time, Windows may ask whether agent-rs can use the mic. If it's blocked, allow it in **Settings > Privacy & security > Microphone** and try again.
+- On a Mac, macOS asks once whether agent-rs can use the microphone. If you said no, turn agent-rs on in **System Settings > Privacy & Security > Microphone** and restart the app.
 
 ## Reactions and feedback
 
@@ -296,6 +297,45 @@ What carries across sessions: the preferences it keeps (above), the main session
 Long sessions open with their newest part; scroll up and earlier messages load in place. Only the last 3,000 log lines are read when a session opens, and they're read from the end of the file, so a session that ran for days opens as fast as a new one. The terminal and the larger dialogs load the first time you open them.
 
 If something feels slow, start the app with `AGENTRS_PERF=1` set (in PowerShell: `$env:AGENTRS_PERF=1; npm run tauri dev`) and it prints timings for start-up, opening a session and each new message.
+
+## On a Mac
+
+agent-rs runs on Macs with Apple silicon (M1 and later), with the same sessions, main session, previews and built-in voice (Kokoro and Whisper) as on Windows.
+
+### Getting it
+
+Either download the app that GitHub builds, or build it yourself.
+
+- **Download:** on the repository's **Actions** tab, open the latest **Desktop app** run and download **agent-rs-macos-arm64** (you need to be signed in to GitHub). It holds `agent-rs-macos-arm64.app.zip` and a `.dmg`. Unzip it or open the `.dmg`, and drag **agent-rs** to Applications.
+- **Build it:** you need the Xcode command-line tools (`xcode-select --install`), Rust (`curl https://sh.rustup.rs -sSf | sh`) and Node 20 or later (`brew install node`). Then:
+
+```sh
+git clone https://github.com/Marcelx8/agent-rs.git
+cd agent-rs/apps/desktop
+npm install
+npm run tauri dev                          # run from source
+npm run tauri build -- --bundles app,dmg   # app in ../../target/release/bundle/macos
+```
+
+LLVM isn't needed on a Mac: the command-line tools already include what the voice engine's build uses.
+
+### Opening it the first time
+
+The app isn't signed with an Apple developer ID, so macOS stops it the first time with "agent-rs can't be opened" or "Apple could not verify". To open it:
+
+1. Try to open it once, and close the message.
+2. Open **System Settings > Privacy & Security**, scroll down to the line about agent-rs and click **Open Anyway**, then confirm.
+
+Or, in Terminal: `xattr -dr com.apple.quarantine /Applications/agent-rs.app`. You only do this once. An app you built yourself on the same Mac opens straight away.
+
+### What's different on a Mac
+
+- **Shortcuts use ⌘**: ⌘M main session, ⌘T and ⌘N new sessions, ⌘1 to ⌘9 switch, ⌘B and ⌘I panels, ⌘/ shortcuts, ⌘Enter sends. Ctrl keeps its usual text-editing meaning in the message box. Window > Minimize has no shortcut, so ⌘M can open the main session.
+- **Finding the agents:** agent-rs reads the PATH your login shell sets (zsh by default), and also looks in the usual install folders (Homebrew, `~/.local/bin`, `~/.claude/local`, npm, bun, volta). If an agent still isn't found, open its row in **Agents** and give its full path (`which claude` in Terminal shows it).
+- **Quitting** (⌘Q or closing the window) ends every session and anything those sessions started.
+- **Microphone:** macOS asks once, the first time you click the mic. If you said no, turn agent-rs on in **System Settings > Privacy & Security > Microphone** and restart the app.
+- **Your data** lives in `~/Library/Application Support/dev.marcel.agent-rs`. Use FileVault for disk encryption.
+- WSL is Windows only, so there's no "where sessions run" choice.
 
 ## Settings
 

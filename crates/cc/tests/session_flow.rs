@@ -133,3 +133,62 @@ async fn missing_program_is_a_spawn_error() {
         Err(agent_cc::SessionError::Spawn { .. })
     ));
 }
+
+/// Ending a session also ends what it started (macOS, Linux).
+#[cfg(unix)]
+#[tokio::test]
+async fn kill_ends_what_the_session_started() {
+    let marker = std::env::temp_dir().join(format!("agentrs-grandchild-{}", std::process::id()));
+    let _ = std::fs::remove_file(&marker);
+    let launch = Launch {
+        program: "/bin/sh".into(),
+        args: vec![
+            "-c".into(),
+            format!(
+                "sleep 300 & echo $! > '{}'; exec sleep 300",
+                marker.display()
+            ),
+        ],
+        cwd: None,
+        env: Vec::new(),
+    };
+    let (session, mut rx) = ChatSession::spawn(&launch).unwrap();
+    let mut pid = None;
+    for _ in 0..100 {
+        if let Some(p) = std::fs::read_to_string(&marker)
+            .ok()
+            .and_then(|s| s.trim().parse::<i32>().ok())
+        {
+            pid = Some(p);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let pid = pid.expect("the session started its child");
+    assert!(running(pid));
+    session.kill().await;
+    while let Some(ev) = rx.recv().await {
+        if matches!(ev, SessionEvent::Exited { .. }) {
+            break;
+        }
+    }
+    let mut gone = false;
+    for _ in 0..100 {
+        if !running(pid) {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let _ = std::fs::remove_file(&marker);
+    assert!(gone, "the session's own child kept running");
+}
+
+#[cfg(unix)]
+fn running(p: i32) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", &p.to_string()])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}

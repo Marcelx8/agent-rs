@@ -645,8 +645,65 @@ fn perf_mark(label: String, detail: Option<String>) -> bool {
     true
 }
 
+/// The Mac menu bar: Tauri's default one, less Window > Minimize, whose
+/// Cmd+M would swallow the app's own Cmd+M (open the main session). The Edit
+/// menu stays, since it's what makes Cmd+C, Cmd+V and Cmd+Z work in text boxes.
+#[cfg(target_os = "macos")]
+fn mac_menu<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
+    use tauri::menu::{Menu, PredefinedMenuItem as Item, Submenu};
+    let name = app.package_info().name.clone();
+    Menu::with_items(
+        app,
+        &[
+            &Submenu::with_items(
+                app,
+                &name,
+                true,
+                &[
+                    &Item::about(app, None, None)?,
+                    &Item::separator(app)?,
+                    &Item::services(app, None)?,
+                    &Item::separator(app)?,
+                    &Item::hide(app, None)?,
+                    &Item::hide_others(app, None)?,
+                    &Item::show_all(app, None)?,
+                    &Item::separator(app)?,
+                    &Item::quit(app, None)?,
+                ],
+            )?,
+            &Submenu::with_items(
+                app,
+                "Edit",
+                true,
+                &[
+                    &Item::undo(app, None)?,
+                    &Item::redo(app, None)?,
+                    &Item::separator(app)?,
+                    &Item::cut(app, None)?,
+                    &Item::copy(app, None)?,
+                    &Item::paste(app, None)?,
+                    &Item::select_all(app, None)?,
+                ],
+            )?,
+            &Submenu::with_items(app, "View", true, &[&Item::fullscreen(app, None)?])?,
+            &Submenu::with_items(
+                app,
+                "Window",
+                true,
+                &[
+                    &Item::maximize(app, None)?,
+                    &Item::separator(app)?,
+                    &Item::close_window(app, None)?,
+                ],
+            )?,
+        ],
+    )
+}
+
 pub fn run() {
     STARTED.get_or_init(std::time::Instant::now);
+    // macOS: read the shell's PATH now, so the CLIs are found when needed.
+    agent_cc::path::warm();
     let mut builder = tauri::Builder::default();
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
     {
@@ -659,6 +716,10 @@ pub fn run() {
                 let _ = w.set_focus();
             }
         }));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.menu(mac_menu);
     }
     let app = builder
         .plugin(tauri_plugin_dialog::init())
@@ -788,6 +849,8 @@ pub fn run() {
             for (_, mut p) in core.ptys.lock().unwrap().drain() {
                 let _ = p.killer.kill();
             }
+            // On macOS and Linux, whatever the sessions started goes too.
+            agent_cc::job::end_all();
         }
     });
 }

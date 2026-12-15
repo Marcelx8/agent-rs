@@ -11,6 +11,14 @@ const WINDOWS_LIBS: [&str; 5] = [
     "cargs.dll",
 ];
 
+/// sherpa-onnx's macOS libraries, which the .app bundle carries in
+/// Contents/Frameworks (see tauri.macos.conf.json).
+const MAC_LIBS: [&str; 3] = [
+    "libsherpa-onnx-c-api.dylib",
+    "libsherpa-onnx-cxx-api.dylib",
+    "libonnxruntime.1.17.1.dylib",
+];
+
 fn main() {
     // Stamp the git commit into the app so a stale build is easy to spot.
     let id = Command::new("git")
@@ -30,21 +38,30 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
         println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
     }
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        gather_windows_libs();
+    match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("windows") => gather_libs(&WINDOWS_LIBS),
+        Ok("macos") => {
+            // Next to the binary while developing, in Contents/Frameworks
+            // inside the .app.
+            println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path");
+            println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/../Frameworks");
+            gather_libs(&MAC_LIBS);
+        }
+        _ => {}
     }
     tauri_build::build()
 }
 
-/// The installer bundles sherpa-onnx's DLLs from `voice-libs/` (see
-/// tauri.windows.conf.json). sherpa-rs-sys's own build puts them next to the
-/// binary, or in its download cache; copy them from there.
-fn gather_windows_libs() {
+/// The installer bundles sherpa-onnx's libraries from `voice-libs/` (see
+/// tauri.windows.conf.json and tauri.macos.conf.json). sherpa-rs-sys's own
+/// build puts them next to the binary, or in its download cache; copy them
+/// from there. fs::copy follows symlinks, so the real file is copied.
+fn gather_libs(names: &[&str]) {
     let out = PathBuf::from("voice-libs");
     let _ = fs::create_dir_all(&out);
     let profile_dir = profile_dir();
     let cache = sherpa_cache();
-    for name in WINDOWS_LIBS {
+    for &name in names {
         let dst = out.join(name);
         let from = profile_dir
             .as_ref()
@@ -75,10 +92,19 @@ fn profile_dir() -> Option<PathBuf> {
 
 /// Every `lib` folder of the sherpa-onnx downloads cached for this target.
 fn sherpa_cache() -> Vec<PathBuf> {
+    let mac = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos");
     let base = std::env::var("LOCALAPPDATA")
         .map(PathBuf::from)
         .or_else(|_| std::env::var("XDG_CACHE_HOME").map(PathBuf::from))
-        .or_else(|_| std::env::var("HOME").map(|h| Path::new(&h).join(".cache")));
+        .or_else(|_| {
+            std::env::var("HOME").map(|h| {
+                if mac {
+                    Path::new(&h).join("Library/Caches")
+                } else {
+                    Path::new(&h).join(".cache")
+                }
+            })
+        });
     let (Ok(base), Ok(target)) = (base, std::env::var("TARGET")) else {
         return Vec::new();
     };

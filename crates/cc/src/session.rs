@@ -98,6 +98,7 @@ impl ChatSession {
             }
             cmd.env("WSLENV", wslenv);
         }
+        crate::job::prepare(&mut cmd);
         #[cfg(windows)]
         {
             // No console window flashing up for each session.
@@ -167,10 +168,17 @@ impl ChatSession {
             let code = tokio::select! {
                 status = child.wait() => status.ok().and_then(|s| s.code()),
                 _ = kill_rx => {
+                    if let Some(pid) = pid {
+                        crate::job::end(pid);
+                    }
                     let _ = child.kill().await;
                     None
                 }
             };
+            // Anything it left running (tools, MCP servers) goes with it.
+            if let Some(pid) = pid {
+                crate::job::end(pid);
+            }
             let _ = reader.await;
             let _ = err_reader.await;
             let _ = events_tx.send(SessionEvent::Exited { code });

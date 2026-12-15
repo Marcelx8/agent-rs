@@ -23,6 +23,7 @@ import { ActivityButton } from "./Activity";
 import { ConnectionsButton } from "./Connections";
 import { Resizer, useStoredWidth } from "./Panels";
 import { IconButton, Lamp } from "./ui";
+import { MOD, shortcut } from "../platform";
 
 interface Props {
   onNew: () => void;
@@ -37,7 +38,7 @@ function useLanes() {
   const tasks = useApp((s) => s.tasks);
   const live = useApp((s) => s.live);
   return useMemo(() => {
-    // Lanes keep their place; Ctrl+1..9 follow this order.
+    // Lanes keep their place; Ctrl+1..9 (Cmd on a Mac) follow this order.
     const all = Object.values(tasks).sort((a, b) => a.createdAt - b.createdAt);
     const main = all.find((t) => t.role === "main" && !t.archived);
     const active = all.filter((t) => !t.archived && t.role !== "main");
@@ -102,7 +103,7 @@ function Full({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain }: Pro
 
       <div className="flex items-center gap-1 pl-4 pr-2 pb-1">
         <h2 className="flex-1 text-[12px] font-medium text-muted">Sessions</h2>
-        <IconButton label="New session (Ctrl+N). Ctrl+T opens one in your last folder straight away." onClick={onNew}>
+        <IconButton label={`New session (${shortcut("N")}). ${shortcut("T")} opens one in your last folder straight away.`} onClick={onNew}>
           <Plus />
         </IconButton>
       </div>
@@ -167,7 +168,7 @@ function Full({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain }: Pro
         <IconButton label="Guide" onClick={onGuide}>
           <BookOpen />
         </IconButton>
-        <IconButton label="Keyboard shortcuts (Ctrl+/)" onClick={onShortcuts}>
+        <IconButton label={`Keyboard shortcuts (${shortcut("/")})`} onClick={onShortcuts}>
           <Keyboard />
         </IconButton>
         <IconButton label="Settings" onClick={onSettings}>
@@ -198,7 +199,7 @@ function MainCard({ main, onMain }: { main?: Task; onMain: () => void }) {
     <button
       type="button"
       onClick={() => (main ? selectTask(main.id) : onMain())}
-      title="Main session (Ctrl+M)"
+      title={`Main session (${shortcut("M")})`}
       className={`w-full text-left rounded-xl px-3 py-2.5 flex gap-3 items-center border transition-colors ${
         isSel ? "border-accent/70 bg-accent/12" : "border-accent/30 bg-accent/6 hover:bg-accent/10 hover:border-accent/50"
       }`}
@@ -214,7 +215,7 @@ function MainCard({ main, onMain }: { main?: Task; onMain: () => void }) {
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5">
           <span className="font-medium">Main session</span>
-          <kbd className="!text-[10.5px] ml-auto">Ctrl M</kbd>
+          <kbd className="!text-[10.5px] ml-auto">{MOD} M</kbd>
         </span>
         <span className="block text-[12px] text-muted truncate">
           {!main
@@ -242,7 +243,7 @@ function SessionItem({ t, i, selected, fromMain }: { t: Task; i: number; selecte
       onClick={() => selectTask(t.id)}
       style={scVar(t)}
       className={`relative w-full text-left rounded-xl pl-3.5 pr-2.5 py-2 mb-0.5 flex gap-2.5 items-start ${selected ? "bg-raised" : "hover:bg-raised/60"}`}
-      title={i < 9 ? `Ctrl+${i + 1}` : undefined}
+      title={i < 9 ? shortcut(String(i + 1)) : undefined}
     >
       {/* The session's colour, as on its chat bubbles. */}
       <span className={`swatch absolute left-1 top-2 bottom-2 w-[3px] rounded-full ${selected ? "" : "opacity-70"}`} />
@@ -290,7 +291,7 @@ function Strip({ onNew, onSettings, onAgents, onGuide, onMain }: Props) {
       <button
         type="button"
         onClick={() => (main ? selectTask(main.id) : onMain())}
-        title="Main session (Ctrl+M)"
+        title={`Main session (${shortcut("M")})`}
         aria-label="Main session"
         className={`relative grid place-items-center size-9 rounded-[10px] text-accent ${
           main && selected === main.id ? "bg-accent/22 ring-1 ring-accent/70" : "bg-accent/12 hover:bg-accent/20"
@@ -326,7 +327,7 @@ function Strip({ onNew, onSettings, onAgents, onGuide, onMain }: Props) {
             </span>
           </button>
         ))}
-        <IconButton label="New session (Ctrl+N)" onClick={onNew}>
+        <IconButton label={`New session (${shortcut("N")})`} onClick={onNew}>
           <Plus />
         </IconButton>
       </nav>

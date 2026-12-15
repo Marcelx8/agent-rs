@@ -8,6 +8,7 @@ import { folderName, LEVELS } from "../format";
 import { AgentMark } from "./AgentMark";
 import { ModelPicker } from "./ModelPicker";
 import { Button, Dialog, Field, inputClass } from "./ui";
+import { isMac } from "../platform";
 
 export function NewTask({ onClose, onAgents }: { onClose: () => void; onAgents: () => void }) {
   const settings = useApp((s) => s.settings);
@@ -139,7 +140,7 @@ export function NewTask({ onClose, onAgents }: { onClose: () => void; onAgents: 
 
       <Field label="Folder" hint={backend.kind === "wsl" ? "A Linux path like /home/you/project." : undefined}>
         <div className="flex gap-2">
-          <input className={inputClass} value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="C:\code\my-project" />
+          <input className={inputClass} value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder={isMac ? "/Users/you/code/my-project" : "C:\\code\\my-project"} />
           <Button onClick={pick}>
             <FolderOpen />
             Browse

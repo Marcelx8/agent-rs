@@ -1,0 +1,105 @@
+name: Desktop app
+
+# Builds agent-rs for macOS (an unsigned .app and .dmg to download) and runs
+# the checks on Windows and macOS.
+on:
+  push:
+    branches: [main, feat/desktop-cc]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  macos:
+    name: macOS (Apple Silicon)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Install the app's packages
+        working-directory: apps/desktop
+        run: npm ci
+      - name: Build the front end
+        working-directory: apps/desktop
+        run: npm run build
+      - name: Fetch the voice engine's libraries
+        run: node apps/desktop/scripts/voice-libs.mjs
+      - name: Tests
+        run: cargo test --workspace
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Build the .app and .dmg
+        working-directory: apps/desktop
+        run: npx tauri build --bundles app,dmg --ci
+      - name: Check the bundle carries the voice libraries
+        run: |
+          app="target/release/bundle/macos/agent-rs.app"
+          ls -l "$app/Contents/Frameworks"
+          for f in libsherpa-onnx-c-api.dylib libsherpa-onnx-cxx-api.dylib libonnxruntime.1.17.1.dylib; do
+            test -f "$app/Contents/Frameworks/$f" || { echo "missing $f"; exit 1; }
+          done
+          otool -L "$app/Contents/MacOS/agent-desktop" || otool -L "$app"/Contents/MacOS/*
+          otool -l "$app"/Contents/MacOS/* | grep -A2 LC_RPATH
+          /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "$app/Contents/Info.plist"
+          codesign -dv "$app" 2>&1 | head -5
+      - name: Start the app briefly
+        run: |
+          app="target/release/bundle/macos/agent-rs.app"
+          bin=$(ls "$app"/Contents/MacOS/* | head -1)
+          "$bin" > launch.log 2>&1 &
+          pid=$!
+          sleep 15
+          if kill -0 $pid 2>/dev/null; then echo "still running after 15 s"; kill $pid; else echo "exited early"; cat launch.log; exit 1; fi
+          cat launch.log
+      - name: Zip the .app
+        run: ditto -c -k --keepParent target/release/bundle/macos/agent-rs.app agent-rs-macos-arm64.app.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agent-rs-macos-arm64
+          path: |
+            agent-rs-macos-arm64.app.zip
+            target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+  windows:
+    name: Windows checks
+    runs-on: windows-latest
+    env:
+      # bindgen (for the voice engine) needs libclang; the runner has LLVM here.
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Install the app's packages and build the front end
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run build
+      - name: Fetch the voice engine's libraries
+        run: node apps/desktop/scripts/voice-libs.mjs
+      - name: Tests
+        run: cargo test --workspace
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings

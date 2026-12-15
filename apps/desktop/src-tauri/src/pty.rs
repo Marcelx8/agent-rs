@@ -91,6 +91,9 @@ fn spawn(
     for k in agent_cc::env::removals(agent) {
         cmd.env_remove(k);
     }
+    if let Some(p) = agent_cc::path::search_path() {
+        cmd.env("PATH", p);
+    }
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     let mut child = pair

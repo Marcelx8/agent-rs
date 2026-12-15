@@ -99,10 +99,14 @@ pub fn token_vars_present() -> Vec<String> {
         .collect()
 }
 
-/// Remove the variables from a tokio command.
+/// Remove the variables from a tokio command, and give it the PATH the
+/// CLIs are found on (see [`crate::path`]).
 pub fn apply(cmd: &mut tokio::process::Command, agent: Agent) {
     for k in removals(agent) {
         cmd.env_remove(k);
+    }
+    if let Some(p) = crate::path::search_path() {
+        cmd.env("PATH", p);
     }
 }
 

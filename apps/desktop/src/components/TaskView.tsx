@@ -25,6 +25,7 @@ import { Composer } from "./Composer";
 import { ModelPicker } from "./ModelPicker";
 import { Transcript } from "./Transcript";
 import { Button, IconButton, inputClass, Lamp } from "./ui";
+import { shortcut } from "../platform";
 
 // The terminal (and xterm) loads only when a terminal session opens.
 const TerminalPane = lazy(() => import("./TerminalPane").then((m) => ({ default: m.TerminalPane })));
@@ -216,7 +217,7 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
 function ContextToggle() {
   const open = useApp((s) => s.contextOpen);
   return (
-    <IconButton label={open ? "Hide the details panel (Ctrl+I)" : "Show the details panel (Ctrl+I)"} onClick={() => toggleContext()} aria-pressed={open}>
+    <IconButton label={`${open ? "Hide" : "Show"} the details panel (${shortcut("I")})`} onClick={() => toggleContext()} aria-pressed={open}>
       <PanelRight />
     </IconButton>
   );

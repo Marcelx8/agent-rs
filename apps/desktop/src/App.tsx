@@ -9,6 +9,7 @@ import { Button, Dialog } from "./components/ui";
 import { AGENTS, api } from "./api";
 import { AGENT_INFO, statusLine } from "./agents";
 import { Keyboard, Network, Plus } from "lucide-react";
+import { MOD, hasMod, shortcut } from "./platform";
 
 // Loaded the first time they open, to keep start-up light.
 const SettingsDialog = lazy(() => import("./components/SettingsDialog").then((m) => ({ default: m.SettingsDialog })));
@@ -19,16 +20,16 @@ const GuideDialog = lazy(() => import("./components/GuideDialog").then((m) => ({
 type DialogName = "new" | "settings" | "agents" | "shortcuts" | "guide";
 
 const SHORTCUTS: [string[], string][] = [
-  [["Ctrl", "M"], "Open the main session"],
-  [["Ctrl", "T"], "New session in the folder you used last"],
-  [["Ctrl", "N"], "New session, choosing folder and agent"],
-  [["Ctrl", "1"], "Switch to a session by its place in the list, 1 to 9"],
-  [["Ctrl", "B"], "Show or hide the session list"],
-  [["Ctrl", "I"], "Show or hide the details panel"],
-  [["Enter"], "Send, or Ctrl+Enter if you changed it in Settings"],
+  [[MOD, "M"], "Open the main session"],
+  [[MOD, "T"], "New session in the folder you used last"],
+  [[MOD, "N"], "New session, choosing folder and agent"],
+  [[MOD, "1"], "Switch to a session by its place in the list, 1 to 9"],
+  [[MOD, "B"], "Show or hide the session list"],
+  [[MOD, "I"], "Show or hide the details panel"],
+  [["Enter"], `Send, or ${shortcut("Enter")} if you changed it in Settings`],
   [["/"], "Commands and skills, at the start of a message"],
   [["Esc"], "Close a dialog or menu"],
-  [["Ctrl", "/"], "Show these shortcuts"],
+  [[MOD, "/"], "Show these shortcuts"],
 ];
 
 function useTheme(pref: string | undefined): string {
@@ -80,7 +81,7 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
+      if (!hasMod(e)) return;
       if (e.key.toLowerCase() === "t") {
         e.preventDefault();
         void quickSession();

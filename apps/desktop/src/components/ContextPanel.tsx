@@ -10,6 +10,7 @@ import { shortPath, toolTitle } from "../format";
 import { Resizer, useStoredWidth } from "./Panels";
 import { Md } from "./Rich";
 import { IconButton, Lamp } from "./ui";
+import { shortcut } from "../platform";
 
 const EMPTY: never[] = [];
 type Block = Record<string, any>;
@@ -63,7 +64,7 @@ export function ContextPanel({ task }: { task: Task }) {
       <aside style={{ width }} className="shrink-0 flex flex-col bg-panel border-l border-line min-h-0" aria-label="Session details">
         <div className="flex items-center gap-2 px-4 h-[53px] border-b border-line shrink-0">
           <p className="font-medium flex-1">Details</p>
-          <IconButton label="Hide the details panel (Ctrl+I)" onClick={() => toggleContext(false)}>
+          <IconButton label={`Hide the details panel (${shortcut("I")})`} onClick={() => toggleContext(false)}>
             <PanelRightClose />
           </IconButton>
         </div>

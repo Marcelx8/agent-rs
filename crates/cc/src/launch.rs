@@ -170,7 +170,7 @@ pub fn base(
         Backend::Native => {
             let program = match &paths.native_program {
                 Some(p) => p.clone(),
-                None => which::which(agent.command())
+                None => crate::path::which(agent.command())
                     .map_err(|e| LaunchError::NotFound(agent.command(), e.to_string()))?,
             };
             let (program, args) = unwrap_script_shim(agent, &program);

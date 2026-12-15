@@ -10,6 +10,7 @@ pub mod agent;
 pub mod env;
 pub mod job;
 pub mod launch;
+pub mod path;
 pub mod protocol;
 pub mod session;
 

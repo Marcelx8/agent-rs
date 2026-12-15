@@ -8,6 +8,7 @@ import { MicButton } from "./MicButton";
 import { ModelOffer } from "./ModelOffer";
 import { needModel } from "../voiceModels";
 import { flushDraft, getDraft, setDraft } from "../drafts";
+import { MOD } from "../platform";
 
 /** Commands agent-rs handles itself; Claude's own versions only work in its terminal screen. */
 const LOCAL: (SlashCommand & { local: true })[] = [
@@ -218,7 +219,7 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
                 return;
               }
             }
-            // Ctrl+Enter always sends. Plain Enter sends too unless that's turned off;
+            // Ctrl+Enter (Cmd+Enter on a Mac) always sends. Plain Enter sends too unless that's turned off;
             // Shift+Enter is always a new line. IME composition never sends.
             if (e.key === "Enter" && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey || (withEnter && !e.shiftKey && !e.altKey))) {
               e.preventDefault();
@@ -247,7 +248,7 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
               </>
             ) : (
               <>
-                <kbd>Ctrl</kbd> <kbd>Enter</kbd>
+                <kbd>{MOD}</kbd> <kbd>Enter</kbd>
                 <span className="mx-1">to send{isLocal ? "" : ","}</span>
               </>
             )}

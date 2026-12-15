@@ -7,6 +7,7 @@ import { setSettings, useApp } from "../state";
 import { selectTask } from "../state";
 import { Button, Dialog, Field, IconButton, inputClass, Toggle } from "./ui";
 import { VoiceSection } from "./VoiceSettings";
+import { shortcut } from "../platform";
 
 const STYLES = [
   { value: "brief", label: "Brief", hint: "A few sentences or a short list. No preamble, no recap." },
@@ -88,7 +89,7 @@ export function SettingsDialog({ onClose, onAgents }: { onClose: () => void; onA
           checked={s.sendWithEnter}
           onChange={(v) => setS({ ...s, sendWithEnter: v })}
           label="Send with Enter"
-          hint={s.sendWithEnter ? "Enter sends, Shift+Enter starts a new line. Ctrl+Enter also sends." : "Ctrl+Enter sends, Enter starts a new line."}
+          hint={s.sendWithEnter ? `Enter sends, Shift+Enter starts a new line. ${shortcut("Enter")} also sends.` : `${shortcut("Enter")} sends, Enter starts a new line.`}
         />
       </div>
 

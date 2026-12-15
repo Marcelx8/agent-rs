@@ -678,9 +678,10 @@ fn unpack(archive: &Path, m: &Model, to: &Path, cancel: &AtomicBool) -> Result<(
         };
         let rel_str = rel.to_string_lossy().replace('\\', "/");
         if rel_str.is_empty()
-            || m.skip
-                .iter()
-                .any(|s| rel_str == *s || (s.ends_with('/') && (rel_str.starts_with(s) || rel_str == s[..s.len() - 1])))
+            || m.skip.iter().any(|s| {
+                rel_str == *s
+                    || (s.ends_with('/') && (rel_str.starts_with(s) || rel_str == s[..s.len() - 1]))
+            })
         {
             continue;
         }

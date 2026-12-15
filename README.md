@@ -69,6 +69,19 @@ Shortcuts: Ctrl+N new task, Ctrl+T quick session, Ctrl+M main session, Ctrl+1 to
 
 Tasks, settings and logs live in `%APPDATA%\dev.marcel.agent-rs`.
 
+### Run it on a Mac
+
+Apple silicon Macs. You need the Xcode command-line tools (`xcode-select --install`), Rust, Node 20+ and at least one agent. No LLVM install is needed.
+
+```sh
+cd apps/desktop
+npm install
+npm run tauri dev                          # run from source
+npm run tauri build -- --bundles app,dmg   # app in ../../target/release/bundle/macos
+```
+
+Each push also builds an unsigned `.app` and `.dmg` on GitHub Actions (workflow **Desktop app**, artifact **agent-rs-macos-arm64**). The first time you open a downloaded copy, allow it in **System Settings > Privacy & Security > Open Anyway**. Shortcuts use ⌘ instead of Ctrl. Data lives in `~/Library/Application Support/dev.marcel.agent-rs`. More in `docs/GUIDE.md`, "On a Mac".
+
 ## Quick start (CLI)
 
 ```sh
