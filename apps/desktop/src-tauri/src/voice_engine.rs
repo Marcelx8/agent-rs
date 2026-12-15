@@ -680,7 +680,7 @@ fn unpack(archive: &Path, m: &Model, to: &Path, cancel: &AtomicBool) -> Result<(
         if rel_str.is_empty()
             || m.skip
                 .iter()
-                .any(|s| rel_str == *s || (s.ends_with('/') && rel_str.starts_with(s)))
+                .any(|s| rel_str == *s || (s.ends_with('/') && (rel_str.starts_with(s) || rel_str == s[..s.len() - 1])))
         {
             continue;
         }
