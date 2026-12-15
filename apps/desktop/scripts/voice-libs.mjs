@@ -9,10 +9,10 @@
 //   installer, but cargo is free to run it before sherpa-rs-sys has fetched
 //   them, and the bundler then stops on a missing resource.
 //
-// Usage: node scripts/voice-libs.mjs [--release]
+// Usage: node scripts/voice-libs.mjs [--release] [--force]
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -24,7 +24,18 @@ const targetDir = process.env.CARGO_TARGET_DIR
   ? resolve(process.env.CARGO_TARGET_DIR)
   : resolve(here, "..", "..", "..", "target");
 
-mkdirSync(join(targetDir, profile, "deps"), { recursive: true });
+const deps = join(targetDir, profile, "deps");
+mkdirSync(deps, { recursive: true });
+
+// Only needed when the engine's libraries aren't there yet. Building
+// sherpa-rs-sys on its own resolves some shared build tools (bindgen and its
+// dependencies) with different features than the full app build, so running
+// it every time would make each build recompile them.
+const have = readdirSync(deps).some((f) => /^(lib)?sherpa-onnx-c-api\./.test(f));
+if (have && !process.argv.includes("--force")) {
+  console.log("voice-libs: engine libraries already built");
+  process.exit(0);
+}
 
 const env = { ...process.env };
 if (process.platform === "win32" && !env.LIBCLANG_PATH) {
