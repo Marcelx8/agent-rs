@@ -48,6 +48,8 @@ A session is like a terminal tab: one agent, one folder, one conversation.
 - **Ctrl+N** (or the **+** beside Sessions) lets you choose the folder, the agent and the model.
 - **Ctrl+1** to **Ctrl+9** switch by place in the list.
 
+Anything you've typed and not sent stays with its session: switch away and back, or close the app, and it's still in the box.
+
 Each session gets a colour. Its replies, its row in the list and the line beside its name all use it, so you can tell at a glance who said what. Change it in the details panel. The main session is always blue.
 
 **Chat** sessions are what this guide describes. **Terminal** sessions run the agent's own text interface in a terminal, exactly as it looks in your shell.
@@ -147,7 +149,9 @@ Widths and what's open are remembered between runs.
 
 ## Previews, diagrams and charts
 
-**Mock previews.** When a session writes an HTML or SVG file, its line has a **Preview** button, and so does the file in the details panel. HTML or SVG pasted in a reply gets **Open the preview**. The preview opens in a window inside the app, where you can switch between full, tablet and phone widths, or **Open in browser**. Inside the app scripts don't run; open it in the browser to see it working.
+**Mock previews.** When a session writes an HTML or SVG file, its line has a **Preview** button, and so does the file in the details panel. HTML or SVG pasted in a reply gets **Open the preview**. The preview opens in a window inside the app, where you can switch between full, tablet and phone widths, or **Open in browser**.
+
+Mocks work in the preview much as in a browser: scripts run, and styles, fonts, scripts and pictures load from CDNs (Tailwind, Google Fonts, unpkg and the like, over https) and from files beside the mock in the session's folder (`style.css`, `img/logo.png`, other pages). The page stays walled off from the app: it can't reach the app's page, its storage or its commands, can't open windows, can't send what it sees anywhere (its own requests stay inside the preview), can't reach servers on your computer, and can't read hidden files, data or text files, or anything outside the session's folder. If a mock needs live calls to an outside API, use **Open in browser**.
 
 **Tables** have an expand button that opens them full size.
 
@@ -283,7 +287,7 @@ What carries across sessions: the preferences it keeps (above), the main session
 - **Between sessions:** a session's reply is passed to the main session inside `<session-output>` tags and is treated as information. Reports are cut at 800 characters; the rest is fetched only when the main session asks.
 - **Your data:** the app's folder and its logs are readable only by your user account. Keys and tokens that look like API keys, GitHub or Slack tokens, AWS keys or private keys are replaced with `[hidden]` before a log line is saved. For more, use disk encryption (BitLocker on Windows).
 - **The window:** a strict content policy (no outside scripts, frames or form posts), only the app permissions it needs, and links that try to load inside the window open in your browser instead.
-- **Previews and diagrams:** mocks run in a sandbox with scripts off; diagrams render in strict mode.
+- **Previews and diagrams:** mocks run in a sandboxed frame on their own address, with no access to the app, its storage or its commands; each page is handed out once, to its frame; their own requests can't leave the preview, and they can load only page files (styles, scripts, pictures, fonts, media) from the session's folder, never hidden files. Diagrams render in strict mode.
 - **Voice:** Kokoro and Whisper run inside the app's backend, never in the page. Their models are downloaded only when you press Download, and only used if they match the fingerprint built into agent-rs. With your own servers, only an address on this computer is allowed. Your recording goes to Whisper and nowhere else, and isn't saved.
 - **Local models:** the default address is 127.0.0.1, and the app warns you if the address points at another computer. Start `llama-server` with `--host 127.0.0.1`.
 

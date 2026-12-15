@@ -2,7 +2,7 @@ import { createContext, memo, useContext, useEffect, useState, type ReactNode } 
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, Copy, Eye, Maximize2 } from "lucide-react";
-import { showPreview } from "../state";
+import { getState, showPreview } from "../state";
 import { Chart, parseChart } from "./Chart";
 
 /** Markdown from a session, with diagrams, charts, previews and roomy tables. */
@@ -155,7 +155,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
       {previewable && (
         <button
           type="button"
-          onClick={() => showPreview({ title: lang === "svg" ? "SVG preview" : "Mock preview", html: code })}
+          onClick={() => showPreview({ title: lang === "svg" ? "SVG preview" : "Mock preview", html: code, taskId: getState().selected ?? undefined })}
           className="mt-[-0.3em] mb-2 inline-flex items-center gap-1 text-[12.5px] text-accent hover:underline [&_svg]:size-3.5"
         >
           <Eye />

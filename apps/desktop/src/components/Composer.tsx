@@ -7,6 +7,7 @@ import { Button } from "./ui";
 import { MicButton } from "./MicButton";
 import { ModelOffer } from "./ModelOffer";
 import { needModel } from "../voiceModels";
+import { flushDraft, getDraft, setDraft } from "../drafts";
 
 /** Commands agent-rs handles itself; Claude's own versions only work in its terminal screen. */
 const LOCAL: (SlashCommand & { local: true })[] = [
@@ -18,7 +19,14 @@ const LOCAL: (SlashCommand & { local: true })[] = [
 type Item = SlashCommand & { local?: boolean };
 
 export function Composer({ taskId, state }: { taskId: string; state: LiveState }) {
-  const [text, setText] = useState("");
+  const [text, setTextState] = useState(() => getDraft(taskId));
+  /** The session the box is showing; replies can land after a switch. */
+  const shown = useRef(taskId);
+  shown.current = taskId;
+  const setText = (v: string) => {
+    setTextState(v);
+    setDraft(taskId, v);
+  };
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -34,6 +42,14 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
   const agentLabel = useApp((s) => AGENT_INFO[s.tasks[taskId]?.agent ?? "claude"].label);
   const isLocal = useApp((s) => s.tasks[taskId]?.agent === "local");
   const live = busy || state === "idle";
+
+  useEffect(() => {
+    // Each session keeps its own unsent text, with the cursor at its end.
+    const draft = getDraft(taskId);
+    setTextState(draft);
+    requestAnimationFrame(() => ref.current?.setSelectionRange(draft.length, draft.length));
+    return () => flushDraft(taskId);
+  }, [taskId]);
 
   useEffect(() => {
     ref.current?.focus();
@@ -106,8 +122,14 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
       const v = arg.trim();
       await api.setModel(taskId, v === "default" ? null : v);
     }
-    setText("");
+    clearSent(taskId);
     return true;
+  };
+
+  /** Empty the box for a message that went, even if you've moved on. */
+  const clearSent = (id: string) => {
+    setDraft(id, "");
+    if (shown.current === id) setTextState("");
   };
 
   const send = async () => {
@@ -118,7 +140,7 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
     try {
       if (!(await runLocal(text))) {
         await api.send(taskId, text);
-        setText("");
+        clearSent(taskId);
       }
     } catch (e) {
       setError(String(e));

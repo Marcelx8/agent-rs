@@ -14,16 +14,28 @@ const WIDTHS = [
 
 /** Mocks, diagrams, charts and tables, opened large over the app. */
 export function PreviewModal({ preview }: { preview: Preview }) {
-  const [html, setHtml] = useState<string | null>(preview.html ?? null);
+  const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [width, setWidth] = useState<(typeof WIDTHS)[number]["key"]>("full");
   const page = !!(preview.html || preview.path);
 
   useEffect(() => {
-    if (preview.path && preview.taskId) {
-      api.readTaskFile(preview.taskId, preview.path).then(setHtml, (e) => setError(String(e)));
-    }
-  }, [preview]);
+    // Mocks are served to the frame from their own walled-off address, so
+    // their scripts, CDN styles and fonts, and files beside them all load.
+    if (!page) return;
+    let live = true;
+    setUrl(null);
+    setError(null);
+    api
+      .previewUrl(preview.path ? { taskId: preview.taskId, path: preview.path } : { taskId: preview.taskId, html: preview.html })
+      .then(
+        (u) => live && setUrl(u),
+        (e) => live && setError(String(e)),
+      );
+    return () => {
+      live = false;
+    };
+  }, [preview, page]);
 
   useEffect(() => {
     const f = (e: KeyboardEvent) => e.key === "Escape" && showPreview(null);
@@ -34,7 +46,7 @@ export function PreviewModal({ preview }: { preview: Preview }) {
   const openOutside = async () => {
     setError(null);
     try {
-      await api.openPreview(preview.path ? { taskId: preview.taskId, path: preview.path } : { html: html ?? "" });
+      await api.openPreview(preview.path ? { taskId: preview.taskId, path: preview.path } : { html: preview.html ?? "" });
     } catch (e) {
       setError(String(e));
     }
@@ -60,7 +72,7 @@ export function PreviewModal({ preview }: { preview: Preview }) {
             </div>
           )}
           {page && (
-            <Button small tone="plain" onClick={openOutside} disabled={!html && !preview.path}>
+            <Button small tone="plain" onClick={openOutside}>
               <ExternalLink />
               Open in browser
             </Button>
@@ -72,18 +84,19 @@ export function PreviewModal({ preview }: { preview: Preview }) {
         {error && <p className="px-4 py-2 text-[13px] text-err border-b border-line">{error}</p>}
         <div className="flex-1 min-h-0 overflow-auto bg-base">
           {page ? (
-            html == null ? (
-              !error && <p className="p-6 text-muted">Loading the file</p>
+            url == null ? (
+              !error && <p className="p-6 text-muted">Loading the preview</p>
             ) : (
               <div className="h-full flex flex-col items-center p-4">
-                {/<script\b/i.test(html) && (
-                  <p className="text-[12px] text-muted mb-2">Scripts don't run in this preview. Open it in the browser to try it out.</p>
-                )}
                 <iframe
+                  key={url}
                   title={preview.title}
-                  // No same-origin: the page can't reach the app.
-                  sandbox=""
-                  srcDoc={html}
+                  src={url}
+                  // Scripts and forms run, but with no same-origin the page
+                  // can't reach the app, its storage or its commands, can't
+                  // open windows and can't move the app to another page.
+                  sandbox="allow-scripts allow-forms allow-modals"
+                  referrerPolicy="no-referrer"
                   className="flex-1 w-full rounded-xl border border-line bg-white transition-[max-width] duration-200"
                   style={{ maxWidth: WIDTHS.find((w) => w.key === width)!.w }}
                 />

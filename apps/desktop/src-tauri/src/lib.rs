@@ -7,6 +7,7 @@ mod claude;
 mod conn;
 mod local;
 mod mcp;
+mod preview;
 mod pty;
 mod style;
 mod voice;
@@ -268,6 +269,19 @@ fn set_task_color(
     Ok(())
 }
 
+/// Keep what's typed in a session's message box, so it's still there after
+/// switching sessions or restarting. Saved quietly: nothing else redraws.
+#[tauri::command]
+fn set_draft(core: CoreState<'_>, task_id: String, text: String) -> Result<(), String> {
+    let text: String = text.chars().take(200_000).collect();
+    core.store
+        .lock()
+        .unwrap()
+        .update(&task_id, false, |t| t.draft = text)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// The main session's notes file, if it has one.
 #[tauri::command]
 fn read_notes(core: CoreState<'_>, task_id: String) -> Result<Option<String>, String> {
@@ -301,6 +315,38 @@ fn read_task_file(core: CoreState<'_>, task_id: String, path: String) -> Result<
         return Err("That file is too big to preview.".into());
     }
     std::fs::read_to_string(&full).map_err(|_| "That file isn't text.".into())
+}
+
+/// A URL for the preview window: a file from the session's folder, or
+/// markup from a reply. See `preview.rs` for what the page may do.
+#[tauri::command]
+fn preview_url(
+    core: CoreState<'_>,
+    previews: tauri::State<'_, preview::Previews>,
+    task_id: Option<String>,
+    path: Option<String>,
+    html: Option<String>,
+) -> Result<String, String> {
+    let root = match &task_id {
+        Some(id) => Some(core.task(id)?.cwd),
+        None => None,
+    };
+    match (root, path, html) {
+        (Some(root), Some(path), _) => {
+            let p = std::path::Path::new(&path);
+            let p = if p.is_absolute() {
+                p.to_path_buf()
+            } else {
+                root.join(p)
+            };
+            if !is_previewable(&p) {
+                return Err("Only HTML and SVG files preview here.".into());
+            }
+            previews.add_file(&root, &p)
+        }
+        (root, None, Some(html)) => Ok(previews.add_html(html, root)),
+        _ => Err("Nothing to preview.".into()),
+    }
 }
 
 /// Open a preview in the system browser: a file from the session's folder,
@@ -565,6 +611,11 @@ fn nav_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                     Some("tauri.localhost") | Some("ipc.localhost")
                 )
                 || matches!(url.as_str(), "about:blank" | "about:srcdoc")
+                // The preview frame. Windows reports only the window's own
+                // page here, so this is for macOS and Linux, which report
+                // frames too. Each preview page is handed out once, to its
+                // frame, so the window itself can't be sent to one.
+                || (!cfg!(windows) && url.scheme() == preview::SCHEME)
                 || (cfg!(debug_assertions)
                     && url.host_str() == Some("localhost")
                     && url.port() == Some(1430));
@@ -613,6 +664,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(nav_guard())
+        .manage(preview::Previews::default())
+        .register_uri_scheme_protocol(preview::SCHEME, |ctx, req| {
+            ctx.app_handle().state::<preview::Previews>().serve(&req)
+        })
         .setup(|app| {
             #[cfg(not(windows))]
             {
@@ -668,8 +723,10 @@ pub fn run() {
             save_settings,
             set_task_model,
             set_task_color,
+            set_draft,
             read_notes,
             read_task_file,
+            preview_url,
             open_preview,
             probe_agent,
             agent_statuses,

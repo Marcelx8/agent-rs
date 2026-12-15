@@ -82,6 +82,9 @@ pub struct Task {
     /// Index into the app's session colours.
     #[serde(default)]
     pub color: Option<u8>,
+    /// What was typed in the message box and not sent yet.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub draft: String,
     pub created_at: u64,
     pub updated_at: u64,
 }
@@ -515,6 +518,7 @@ impl Store {
             role: None,
             parent: new.parent,
             color: Some(least_used(&self.tasks)),
+            draft: String::new(),
             created_at: now,
             updated_at: now,
         };

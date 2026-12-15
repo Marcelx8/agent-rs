@@ -244,7 +244,11 @@ Asked for on 2026-12-13: a Rust app that runs several Claude Code tasks side by 
   - Loaded lazily (first use; Whisper warms while the mic records; Kokoro warms when a turn starts with auto-read on) and let go after 15 minutes idle. Voice blends: a copy of `voices.bin` with speaker 0 replaced by the weighted average of the chosen styles, cached (4 kept). Whisper input resampled to 16 kHz and cut at quiet points into pieces under 28 s.
   - Model downloads use reqwest with Windows' own TLS there (SChannel) and rustls with ring elsewhere.
   - Settings: `voice.engine` = `builtin` (default) or `servers` (the round 5 path, unchanged).
-- Next: Marcel's Windows run of the built-in voice.
+- **Round 7, previews and drafts (2026-12-15).** Marcel: "i can view certain html mocks, but some of it doesnt work or even display properly. Also, when i type in the text area, then click on another task and come back, then the text is gone"
+  - Cause: the mock frame was `sandbox=""` + `srcdoc`, so no scripts ran, the frame inherited the app's CSP (no CDN styles, fonts, scripts or remote images) and relative files had no base to resolve against.
+  - Fix (`src-tauri/src/preview.rs`): a `preview` URI scheme (`preview://localhost/<token>/…`, `http://preview.localhost/…` on Windows). `preview_url` mints a 128-bit token per preview (24 kept, in memory). The page is served once; files beside it resolve inside the session's folder (canonicalised, no hidden components, page-asset types only, 20 MB cap). Response CSP allows https and inline/eval for scripts, styles, fonts, images and media; `connect-src` stays on the preview itself; `form-action 'none'`. Frame: `sandbox="allow-scripts allow-forms allow-modals"` (opaque origin, no popups, no top navigation). App CSP `frame-src` adds the preview origin; nav-guard allows it on macOS and Linux, whose navigation hook also sees frames. Tauri treats custom schemes as local for IPC, which is why the page is handed out only once and the frame stays opaque: it has no invoke key and its origin is `null`.
+  - Drafts: `Task.draft` (saved, skipped when empty), `set_draft` saves without an event; `drafts.ts` keeps them in memory, saves after 600 ms of quiet and on switching away; a reply that lands after a switch clears only its own session's draft.
+- Next: Marcel's Windows run of the previews and drafts.
 - **Metric:** Marcel runs his daily agent work from it instead of Warp for a week.
 
 ## Testing

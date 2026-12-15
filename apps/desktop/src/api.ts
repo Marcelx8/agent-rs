@@ -35,6 +35,8 @@ export interface Task {
   parent?: string | null;
   /** Index into the session palette, 0 to 7. */
   color?: number | null;
+  /** Unsent text in the message box. */
+  draft?: string;
 }
 
 export interface Ask {
@@ -281,6 +283,9 @@ export const api = {
   taskCommands: (taskId: string) => invoke<SlashCommand[]>("task_commands", { taskId }),
   openMainSession: () => invoke<Task>("open_main_session"),
   setColor: (taskId: string, color: number) => invoke<void>("set_task_color", { taskId, color }),
+  setDraft: (taskId: string, text: string) => invoke<void>("set_draft", { taskId, text }),
+  previewUrl: (p: { taskId?: string; path?: string; html?: string }) =>
+    invoke<string>("preview_url", { taskId: p.taskId ?? null, path: p.path ?? null, html: p.html ?? null }),
   readNotes: (taskId: string) => invoke<string | null>("read_notes", { taskId }),
   readTaskFile: (taskId: string, path: string) => invoke<string>("read_task_file", { taskId, path }),
   openPreview: (p: { taskId?: string; path?: string; html?: string }) =>
