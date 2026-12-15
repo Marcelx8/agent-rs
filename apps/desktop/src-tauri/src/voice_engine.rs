@@ -44,10 +44,12 @@ const RELEASES: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
 pub const KOKORO: Model = Model {
     id: "kokoro",
     title: "Kokoro voices",
-    url: "tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2",
-    sha256: "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653",
-    bytes: 132_353_410,
-    top: "kokoro-int8-multi-lang-v1_0",
+    // The full-precision model: the int8 one is under half the size but its
+    // quantization adds an audible high-frequency grit to the voice.
+    url: "tts-models/kokoro-multi-lang-v1_0.tar.bz2",
+    sha256: "60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4",
+    bytes: 349_886_476,
+    top: "kokoro-multi-lang-v1_0",
     skip: &["README.md", "dict/generate_user_dict.py"],
 };
 
@@ -238,7 +240,10 @@ impl Engine {
     }
 
     pub fn installed(&self, m: &Model) -> bool {
-        self.model_dir(m).join(".complete").exists()
+        // `.complete` holds the fingerprint of what was unpacked, so a model
+        // that has since moved to a different download counts as missing.
+        fs::read_to_string(self.model_dir(m).join(".complete"))
+            .is_ok_and(|sum| sum.trim() == m.sha256)
     }
 
     pub fn downloading(&self, m: &Model) -> bool {
@@ -298,7 +303,7 @@ impl Engine {
         // sherpa-onnx ends the whole process on a missing file, so check first.
         let data = dir.join("espeak-ng-data");
         for f in [
-            dir.join("model.int8.onnx"),
+            dir.join("model.onnx"),
             dir.join("voices.bin"),
             dir.join("tokens.txt"),
             dir.join("lexicon-us-en.txt"),
@@ -335,7 +340,7 @@ impl Engine {
         };
         let s = |p: PathBuf| p.to_string_lossy().into_owned();
         let tts = KokoroTts::new(KokoroTtsConfig {
-            model: s(dir.join("model.int8.onnx")),
+            model: s(dir.join("model.onnx")),
             voices: s(voices),
             tokens: s(dir.join("tokens.txt")),
             data_dir: s(data),

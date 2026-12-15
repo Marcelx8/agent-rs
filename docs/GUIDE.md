@@ -210,7 +210,7 @@ Each needs a one-time download the first time you use it. Press **Download** in 
 
 | Model | Size | For |
 |---|---|---|
-| Kokoro | 132 MB | Reading replies aloud |
+| Kokoro | 350 MB | Reading replies aloud |
 | Whisper, English | 209 MB | The mic, when the language is `en` |
 | Whisper, many languages | 208 MB | The mic, for `af`, `auto` or any other code |
 
