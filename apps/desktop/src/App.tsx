@@ -1,0 +1,272 @@
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { boot, getState, requestSignIn, selectTask, toggleContext, toggleRail, useApp } from "./state";
+import { Rail } from "./components/Rail";
+import { TaskView } from "./components/TaskView";
+import { NewTask } from "./components/NewTask";
+import { AgentMark } from "./components/AgentMark";
+import { ContextPanel } from "./components/ContextPanel";
+import { Button, Dialog } from "./components/ui";
+import { AGENTS, api } from "./api";
+import { AGENT_INFO, statusLine } from "./agents";
+import { Keyboard, Network, Plus } from "lucide-react";
+import { MOD, hasMod, shortcut } from "./platform";
+
+// Loaded the first time they open, to keep start-up light.
+const SettingsDialog = lazy(() => import("./components/SettingsDialog").then((m) => ({ default: m.SettingsDialog })));
+const AgentsDialog = lazy(() => import("./components/AgentsDialog").then((m) => ({ default: m.AgentsDialog })));
+const PreviewModal = lazy(() => import("./components/PreviewModal").then((m) => ({ default: m.PreviewModal })));
+const GuideDialog = lazy(() => import("./components/GuideDialog").then((m) => ({ default: m.GuideDialog })));
+
+type DialogName = "new" | "settings" | "agents" | "shortcuts" | "guide";
+
+const SHORTCUTS: [string[], string][] = [
+  [[MOD, "M"], "Open the main session"],
+  [[MOD, "T"], "New session in the folder you used last"],
+  [[MOD, "N"], "New session, choosing folder and agent"],
+  [[MOD, "1"], "Switch to a session by its place in the list, 1 to 9"],
+  [[MOD, "B"], "Show or hide the session list"],
+  [[MOD, "I"], "Show or hide the details panel"],
+  [["Enter"], `Send, or ${shortcut("Enter")} if you changed it in Settings`],
+  [["/"], "Commands and skills, at the start of a message"],
+  [["Esc"], "Close a dialog or menu"],
+  [[MOD, "/"], "Show these shortcuts"],
+];
+
+function useTheme(pref: string | undefined): string {
+  const [sys, setSys] = useState(() => (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"));
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-color-scheme: light)");
+    const f = () => setSys(mq.matches ? "light" : "dark");
+    mq.addEventListener("change", f);
+    return () => mq.removeEventListener("change", f);
+  }, []);
+  const theme = !pref || pref === "system" ? sys : pref;
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+  return theme;
+}
+
+export default function App() {
+  const ready = useApp((s) => s.ready);
+  const tasks = useApp((s) => s.tasks);
+  const selected = useApp((s) => s.selected);
+  const pref = useApp((s) => s.settings?.theme);
+  const theme = useTheme(pref);
+  const [dialog, setDialog] = useState<DialogName | null>(null);
+  const statuses = useApp((s) => s.agents);
+  const checking = useApp((s) => s.checkingAgents);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const signIn = useApp((s) => s.signIn);
+  const [quickError, setQuickError] = useState<string | null>(null);
+
+  // "Sign in again" anywhere opens the Agents dialog on Claude's sign-in.
+  useEffect(() => {
+    if (signIn) setDialog("agents");
+  }, [signIn]);
+
+  useEffect(() => {
+    boot().catch((e) => setBootError(String(e)));
+    // A damaged settings or session file was set aside on start: say so once.
+    api
+      .appInfo()
+      .then((i) => i.recovered?.length && setQuickError(i.recovered.join(" ")))
+      .catch(() => {});
+  }, []);
+
+  const order = useMemo(
+    () => Object.values(tasks).filter((t) => !t.archived).sort((a, b) => a.createdAt - b.createdAt).map((t) => t.id),
+    [tasks],
+  );
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!hasMod(e)) return;
+      if (e.key.toLowerCase() === "t") {
+        e.preventDefault();
+        void quickSession();
+      } else if (e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        void openMain();
+      } else if (e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        setDialog("new");
+      } else if (e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        toggleRail();
+      } else if (e.key.toLowerCase() === "i") {
+        e.preventDefault();
+        toggleContext();
+      } else if (e.key === "/") {
+        e.preventDefault();
+        setDialog((d) => (d === "shortcuts" ? null : "shortcuts"));
+      } else if (/^[1-9]$/.test(e.key)) {
+        const id = order[Number(e.key) - 1];
+        if (id) {
+          e.preventDefault();
+          selectTask(id);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [order]);
+
+  /** Like a new terminal tab: a Claude chat in the last folder, no questions. */
+  async function quickSession() {
+    const st = getState();
+    const recent = Object.values(st.tasks)
+      .filter((t) => !t.archived && t.role !== "main" && t.backend.kind === (st.settings?.defaultBackend.kind ?? "native"))
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (!recent || !st.settings) {
+      setDialog("new");
+      return;
+    }
+    setQuickError(null);
+    const agent = st.settings.localOnly ? "local" : "claude";
+    try {
+      const t = await api.createTask({
+        name: "",
+        cwd: recent.cwd,
+        agent,
+        mode: "chat",
+        backend: recent.backend,
+        model: st.settings.agents[agent]?.defaultModel ?? null,
+        level: st.settings.defaultLevel,
+      });
+      await selectTask(t.id);
+    } catch (e) {
+      setQuickError(String(e));
+    }
+  }
+
+  async function openMain() {
+    try {
+      const t = await api.openMainSession();
+      await selectTask(t.id);
+    } catch (e) {
+      setQuickError(String(e));
+    }
+  }
+
+  const task = selected ? tasks[selected] : undefined;
+  const contextOpen = useApp((s) => s.contextOpen);
+  const preview = useApp((s) => s.preview);
+
+  if (bootError) return <p className="p-6 text-err">agent-rs couldn't start: {bootError}</p>;
+  if (!ready) return null;
+
+  return (
+    <div className="h-full flex">
+      <Rail
+        onNew={() => setDialog("new")}
+        onSettings={() => setDialog("settings")}
+        onAgents={() => setDialog("agents")}
+        onShortcuts={() => setDialog("shortcuts")}
+        onGuide={() => setDialog("guide")}
+        onMain={openMain}
+      />
+      {task ? (
+        <>
+          <TaskView key={task.id} task={task} themeKey={theme} />
+          {contextOpen && <ContextPanel task={task} />}
+        </>
+      ) : (
+        <main className="flex-1 grid place-items-center px-8">
+          <div className="max-w-[520px] w-full">
+            <h1 className="text-[22px] font-semibold tracking-tight mb-2">Start with the main session</h1>
+            <p className="text-muted mb-6">
+              Tell the main session what you're working on. It opens a session per piece of work, each in its own folder on
+              your own login, and keeps track of them. Anything that wants your approval shows up under Needs you.
+            </p>
+            <div className="grid grid-cols-4 gap-2 mb-6">
+              {AGENTS.map((a) => {
+                const st = statuses[a];
+                return (
+                  <button
+                    key={a}
+                    type="button"
+                    onClick={() => (st?.state === "rejected" ? requestSignIn(a) : setDialog("agents"))}
+                    className="text-left rounded-lg border border-line bg-panel px-3 py-3 hover:border-muted transition-colors"
+                  >
+                    <AgentMark agent={a} size={34} off={st?.state === "missing"} />
+                    <span className="block font-medium mt-2.5 leading-tight">{AGENT_INFO[a].label}</span>
+                    <span
+                      className={`block text-[12px] truncate ${
+                        st?.state === "signed_in"
+                          ? "text-run"
+                          : st?.state === "missing" || st?.state === "rejected"
+                            ? "text-err"
+                            : "text-muted"
+                      }`}
+                    >
+                      {statusLine(st, checking)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex items-center gap-3">
+              <Button tone="primary" onClick={openMain}>
+                <Network />
+                Open the main session
+              </Button>
+              <Button tone="plain" onClick={() => setDialog("new")}>
+                <Plus />
+                New session
+              </Button>
+              <Button tone="quiet" onClick={() => setDialog("shortcuts")}>
+                <Keyboard />
+                Shortcuts
+              </Button>
+            </div>
+          </div>
+        </main>
+      )}
+      {dialog === "new" && <NewTask onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} />}
+      <Suspense fallback={null}>
+        {dialog === "settings" && <SettingsDialog onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} />}
+        {dialog === "agents" && (
+          <AgentsDialog
+            onClose={() => {
+              setDialog(null);
+              requestSignIn(null);
+            }}
+            themeKey={theme}
+            focus={signIn ?? undefined}
+            signIn={signIn ?? undefined}
+          />
+        )}
+        {dialog === "guide" && <GuideDialog onClose={() => setDialog(null)} />}
+        {preview && <PreviewModal preview={preview} />}
+      </Suspense>
+      {quickError && (
+        <div role="alert" className="fixed bottom-4 right-4 max-w-[420px] rounded-md border border-err/40 bg-panel px-3 py-2 text-[13px] text-err shadow-lg">
+          {quickError}
+          <button type="button" className="ml-3 text-muted hover:text-text" onClick={() => setQuickError(null)}>
+            Close
+          </button>
+        </div>
+      )}
+      {dialog === "shortcuts" && (
+        <Dialog title="Keyboard shortcuts" icon={<Keyboard />} onClose={() => setDialog(null)}>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-2.5 items-center">
+            {SHORTCUTS.map(([keys, what]) => (
+              <div key={what} className="contents">
+                <dt className="flex gap-1">
+                  {keys.map((k) => (
+                    <kbd key={k}>{k}</kbd>
+                  ))}
+                </dt>
+                <dd className="text-[13px]">{what}</dd>
+              </div>
+            ))}
+          </dl>
+        </Dialog>
+      )}
+    </div>
+  );
+}
+
+// For debugging in the webview console.
+(window as any).__agentState = getState;

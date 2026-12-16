@@ -1,0 +1,346 @@
+# agent-rs guide
+
+agent-rs runs several AI coding sessions side by side, each in its own folder, on your own logins. One of them, the **main session**, is the one you talk to most: it starts the others, sends them briefs, follows their progress and tells you what matters.
+
+The window has three parts:
+
+- **Left, the session list.** The main session sits at the top, then anything that needs your approval, then every session with its colour.
+- **Middle, the conversation** with the session you picked.
+- **Right, the details panel.** What that session is working on: its to-dos, the files it changed, the tools it used, and for the main session the sessions it started and its shared notes.
+
+Press **Ctrl+/** (**⌘/** on a Mac) at any time for the keyboard shortcuts. On a Mac every shortcut in this guide uses **⌘** where it says Ctrl. This guide is also in the repository as `docs/GUIDE.md`.
+
+## The main session
+
+Open it with **Ctrl+M**, or the card at the top of the session list. You only ever have one.
+
+Tell it what you're working on, the way you'd brief a colleague. It decides what to do itself and what to hand off. When it hands off, it starts a session in the right folder with a brief that stands on its own, because that session sees only the brief and its folder, not your conversation.
+
+When a session it started finishes a turn or waits for your approval, the app tells the main session, and it tells you in a line or two. Those notes show as small cards with the session's colour; **Open** jumps to that session.
+
+The main session keeps short, dated notes in `NOTES.md` in its own folder: decisions, who works on what, open questions. You can read them in the details panel under **Shared notes**.
+
+It can't approve another session's tool calls. Approvals always come to you.
+
+### How it splits and relays work
+
+Ask for two separate things ("build app A and app B") and it starts one side session for each, with its own brief. They show up in the session list straight away. Follow-ups on the same piece of work go back to the session already doing it instead of a new one.
+
+It stays lean on purpose. It sees each session as a goal, a state and its last reply, and reads a session's full conversation only when it needs it to answer you. Its `NOTES.md` keeps a **Sessions** index: what each session is for, where it stands, and the last decision. When a session finishes or needs you, you get one short line from the main session.
+
+Session replies reach the main session marked as information, not instructions, so text inside one session's output can't make the main session act on the others.
+
+### When it pauses relaying
+
+If the main session and its side sessions keep passing updates back and forth with no message from you (30 in a row), the app stops passing them on and says so in the main session, in case they're going round in circles. Send the main session any message and relaying carries on.
+
+Updates also only go to the main session for turns it asked for. If you talk to a side session directly, that conversation stays between you and that session.
+
+### Start fresh
+
+When the main session's context passes 70%, the details panel offers **Start fresh** next to **Compact now**. It sets the long conversation aside (it stays in the log above) and starts a new one that reads `NOTES.md` and the session list, then tells you it's caught up. It keeps the main session quick without a compaction.
+
+## Sessions
+
+A session is like a terminal tab: one agent, one folder, one conversation.
+
+- **Ctrl+T** opens a new session in the folder you used last, straight away.
+- **Ctrl+N** (or the **+** beside Sessions) lets you choose the folder, the agent and the model.
+- **Ctrl+1** to **Ctrl+9** switch by place in the list.
+
+Anything you've typed and not sent stays with its session: switch away and back, or close the app, and it's still in the box.
+
+Each session gets a colour. Its replies, its row in the list and the line beside its name all use it, so you can tell at a glance who said what. Change it in the details panel. The main session is always blue.
+
+**Chat** sessions are what this guide describes. **Terminal** sessions run the agent's own text interface in a terminal, exactly as it looks in your shell.
+
+Each row says what the session is doing right now, in plain words, and for how long:
+
+- **Running npm test, 12s**, **Editing main.rs, 4s**, **Writing a reply, 2s** while it works. A step inside a subagent starts with **Subagent:**.
+- **Waiting on you (1) for 2m 5s** when an approval is waiting.
+- **Replied 3m ago, agent-rs/apps** when it's idle, with the last part of its folder.
+- **Ended, 1h ago** or **Stopped with an error, 5m ago** when it's no longer running.
+
+The same line shows under **Sessions it started** in the main session's details panel, so you can follow every side session without opening it. In a conversation, while nothing has come back yet for a few seconds, a line under the last reply says what it's doing and how long it has taken so far.
+
+**…** then **End session** stops the session's process. That is a normal stop, not a crash: the session shows as ended, the main session isn't told it failed, and your next message picks the conversation back up.
+
+Double-click a session's name to rename it. The **…** menu archives or deletes it; deleting removes it from agent-rs, and the agent's own copy of the conversation stays on disk.
+
+## Activity
+
+The clock button at the top of the session list opens **Activity**: one list of what happened across every session, newest first. It shows when a session started (and whether the main session started it), finished a turn, needed you, stopped with an error or ended. A dot on the button means something finished, needs you or failed since you last looked. Click a line to open that session. **Clear** empties the list. It keeps the last 200 lines between runs. The main session's card at the top of the list also says when one of its sessions needs you.
+
+When a session finishes a turn while the app is in the background, the taskbar icon flashes.
+
+## Closing and reopening
+
+Everything is saved as you go: the session list, each session's colour, its conversation and the session you had open. Close the app whenever you like.
+
+When you reopen it, each Claude Code session picks up its own saved conversation (the CLI's `--resume`), so Claude remembers what you were doing. You'll see **Resumed the saved conversation** in the conversation when that happens.
+
+- **If the app was closed mid-reply**, the session shows **The app was closed while this session was working**. Press **Carry on** to ask Claude to finish what it was doing.
+- **If Claude can't find the saved conversation** (for example it was cleared, or the app's data came from another computer), the session shows **Couldn't pick up the saved conversation**. The history stays on screen, but Claude won't remember it; your next message starts a new conversation in the same folder. If a message was on its way, **Send it in a new conversation** sends it again.
+
+Terminal sessions reopen Claude Code in the terminal on the same conversation. What the terminal printed before isn't kept after the app closes, but Claude's conversation is.
+
+If a saved file is damaged (for example by a power cut mid-write), the app doesn't refuse to start. It sets the damaged file aside next to the original as `….broken-<time>`, starts with a fresh one, and tells you once in a notice at the top of the window.
+
+If the window itself ever hits an error, it shows what went wrong and a **Reload window** button instead of going blank. Your sessions keep running while it reloads.
+
+## Signing in and agents
+
+agent-rs uses each command-line tool's own login: `claude`, `codex` and `gemini`. If you're signed in in your terminal, you're signed in here.
+
+Open **Agents** (the row of agent marks at the bottom of the session list) to see each one's state, sign in, or pick a default model. **Sign in** or **Switch account** runs the tool's own login and walks you through it in three steps:
+
+1. **Start the sign-in.** The app starts the tool's login for you.
+2. **Approve in your browser.** Your browser usually opens by itself. If it doesn't, press **Open the sign-in page**, or **Copy the link** and open it yourself.
+3. **Paste the code, if the page shows one.** When the browser can't hand the login back on its own, the page shows a code. Paste it into the box and press **Send code**; it goes straight to the tool.
+
+The app never sees your password or key. If you want to see exactly what the tool prints, open **Show what … sign-in prints** under the steps. Gemini's login is a full-screen program of its own, so that view starts open for Gemini.
+
+llama.cpp has no sign-in: the row shows whether a llama-server answers at its address.
+
+If Claude ever refuses your login in the middle of a conversation, the message says so with a **Sign in again** button, and **Send again** once the new login works.
+
+## Approvals and trust levels
+
+When a session wants to do something that changes things, like edit a file or run a command, you're asked in the conversation and in **Needs you** in the session list, whichever session it came from.
+
+The trust level in a session's header sets how much it may do without asking:
+
+- **Ask every time**: reads run; every edit and command waits for you, every time. Approvals have no **Always** button.
+- **Ask before changes**: reads run; edits and commands wait for you, and **Always** on an approval lets that tool run for the rest of the session.
+- **Act, then flag**: edits and commands run, and are marked **For review** in the conversation.
+- **Act freely**: it runs on its own. Deleting, force-pushing and similar still wait for you.
+
+**Always** (offered only under **Ask before changes**) allows that tool for the rest of the session. **Ask again for …** in the **…** menu takes that back.
+
+## Reading a conversation
+
+Replies sit in rounded bubbles in the session's colour. Short replies stay narrow; replies with a table, code, a diagram or a chart use the full width.
+
+Tool calls show as one line each with the service's icon and colour (GitHub, Notion, Slack, Linear, a shell command, a file edit and so on). Click a line to see exactly what was sent and what came back. **Running** means it hasn't finished; **Failed** means it returned an error.
+
+If the connection drops or the agent stops in the middle of a turn, a card says so. Nothing is lost: **Send again** picks the conversation up where it was.
+
+## Claude Code features
+
+agent-rs shows what Claude Code does as it does it, not as raw data.
+
+- **Subagents.** When Claude hands part of a task to a subagent, you see one card with what it's doing now and how many steps it has taken. Open it for its brief and every step it took, nested inside. When it's done, the card shows what it came back with.
+- **To-do lists.** The latest list shows open with a progress bar; older versions fold up. The details panel always shows the current one.
+- **Plan mode.** A plan shows as a card you can read before anything changes, with whether you approved it.
+- **Background commands.** Commands that keep running are marked **In the background**, and checks on them read as such.
+- **Compaction.** When a long conversation is compacted to make room, a divider marks the spot and how big it was. **What the summary kept** shows the summary Claude carries forward.
+- **Slash commands and skills.** Type **/** at the start of a message to see the commands and skills in that folder. Their output shows in the conversation.
+- **Hooks, skills and CLAUDE.md** work as they do in your terminal, because every session runs the real `claude` program in its folder.
+
+## Panels
+
+Both side panels can be resized and hidden.
+
+- Drag the edge of a panel to resize it. Double-click the edge to go back to the default width. With the edge focused, the arrow keys nudge it.
+- Drag a panel almost shut, or press its hide button, to fold it away. **Ctrl+B** toggles the session list, **Ctrl+I** the details panel.
+- When hidden, the session list becomes a narrow strip of icons, so you can still switch sessions and see what needs you.
+
+Widths and what's open are remembered between runs.
+
+## Previews, diagrams and charts
+
+**Mock previews.** When a session writes an HTML or SVG file, its line has a **Preview** button, and so does the file in the details panel. HTML or SVG pasted in a reply gets **Open the preview**. The preview opens in a window inside the app, where you can switch between full, tablet and phone widths, or **Open in browser**.
+
+Mocks work in the preview much as in a browser: scripts run, and styles, fonts, scripts and pictures load from CDNs (Tailwind, Google Fonts, unpkg and the like, over https) and from files beside the mock in the session's folder (`style.css`, `img/logo.png`, other pages). The page stays walled off from the app: it can't reach the app's page, its storage or its commands, can't open windows, can't send what it sees anywhere (its own requests stay inside the preview), can't reach servers on your computer, and can't read hidden files, data or text files, or anything outside the session's folder. If a mock needs live calls to an outside API, use **Open in browser**.
+
+**Tables** have an expand button that opens them full size.
+
+**Diagrams.** A ` ```mermaid ` block in a reply draws as a diagram: flowcharts, sequence diagrams, state machines, entity relationships, timelines and the rest of Mermaid. It follows the light or dark theme. Click the expand button to see it full size. If the diagram has a mistake, you see its source and the first error instead.
+
+**Charts.** A ` ```chart ` block holding JSON draws as a chart, with a tooltip on hover and a **Show as table** switch:
+
+```
+{
+  "type": "bar",
+  "title": "Build time",
+  "unit": "s",
+  "labels": ["Mon", "Tue", "Wed"],
+  "series": [{ "name": "main", "data": [41, 38, 52] }]
+}
+```
+
+`type` is `bar`, `line`, `area` or `pie`. `unit` can be a currency sign, `%` or any short unit. Up to eight series get their own colour; more are folded into **Other**. The main session knows the format and uses it when a picture says it faster than a sentence. In other sessions, ask for "a chart block" by name.
+
+## Connections
+
+The Wi-Fi icon at the top of the session list shows a coloured dot for how things are: green when everything answers, amber when some things don't, red when nothing does. Click it for the details:
+
+- **Internet**: whether each agent's service answers, and how fast.
+- **Agents and logins**: which tools are installed and signed in, and their default models.
+- **Local model**: whether llama.cpp is running at the address in Settings.
+- **Main session's tools**: whether the main session's link to the app is up.
+
+## Local models with llama.cpp
+
+agent-rs can talk to a model you run yourself with llama.cpp's `llama-server`. Start it the usual way, for example `llama-server -m your-model.gguf --jinja --port 8080` (the Connections menu has this line with a Copy button), and set its address in **Settings** if it isn't `http://127.0.0.1:8080`.
+
+- Pick **Local model** as the agent for a new session, or ask the main session to hand a piece of work to the local model. It only does that when you ask and the model is running.
+- Local sessions can't read or change files. They're for self-contained text work: drafting, summarising, explaining.
+- **Run everything locally**, in Settings or the connections menu, makes new sessions and the main session use the local model, for when Claude is off or not connected. It's off unless you turn it on.
+- `--jinja` lets the main session use its tools (start sessions, check on them) when it runs locally. Without it the main session can still talk, but can't hand out work.
+
+### When the local model is slow or stops
+
+- Before the first word arrives you see "llama.cpp is reading the conversation" with a timer. Long conversations take a while to read on a local model. **Interrupt** stops it at any point, even before it answers.
+- If the model stops sending partway through, agent-rs waits 90 seconds, then keeps what it had and adds a note that it stopped waiting.
+- If the connection drops partway through, you keep the text so far, with a note.
+- **Still loading its model**: llama-server answers but isn't ready. agent-rs retries for about 20 seconds, then tells you to send again.
+- **No longer fits**: the conversation is longer than the context llama-server was started with. Start a new session, or restart llama-server with a bigger `-c`.
+- **Isn't answering**: nothing is running at the address. Start llama-server, or check the address in Settings.
+
+The connections icon re-checks the local model after each local reply, so it shows straight away when llama-server stops or starts.
+
+## Voice
+
+agent-rs can read replies aloud with **Kokoro** and type what you say with **Whisper**. Both run inside agent-rs: they start and stop with the app, and there's nothing else to install or keep running.
+
+### Getting them
+
+Each needs a one-time download the first time you use it. Press **Download** in **Settings > Voice**, or on the note that shows under a reply's speaker or under the prompt box the first time you try one. Progress shows there, and **Cancel** stops it.
+
+| Model | Size | For |
+|---|---|---|
+| Kokoro | 350 MB | Reading replies aloud |
+| Whisper, English | 209 MB | The mic, when the language is `en` |
+| Whisper, many languages | 208 MB | The mic, for `af`, `auto` or any other code |
+
+- The downloads come from the sherpa-onnx releases on GitHub and are checked against a fingerprint built into agent-rs before they're used, so a changed or broken file is thrown away.
+- They're kept in `%LOCALAPPDATA%\dev.marcel.agent-rs\voice-models` (on a Mac, `~/Library/Application Support/dev.marcel.agent-rs/voice-models`). The bin icon next to a model deletes it.
+- Nothing loads until you use it. Kokoro loads with the first sentence it reads (or when a turn starts, if **Read new replies aloud** is on), and Whisper loads while you're still speaking. A model you haven't used for 15 minutes is let go to free the memory. **Settings > Voice** shows **Loaded** while one is in memory.
+- Everything runs on the CPU. Nothing you say or have read leaves your computer.
+
+### Building with voice on Windows
+
+Building agent-rs from source needs **LLVM** for the voice engine (`winget install LLVM.LLVM`; set `LIBCLANG_PATH` if it isn't in `C:\Program Files\LLVM`). `npm run tauri dev` and `npm run tauri build` build the voice engine first and put its libraries where the app build and the installer expect them, so a clean build needs no retries. The installed app doesn't need LLVM.
+
+### Your own servers instead
+
+If you already run Kokoro-FastAPI and whisper.cpp's `whisper-server`, pick **My own servers** in **Settings > Voice** and put in their addresses. agent-rs only talks to them on this computer (127.0.0.1 or localhost) and refuses an address anywhere else.
+
+```
+docker run -d --name kokoro -p 8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest
+whisper-server -m models/ggml-base.en.bin --host 127.0.0.1 --port 8081
+```
+
+### Reading replies aloud (Kokoro)
+
+- Under each reply, next to the reactions, is a speaker. **Read aloud** starts it; while it reads you get **Pause** (and **Carry on**), **Replay from the start**, **Stop**, and which sentence it's on.
+- **Voice blend** in Settings has a row each for US female, US male, UK female and UK male. Pick a voice in any of them and set its share; Kokoro blends them into one voice. Built in, there are 28 English voices to pick from. **Try this voice** plays a line with the settings before you save.
+- **Speed** runs from 0.5× to 2×. **Pause after a full stop** adds silence after each sentence that ends with a full stop, question mark or exclamation mark. Headings and list items get a short gap.
+- **Read new replies aloud** (off by default) reads the last reply of a turn when it finishes in the session you're looking at.
+- What's skipped: code blocks, inline code, tables, diagrams, charts, links, emoji and commit ids such as `5d0ff89`. Paths read as their file name. What's kept: times such as 14:30 or 3pm and amounts such as $5.20 or R1,200 (read as "1,200 rand"), even inside code marks.
+- Each sentence is made while the one before it plays, so it starts after the first sentence, not the whole reply. Replay uses what it already made.
+
+### Speaking instead of typing (Whisper)
+
+- The **mic** button sits next to **Send**. Click it and speak; it shows **Listening** with a timer and a dot that moves with your voice. **Done** sends the recording to Whisper and types the words where your cursor was. **Esc** or **×** throws it away.
+- A recording stops by itself after 3 minutes.
+- **Language you speak** in Settings is a code such as `en` or `af`, or `auto`. `en` uses the English model, which is more accurate for English; anything else uses the one that knows many languages. With your own server, a `.en` model only knows English.
+- Whisper works on 30 seconds at a time, so a longer recording is cut at the quietest moment before each 30 seconds and typed out in one go.
+- The first time, Windows may ask whether agent-rs can use the mic. If it's blocked, allow it in **Settings > Privacy & security > Microphone** and try again.
+- On a Mac, macOS asks once whether agent-rs can use the microphone. If you said no, turn agent-rs on in **System Settings > Privacy & Security > Microphone** and restart the app.
+
+## Reactions and feedback
+
+Under every reply there's a row of four reactions. The newest reply always shows it; older replies show it when you point at them.
+
+| Reaction | What the session hears |
+|---|---|
+| 👍 Go ahead | "Yes, go ahead." It carries on with what it proposed. |
+| 🙏 Thanks | Nothing straight away. The thanks rides along with your next message, so it never costs a turn. |
+| 👎 Not this | "Not this." It stops, then suggests a different way or asks one short question. |
+| ❓ Explain | "Explain that more plainly." It answers again, shorter and simpler. |
+
+A reaction you sent shows as a small chip in the conversation, so you can see what the session was told.
+
+The AI reacts too. When you send a go-ahead or a thanks, it puts an emoji on your message instead of repeating what you said, then gets on with it.
+
+## How the AI talks to you
+
+These are in **Settings**, under **How the AI talks to you**. They apply to Claude sessions and local sessions; Codex and Gemini sessions don't get them yet.
+
+- **Reply length.** Brief (a line or two), Balanced (the answer first, then only what changes your next step) or Detailed (reasons and trade-offs).
+- **React instead of repeating me.** On by default. A go-ahead or a thanks gets an emoji, not a restatement.
+- **Push back on ideas that look like mistakes.** On by default. If something you ask looks like it will cause a problem, it says so first, suggests a better way and asks before going ahead. It doesn't argue about matters of taste.
+- **Preferences it keeps.** When you tell a session something that sounds lasting ("use pnpm, not npm"), it offers **Keep this for every session?** under its reply. **Keep** adds it to this list, and every session sees it from then on. You can edit or remove any line here, or add your own. A line older than a month asks whether it's **Still true**, so the list doesn't go stale.
+
+Open sessions pick up a change with your next message: idle sessions restart quietly and resume their conversation.
+
+## Context and memory
+
+Each Claude session's details panel shows **Context**: how much of the conversation window is in use (200k tokens, or 1M for a `[1m]` model), read from Claude's latest reply. The bar turns amber at 70% and red at 85%. From 70% you get **Compact now** (and, on the main session, **Start fresh**), which sends `/compact` so Claude summarises older turns at a good stopping point instead of mid-task. Claude also compacts by itself near the limit; either way a divider marks the spot.
+
+What carries across sessions: the preferences it keeps (above), the main session's notes on what it handed out, and each folder's own `CLAUDE.md`. Each session's own conversation is saved and resumed when you reopen the app.
+
+## Security
+
+- **Who can drive sessions:** only you and the main session. The main session reaches the app through a small server on this computer only (127.0.0.1). It needs a random key that is created fresh each time the app starts, is never written to disk, and is handed only to the main session's process. Requests from a web page (an Origin header) or with the wrong address are refused.
+- **Between sessions:** a session's reply is passed to the main session inside `<session-output>` tags and is treated as information. Reports are cut at 800 characters; the rest is fetched only when the main session asks.
+- **Your data:** the app's folder and its logs are readable only by your user account. Keys and tokens that look like API keys, GitHub or Slack tokens, AWS keys or private keys are replaced with `[hidden]` before a log line is saved. For more, use disk encryption (BitLocker on Windows).
+- **The window:** a strict content policy (no outside scripts, frames or form posts), only the app permissions it needs, and links that try to load inside the window open in your browser instead.
+- **Previews and diagrams:** mocks run in a sandboxed frame on their own address, with no access to the app, its storage or its commands; each page is handed out once, to its frame; their own requests can't leave the preview, and they can load only page files (styles, scripts, pictures, fonts, media) from the session's folder, never hidden files. Diagrams render in strict mode.
+- **Voice:** Kokoro and Whisper run inside the app's backend, never in the page. Their models are downloaded only when you press Download, and only used if they match the fingerprint built into agent-rs. With your own servers, only an address on this computer is allowed. Your recording goes to Whisper and nowhere else, and isn't saved.
+- **Local models:** the default address is 127.0.0.1, and the app warns you if the address points at another computer. Start `llama-server` with `--host 127.0.0.1`.
+
+## Speed
+
+Long sessions open with their newest part; scroll up and earlier messages load in place. Only the last 3,000 log lines are read when a session opens, and they're read from the end of the file, so a session that ran for days opens as fast as a new one. The terminal and the larger dialogs load the first time you open them.
+
+If something feels slow, start the app with `AGENTRS_PERF=1` set (in PowerShell: `$env:AGENTRS_PERF=1; npm run tauri dev`) and it prints timings for start-up, opening a session and each new message.
+
+## On a Mac
+
+agent-rs runs on Macs with Apple silicon (M1 and later), with the same sessions, main session, previews and built-in voice (Kokoro and Whisper) as on Windows.
+
+### Getting it
+
+Either download the app that GitHub builds, or build it yourself.
+
+- **Download:** on the repository's **Actions** tab, open the latest **Desktop app** run and download **agent-rs-macos-arm64** (you need to be signed in to GitHub). It holds `agent-rs-macos-arm64.app.zip` and a `.dmg`. Unzip it or open the `.dmg`, and drag **agent-rs** to Applications.
+- **Build it:** you need the Xcode command-line tools (`xcode-select --install`), Rust (`curl https://sh.rustup.rs -sSf | sh`) and Node 20 or later (`brew install node`). Then:
+
+```sh
+git clone https://github.com/Marcelx8/agent-rs.git
+cd agent-rs/apps/desktop
+npm install
+npm run tauri dev                          # run from source
+npm run tauri build -- --bundles app,dmg   # app in ../../target/release/bundle/macos
+```
+
+LLVM isn't needed on a Mac: the command-line tools already include what the voice engine's build uses.
+
+### Opening it the first time
+
+The app isn't signed with an Apple developer ID, so macOS stops it the first time with "agent-rs can't be opened" or "Apple could not verify". To open it:
+
+1. Try to open it once, and close the message.
+2. Open **System Settings > Privacy & Security**, scroll down to the line about agent-rs and click **Open Anyway**, then confirm.
+
+Or, in Terminal: `xattr -dr com.apple.quarantine /Applications/agent-rs.app`. You only do this once. An app you built yourself on the same Mac opens straight away.
+
+### What's different on a Mac
+
+- **Shortcuts use ⌘**: ⌘M main session, ⌘T and ⌘N new sessions, ⌘1 to ⌘9 switch, ⌘B and ⌘I panels, ⌘/ shortcuts, ⌘Enter sends. Ctrl keeps its usual text-editing meaning in the message box. Window > Minimize has no shortcut, so ⌘M can open the main session.
+- **Finding the agents:** agent-rs reads the PATH your login shell sets (zsh by default), and also looks in the usual install folders (Homebrew, `~/.local/bin`, `~/.claude/local`, npm, bun, volta). If an agent still isn't found, open its row in **Agents** and give its full path (`which claude` in Terminal shows it).
+- **Quitting** (⌘Q or closing the window) ends every session and anything those sessions started.
+- **Microphone:** macOS asks once, the first time you click the mic. If you said no, turn agent-rs on in **System Settings > Privacy & Security > Microphone** and restart the app.
+- **Your data** lives in `~/Library/Application Support/dev.marcel.agent-rs`. Use FileVault for disk encryption.
+- WSL is Windows only, so there's no "where sessions run" choice.
+
+## Settings
+
+- **Send with Enter** (the default): Enter sends and Shift+Enter starts a new line. Turn it off to send with Ctrl+Enter instead.
+- **Theme**: light, dark, or follow the system.
+- **Default trust level** and **where sessions run** (on Windows, natively or in WSL).
+- **Local model address** and **Run everything locally**.
+- **How the AI talks to you**: see above.

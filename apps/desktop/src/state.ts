@@ -1,0 +1,492 @@
+import { useLayoutEffect, useSyncExternalStore } from "react";
+import {
+  api,
+  on,
+  type Agent,
+  type AgentStatus,
+  type Backend,
+  type Connections,
+  type Live,
+  type LogEntry,
+  type LoginCheck,
+  type ModelOption,
+  type Settings,
+  type SlashCommand,
+  type Task,
+} from "./api";
+
+interface State {
+  tasks: Record<string, Task>;
+  live: Record<string, Live>;
+  /** Logs of tasks that were opened, keyed by task id. */
+  logs: Record<string, LogEntry[]>;
+  /** Text being written right now, per task. */
+  streaming: Record<string, string>;
+  selected: string | null;
+  settings: Settings | null;
+  /** Sign-in state per agent, for the default backend. */
+  agents: Partial<Record<Agent, AgentStatus>>;
+  checkingAgents: boolean;
+  /** Model lists, keyed "agent:backend". */
+  models: Record<string, ModelOption[]>;
+  /** Claude's login, from a real request this run. */
+  claudeLogin: { check: LoginCheck | null; checking: boolean };
+  /** Slash commands and skills per task, from Claude itself. */
+  commands: Record<string, SlashCommand[]>;
+  /** Open the Agents dialog straight into this agent's sign-in. */
+  signIn: Agent | null;
+  /** The right-hand panel with the selected session's details. */
+  contextOpen: boolean;
+  /** The left-hand list of sessions; closed, it shrinks to a strip of icons. */
+  railOpen: boolean;
+  connections: Connections | null;
+  checkingConnections: boolean;
+  /** A file or snippet shown in the preview window. */
+  preview: Preview | null;
+  /** What happened across all sessions, newest last. */
+  feed: FeedItem[];
+  /** When the activity list was last opened. */
+  feedSeen: number;
+  ready: boolean;
+}
+
+export type FeedKind = "started" | "finished" | "needs_you" | "error" | "ended" | "new";
+export interface FeedItem {
+  ts: number;
+  taskId: string;
+  kind: FeedKind;
+  text: string;
+}
+
+export interface Preview {
+  title: string;
+  /** A file in the task's folder, read through the app. */
+  taskId?: string;
+  path?: string;
+  /** Or the markup itself, from a code block. */
+  html?: string;
+  /** A diagram, chart or table from a reply, opened larger. */
+  mermaid?: string;
+  chart?: string;
+  markdown?: string;
+}
+
+let state: State = {
+  tasks: {},
+  live: {},
+  logs: {},
+  streaming: {},
+  selected: null,
+  settings: null,
+  agents: {},
+  checkingAgents: false,
+  models: {},
+  claudeLogin: { check: null, checking: false },
+  commands: {},
+  signIn: null,
+  contextOpen: localStorage.getItem("agentrs.context") !== "closed",
+  railOpen: localStorage.getItem("agentrs.rail") !== "closed",
+  connections: null,
+  checkingConnections: false,
+  preview: null,
+  feed: loadFeed(),
+  feedSeen: Number(localStorage.getItem("agentrs.feedSeen") ?? 0),
+  ready: false,
+};
+const subs = new Set<() => void>();
+
+function set(patch: Partial<State> | ((s: State) => Partial<State>)) {
+  const p = typeof patch === "function" ? patch(state) : patch;
+  state = { ...state, ...p };
+  subs.forEach((f) => f());
+}
+
+export function useApp<T>(pick: (s: State) => T): T {
+  return useSyncExternalStore(
+    (cb) => {
+      subs.add(cb);
+      return () => subs.delete(cb);
+    },
+    () => pick(state),
+  );
+}
+
+export const getState = () => state;
+
+const FEED_KEEP = 200;
+function loadFeed(): FeedItem[] {
+  try {
+    const v = JSON.parse(localStorage.getItem("agentrs.feed") ?? "[]");
+    return Array.isArray(v) ? v.filter((f: FeedItem) => f?.kind !== "started").slice(-FEED_KEEP) : [];
+  } catch {
+    return [];
+  }
+}
+let feedSave: number | undefined;
+function saveFeedSoon() {
+  clearTimeout(feedSave);
+  feedSave = window.setTimeout(() => localStorage.setItem("agentrs.feed", JSON.stringify(state.feed)), 1500);
+}
+function pushFeed(item: FeedItem) {
+  set((s) => ({ feed: [...s.feed.slice(-(FEED_KEEP - 1)), item] }));
+  saveFeedSoon();
+}
+export function markFeedSeen() {
+  const now = Date.now();
+  localStorage.setItem("agentrs.feedSeen", String(now));
+  set({ feedSeen: now });
+}
+export function clearFeed() {
+  localStorage.removeItem("agentrs.feed");
+  set({ feed: [] });
+}
+
+const BUSY_STATES = ["running", "waiting", "starting"];
+/** Turn a change of a session's state into a line for the activity list. */
+function feedFor(prev: Live | undefined, l: Live, task: Task | undefined): FeedItem | null {
+  if (!task) return null;
+  const was = prev?.state ?? "idle";
+  const ts = l.since || Date.now();
+  const base = { ts, taskId: l.taskId };
+  // A turn starting is shown live on the session's row; the feed keeps what you'd come back for.
+  if (l.state === "waiting" && was !== "waiting") {
+    const a = l.pending[0];
+    return { ...base, kind: "needs_you", text: a ? `Wants to use ${a.toolName}` : "Waiting on you" };
+  }
+  if (!BUSY_STATES.includes(was)) return null;
+  // Opening a saved conversation goes starting -> idle without a turn.
+  if (l.state === "idle" && was === "starting") return null;
+  if (l.state === "idle") {
+    const said = (task.lastResult ?? "").replace(/<\/?[a-z][\w-]*[^>]*>/gi, " ").replace(/\s+/g, " ").trim();
+    return { ...base, kind: "finished", text: said ? `Replied: ${said.slice(0, 120)}` : "Finished its turn" };
+  }
+  if (l.state === "error") return { ...base, kind: "error", text: l.error ?? "Stopped with an error" };
+  if (l.state === "stopped") return { ...base, kind: "ended", text: "Ended" };
+  return null;
+}
+
+/** When this run of the app started, to tell a saved conversation from one started now. */
+export const BOOTED_AT = Date.now();
+
+/** Entries that arrive while a session's history is still being read. */
+const arriving = new Map<string, LogEntry[]>();
+/** Most entries kept in memory per session; older ones stay on disk. */
+const KEEP = 5000;
+
+export async function selectTask(id: string | null) {
+  set({ selected: id });
+  // Reopen on the same session next time.
+  if (id) localStorage.setItem("agentrs.selected", id);
+  if (id && !state.logs[id] && !arriving.has(id)) {
+    arriving.set(id, []);
+    const t0 = performance.now();
+    let entries: LogEntry[];
+    try {
+      entries = await api.history(id);
+    } catch (e) {
+      arriving.delete(id);
+      throw e;
+    }
+    // Whatever came in meanwhile is newer than the read, unless the read
+    // already caught it (entries are saved before they're sent).
+    const late = arriving.get(id) ?? [];
+    arriving.delete(id);
+    const lastTs = entries.length ? entries[entries.length - 1].ts : 0;
+    const seen = new Set(entries.filter((e) => e.ts === lastTs).map((e) => JSON.stringify(e)));
+    const extra = late.filter((e) => e.ts > lastTs || (e.ts === lastTs && !seen.has(JSON.stringify(e))));
+    if (extra.length) entries = [...entries, ...extra];
+    const loaded = performance.now();
+    set((s) => ({ logs: { ...s.logs, [id]: entries } }));
+    afterPaint(() =>
+      api.perfMark(
+        "opened a session",
+        `${entries.length} entries, read ${Math.round(loaded - t0)} ms, drawn ${Math.round(performance.now() - loaded)} ms`,
+      ),
+    );
+  }
+}
+
+/** Run once the browser has painted what was just rendered. */
+function afterPaint(fn: () => void) {
+  requestAnimationFrame(() => setTimeout(fn, 0));
+}
+
+export function setSettings(settings: Settings) {
+  set({ settings });
+}
+
+/** Save settings and show them. */
+export async function saveSettings(settings: Settings) {
+  await api.saveSettings(settings);
+  set({ settings });
+}
+
+const backendKey = (b: Backend) => (b.kind === "wsl" ? `wsl:${b.distro ?? ""}` : "native");
+
+/** Check every agent's install and sign-in on a backend. */
+export async function refreshAgents(backend?: Backend) {
+  const b = backend ?? state.settings?.defaultBackend ?? { kind: "native" };
+  set({ checkingAgents: true });
+  try {
+    const list = await api.agentStatuses(b);
+    set({ agents: Object.fromEntries(list.map((s) => [s.agent, s])) });
+  } finally {
+    set({ checkingAgents: false });
+  }
+}
+
+/** The agent's models on a backend, fetched once per session. */
+export async function loadModels(agent: Agent, backend: Backend): Promise<ModelOption[]> {
+  const key = `${agent}:${backendKey(backend)}`;
+  const have = state.models[key];
+  if (have) return have;
+  const list = await api.listModels(agent, backend);
+  set((s) => ({ models: { ...s.models, [key]: list } }));
+  return list;
+}
+
+export function toggleContext(open?: boolean) {
+  const next = open ?? !state.contextOpen;
+  localStorage.setItem("agentrs.context", next ? "open" : "closed");
+  set({ contextOpen: next });
+}
+
+export function toggleRail(open?: boolean) {
+  const next = open ?? !state.railOpen;
+  localStorage.setItem("agentrs.rail", next ? "open" : "closed");
+  set({ railOpen: next });
+}
+
+export function showPreview(p: Preview | null) {
+  set({ preview: p });
+}
+
+/** Check the network, providers and the local model. */
+export async function refreshConnections() {
+  if (state.checkingConnections) return;
+  set({ checkingConnections: true });
+  try {
+    const connections = await api.connections();
+    set({ connections });
+  } catch {
+    /* keep the last result */
+  } finally {
+    set({ checkingConnections: false });
+  }
+}
+
+export function requestSignIn(agent: Agent | null) {
+  set({ signIn: agent });
+}
+
+/** Commands and skills Claude offers in a task's folder. */
+export async function loadCommands(taskId: string, fresh = false): Promise<SlashCommand[]> {
+  const have = state.commands[taskId];
+  if (have && !fresh) return have;
+  const list = await api.taskCommands(taskId);
+  set((s) => ({ commands: { ...s.commands, [taskId]: list } }));
+  return list;
+}
+
+/** Use Claude's login once, for real. */
+export async function checkClaudeLogin() {
+  set((s) => ({ claudeLogin: { ...s.claudeLogin, checking: true } }));
+  try {
+    await api.checkClaudeLogin();
+  } finally {
+    set((s) => ({ claudeLogin: { ...s.claudeLogin, checking: false } }));
+  }
+}
+
+export const modelsKey = (agent: Agent, backend: Backend) => `${agent}:${backendKey(backend)}`;
+
+// Tokens arrive many times a second; draw them at most once a frame so a
+// long reply doesn't re-render the chat for every token.
+const pendingDeltas = new Map<string, string>();
+let frame = 0;
+function queueDelta(taskId: string, text: string) {
+  pendingDeltas.set(taskId, (pendingDeltas.get(taskId) ?? "") + text);
+  if (frame) return;
+  frame = requestAnimationFrame(() => {
+    frame = 0;
+    const batch = new Map(pendingDeltas);
+    pendingDeltas.clear();
+    set((s) => {
+      const streaming = { ...s.streaming };
+      batch.forEach((t, id) => (streaming[id] = (streaming[id] ?? "") + t));
+      return { streaming };
+    });
+  });
+}
+
+let booting: Promise<void> | null = null;
+
+/** Subscribe to events and load tasks. Safe to call more than once. */
+export function boot(): Promise<void> {
+  booting ??= start();
+  return booting;
+}
+
+/** Set when the app was started with AGENTRS_PERF, to print timings. */
+let perfOn = false;
+/** Render time per part since the last timing was printed (perf mode only). */
+const perfTimes: Record<string, number> = {};
+
+/** Time a component's render and commit, including its children (perf mode only). */
+/* One shared clock for elapsed times, ticking only while something shows one. */
+let clockNow = Date.now();
+let clockTimer: number | undefined;
+const clockSubs = new Set<() => void>();
+function subscribeClock(cb: () => void) {
+  clockSubs.add(cb);
+  if (clockTimer === undefined) {
+    clockNow = Date.now();
+    clockTimer = window.setInterval(() => {
+      clockNow = Date.now();
+      clockSubs.forEach((f) => f());
+    }, 1000);
+  }
+  return () => {
+    clockSubs.delete(cb);
+    if (clockSubs.size === 0 && clockTimer !== undefined) {
+      clearInterval(clockTimer);
+      clockTimer = undefined;
+    }
+  };
+}
+const noClock = () => () => {};
+
+/** The time now, updated every second while `on`; 0 when off. */
+export function useNow(on: boolean): number {
+  return useSyncExternalStore(on ? subscribeClock : noClock, () => (on ? clockNow : 0));
+}
+
+export function useRenderTimer(name: string) {
+  const t0 = performance.now();
+  useLayoutEffect(() => {
+    if (perfOn) perfTimes[name] = (perfTimes[name] ?? 0) + performance.now() - t0;
+  });
+}
+
+/** Run `fn`, adding its time to the next printed timing (perf mode only). */
+export function timed<T>(name: string, fn: () => T): T {
+  if (!perfOn) return fn();
+  const t0 = performance.now();
+  const out = fn();
+  perfTimes[name] = (perfTimes[name] ?? 0) + performance.now() - t0;
+  return out;
+}
+
+function takeTimes() {
+  const parts = Object.entries(perfTimes).map(([k, v]) => `${k} ${Math.round(v)}`);
+  for (const k of Object.keys(perfTimes)) delete perfTimes[k];
+  return parts.length ? `; render ms: ${parts.join(", ")}` : "";
+}
+
+async function start() {
+  perfOn = await api.perfMark("page loaded");
+  await Promise.all([
+    on<Task>("task-updated", (t) => {
+      if (!state.tasks[t.id] && t.parent && state.ready)
+        pushFeed({ ts: Date.now(), taskId: t.id, kind: "new", text: "Started by the main session" });
+      set((s) => ({ tasks: { ...s.tasks, [t.id]: t } }));
+    }),
+    on<{ taskId: string }>("task-deleted", ({ taskId }) =>
+      set((s) => {
+        const tasks = { ...s.tasks };
+        delete tasks[taskId];
+        return { tasks, selected: s.selected === taskId ? null : s.selected };
+      }),
+    ),
+    on<Live>("task-live", (l) => {
+      const item = feedFor(state.live[l.taskId], l, state.tasks[l.taskId]);
+      set((s) => ({ live: { ...s.live, [l.taskId]: l } }));
+      if (item) pushFeed(item);
+    }),
+    on<{ taskId: string; entry: LogEntry }>("task-log", ({ taskId, entry }) => {
+      if (perfOn && taskId === state.selected) {
+        const t0 = performance.now();
+        const n = state.logs[taskId]?.length ?? 0;
+        afterPaint(() => api.perfMark("drew a new entry", `${Math.round(performance.now() - t0)} ms with ${n} entries${takeTimes()}`));
+      }
+      // A local turn just ended, well or badly: llama-server may have come or
+      // gone, so bring the connections icon up to date.
+      if (state.tasks[taskId]?.agent === "local" && (entry.kind === "result" || entry.tone === "err")) void refreshConnections();
+      set((s) => {
+        const done = entry.kind === "assistant" || entry.kind === "result" || entry.kind === "session_end";
+        if (done) pendingDeltas.delete(taskId);
+        const streaming = done ? { ...s.streaming, [taskId]: "" } : s.streaming;
+        const log = s.logs[taskId];
+        if (!log) {
+          arriving.get(taskId)?.push(entry);
+          return { streaming };
+        }
+        const next = log.length >= KEEP + 500 ? [...log.slice(-KEEP), entry] : [...log, entry];
+        return { streaming, logs: { ...s.logs, [taskId]: next } };
+      });
+    }),
+    on<{ check?: LoginCheck | null; checking?: boolean }>("claude-login", (p) =>
+      set((s) => {
+        const claudeLogin = {
+          check: p.check !== undefined ? p.check : s.claudeLogin.check,
+          checking: p.checking ?? false,
+        };
+        // Keep the Agents status in step with what Claude just said.
+        const cur = s.agents.claude;
+        const agents =
+          cur && claudeLogin.check && cur.state !== "missing"
+            ? {
+                ...s.agents,
+                claude: {
+                  ...cur,
+                  checked: claudeLogin.check,
+                  state: claudeLogin.check.ok ? (cur.state === "rejected" ? "signed_in" : cur.state) : "rejected",
+                } as AgentStatus,
+              }
+            : s.agents;
+        return { claudeLogin, agents };
+      }),
+    ),
+    on<{ taskId: string }>("claude-caps", ({ taskId }) => {
+      void loadCommands(taskId, true);
+      // The CLI's own model list replaces the built-in one.
+      set((s) => {
+        const models = { ...s.models };
+        for (const k of Object.keys(models)) if (k.startsWith("claude:")) delete models[k];
+        return { models };
+      });
+    }),
+    on<{ taskId: string; text: string }>("task-delta", ({ taskId, text }) => queueDelta(taskId, text)),
+    on<{ taskId: string }>("task-delta-reset", ({ taskId }) => {
+      pendingDeltas.delete(taskId);
+      set((s) => ({ streaming: { ...s.streaming, [taskId]: "" } }));
+    }),
+  ]);
+  const [tasks, live, settings, login] = await Promise.all([
+    api.listTasks(),
+    api.liveStates(),
+    api.getSettings(),
+    api.claudeLoginInfo(),
+  ]);
+  set({
+    claudeLogin: { check: login.check, checking: login.checking },
+    tasks: Object.fromEntries(tasks.map((t) => [t.id, t])),
+    live: Object.fromEntries(live.map((l) => [l.taskId, l])),
+    settings,
+    ready: true,
+  });
+  // Come back where you left off: the last session you had open, else the main session.
+  const remembered = tasks.find((t) => t.id === localStorage.getItem("agentrs.selected") && !t.archived);
+  const first = remembered ?? tasks.find((t) => t.role === "main" && !t.archived) ?? tasks.find((t) => !t.archived);
+  if (first) await selectTask(first.id);
+  afterPaint(() => api.perfMark("ready", `page started ${Math.round(performance.now())} ms before this`));
+  void refreshAgents();
+  void refreshConnections();
+  // Re-check when the network comes or goes, and now and then while the
+  // window is in view; nothing runs while it's hidden.
+  window.addEventListener("online", () => void refreshConnections());
+  window.addEventListener("offline", () => void refreshConnections());
+  setInterval(() => {
+    if (document.visibilityState === "visible") void refreshConnections();
+  }, 90_000);
+}

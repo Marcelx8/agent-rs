@@ -1,0 +1,50 @@
+[package]
+name = "agent-desktop"
+description = "agent-rs desktop: several Claude Code tasks side by side"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "agent_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "agent-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+agent-core = { path = "../../../crates/core" }
+agent-cc = { path = "../../../crates/cc" }
+agent-store = { path = "../../../crates/store" }
+base64 = "0.22"
+portable-pty = "0.9"
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tokio = { workspace = true, features = ["rt", "sync", "macros", "time"] }
+tiny_http = "0.12"
+getrandom = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["system-proxy"] }
+# Kokoro and Whisper run inside the app through sherpa-onnx (prebuilt, checked
+# against its published SHA-256 when the build downloads it).
+sherpa-rs = { version = "0.6.8", default-features = false, features = ["download-binaries", "tts"] }
+sha2 = "0.11"
+tar = { version = "0.4", default-features = false }
+bzip2 = "0.6"
+
+# HTTPS for downloading the voice models: Windows' own TLS there, rustls elsewhere.
+[target.'cfg(windows)'.dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
+
+[target.'cfg(not(windows))'.dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+
+[target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+tauri-plugin-single-instance = "2"

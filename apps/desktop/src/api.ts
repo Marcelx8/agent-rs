@@ -1,0 +1,306 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export type Mode = "chat" | "terminal";
+export type Agent = "claude" | "codex" | "gemini" | "local";
+export const AGENTS: Agent[] = ["claude", "codex", "gemini", "local"];
+/** Agents that are a CLI you install and sign in to. */
+export const CLI_AGENTS: Agent[] = ["claude", "codex", "gemini"];
+export type Level = "draft" | "ask" | "act_then_report" | "autonomous";
+export type Gate = "none" | "review_after" | "approve_before" | "always_human";
+export type Risk = "read" | "reversible" | "external" | "irreversible";
+export type Backend = { kind: "native" } | { kind: "wsl"; distro?: string | null };
+
+export interface Task {
+  id: string;
+  name: string;
+  cwd: string;
+  agent: Agent;
+  mode: Mode;
+  backend: Backend;
+  model: string | null;
+  level: Level;
+  floor: Gate;
+  sessionId: string | null;
+  alwaysAllow: string[];
+  started: boolean;
+  archived: boolean;
+  totalCostUsd: number;
+  lastResult: string | null;
+  createdAt: number;
+  updatedAt: number;
+  /** "main" for the main session. */
+  role?: string | null;
+  /** The main session that started it, if any. */
+  parent?: string | null;
+  /** Index into the session palette, 0 to 7. */
+  color?: number | null;
+  /** Unsent text in the message box. */
+  draft?: string;
+}
+
+export interface Ask {
+  taskId: string;
+  requestId: string;
+  toolName: string;
+  input: Record<string, unknown>;
+  toolUseId: string | null;
+  title: string | null;
+  description: string | null;
+  risk: Risk;
+  verdict: "ask" | "ask_every_time" | "allow" | "allow_and_flag";
+}
+
+export type LiveState = "idle" | "starting" | "running" | "waiting" | "stopped" | "error";
+
+export interface Live {
+  taskId: string;
+  state: LiveState;
+  pending: Ask[];
+  error: string | null;
+  authError?: boolean;
+  /** What it is doing right now, in a few words ("Running npm test"). */
+  activity?: string | null;
+  /** When it entered its current state (ms since the epoch). */
+  since?: number;
+  /** When it started what `activity` describes (ms since the epoch). */
+  stepSince?: number;
+}
+
+export interface ProgramPaths {
+  nativeProgram?: string | null;
+  wslCommand?: string | null;
+}
+
+export interface AgentConfig extends ProgramPaths {
+  defaultModel?: string | null;
+}
+
+export type AuthState = "missing" | "signed_out" | "signed_in" | "rejected" | "unknown";
+
+export interface LoginCheck {
+  ok: boolean;
+  at: number;
+  message: string | null;
+}
+
+export interface AgentStatus {
+  agent: Agent;
+  state: AuthState;
+  version: string | null;
+  account: string | null;
+  source?: string | null;
+  checked?: LoginCheck | null;
+  detail: string | null;
+}
+
+export interface SlashCommand {
+  name: string;
+  description: string;
+  argumentHint?: string | null;
+}
+
+export interface ClaudeLoginInfo {
+  check: LoginCheck | null;
+  checking: boolean;
+  tokenVars: string[];
+  loginOnly: boolean;
+}
+
+export interface ModelOption {
+  id: string;
+  label: string;
+  hint?: string | null;
+}
+
+export interface Learned {
+  text: string;
+  /** When it was kept or last confirmed, ms. */
+  at: number;
+}
+
+export interface Settings {
+  agents: Record<Agent, AgentConfig>;
+  defaultAgent: Agent;
+  defaultBackend: Backend;
+  defaultLevel: Level;
+  theme: "system" | "dark" | "light";
+  useLoginOnly: boolean;
+  checkLoginOnStart: boolean;
+  localUrl: string;
+  localOnly: boolean;
+  sendWithEnter: boolean;
+  replyStyle: "brief" | "balanced" | "detailed";
+  reactInsteadOfRepeating: boolean;
+  pushback: boolean;
+  learned: Learned[];
+  voice: VoiceSettings;
+}
+
+export interface VoicePart {
+  id: string;
+  weight: number;
+}
+
+export interface VoiceSettings {
+  /** "builtin" runs Kokoro and Whisper inside the app; "servers" uses your own. */
+  engine: "builtin" | "servers";
+  kokoroUrl: string;
+  voices: VoicePart[];
+  speed: number;
+  pauseMs: number;
+  autoRead: boolean;
+  whisperUrl: string;
+  whisperLanguage: string;
+}
+
+export interface ServerState {
+  running: boolean;
+  url: string;
+  error: string | null;
+}
+
+export interface ModelState {
+  id: string;
+  title: string;
+  bytes: number;
+  installed: boolean;
+  downloading: boolean;
+  loaded: boolean;
+  inUse: boolean;
+}
+
+export interface VoiceStatus {
+  engine: "builtin" | "servers";
+  kokoro: ServerState;
+  voices: string[];
+  whisper: ServerState;
+  models: ModelState[];
+}
+
+export interface VoiceDownload {
+  id: string;
+  phase: "downloading" | "unpacking" | "ready" | "cancelled" | "error";
+  done?: number;
+  total?: number;
+  error?: string;
+}
+
+export interface Sentence {
+  text: string;
+  stop: boolean;
+}
+
+export interface LocalInfo {
+  running: boolean;
+  loading: boolean;
+  models: string[];
+  url: string;
+  error: string | null;
+}
+
+export interface Reach {
+  name: string;
+  host: string;
+  ok: boolean;
+  ms: number | null;
+  error: string | null;
+}
+
+export interface Connections {
+  online: boolean;
+  hosts: Reach[];
+  proxy: string | null;
+  local: LocalInfo;
+  toolsServer: string | null;
+  checkedAt: number;
+}
+
+/** One line of a task's log, as written by the Rust side. */
+export type LogEntry = { kind: string; ts: number } & Record<string, any>;
+
+export type Decision = "allow" | "always" | "deny" | "deny_and_stop";
+
+export const api = {
+  appInfo: () => invoke<{ build: string; dataDir: string; os: string; recovered?: string[] }>("app_info"),
+  listTasks: () => invoke<Task[]>("list_tasks"),
+  voiceStatus: () => invoke<VoiceStatus>("voice_status"),
+  ttsPrepare: (text: string) => invoke<Sentence[]>("tts_prepare", { text }),
+  /** One sentence as WAV audio. */
+  ttsSpeak: (text: string, voice?: VoiceSettings) => invoke<ArrayBuffer>("tts_speak", { text, voice: voice ?? null }),
+  /** A WAV recording, typed out. */
+  sttTranscribe: (wav: Uint8Array) => invoke<string>("stt_transcribe", wav),
+  /** Fetch a built-in voice model; progress comes as `voice-download` events. */
+  voiceDownload: (id: string) => invoke<void>("voice_download", { id }),
+  voiceCancelDownload: (id: string) => invoke<void>("voice_cancel_download", { id }),
+  voiceRemove: (id: string) => invoke<void>("voice_remove", { id }),
+  /** Load Kokoro or Whisper ahead of use, so the first sentence comes quicker. */
+  voiceWarm: (which: "kokoro" | "whisper") => invoke<void>("voice_warm", { which }),
+  liveStates: () => invoke<Live[]>("live_states"),
+  createTask: (task: {
+    name: string;
+    cwd: string;
+    agent: Agent;
+    mode: Mode;
+    backend: Backend;
+    model: string | null;
+    level: Level;
+  }) => invoke<Task>("create_task", { task }),
+  setModel: (taskId: string, model: string | null) => invoke<void>("set_task_model", { taskId, model }),
+  renameTask: (taskId: string, name: string) => invoke<void>("rename_task", { taskId, name }),
+  setLevel: (taskId: string, level: Level) => invoke<void>("set_task_level", { taskId, level }),
+  forgetAlwaysAllow: (taskId: string) => invoke<void>("forget_always_allow", { taskId }),
+  archiveTask: (taskId: string, archived: boolean) => invoke<void>("archive_task", { taskId, archived }),
+  deleteTask: (taskId: string) => invoke<void>("delete_task", { taskId }),
+  history: (taskId: string) => invoke<LogEntry[]>("task_history", { taskId }),
+  getSettings: () => invoke<Settings>("get_settings"),
+  saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
+  probeAgent: (agent: Agent, backend: Backend, paths: ProgramPaths) =>
+    invoke<AgentStatus>("probe_agent", { agent, backend, paths }),
+  agentStatuses: (backend: Backend) => invoke<AgentStatus[]>("agent_statuses", { backend }),
+  listModels: (agent: Agent, backend: Backend) => invoke<ModelOption[]>("list_models", { agent, backend }),
+  signOut: (agent: Agent, backend: Backend) => invoke<void>("sign_out", { agent, backend }),
+  loginOpen: (agent: Agent, backend: Backend, deviceCode: boolean, cols: number, rows: number) =>
+    invoke<{ attached: boolean; replay: string; generation: number }>("login_open", { agent, backend, deviceCode, cols, rows }),
+  wslAvailable: () => invoke<boolean>("wsl_available"),
+  send: (taskId: string, text: string) => invoke<void>("send_message", { taskId, text }),
+  perfMark: (label: string, detail?: string) => invoke<boolean>("perf_mark", { label, detail }).catch(() => false),
+  freshStart: (taskId: string) => invoke<void>("fresh_start", { taskId }),
+  react: (taskId: string, emoji: string, target: number) => invoke<void>("react_to_reply", { taskId, emoji, target }),
+  respond: (taskId: string, requestId: string, decision: Decision, message?: string) =>
+    invoke<void>("respond_permission", { taskId, requestId, decision, message: message ?? null, editedInput: null }),
+  interrupt: (taskId: string) => invoke<void>("interrupt_task", { taskId }),
+  stop: (taskId: string) => invoke<void>("stop_task", { taskId }),
+  ptyOpen: (taskId: string, cols: number, rows: number) =>
+    invoke<{ attached: boolean; replay: string }>("pty_open", { taskId, cols, rows }),
+  ptyWrite: (taskId: string, data: string) => invoke<void>("pty_write", { taskId, data }),
+  ptyResize: (taskId: string, cols: number, rows: number) => invoke<void>("pty_resize", { taskId, cols, rows }),
+  ptyKill: (taskId: string) => invoke<void>("pty_kill", { taskId }),
+  warmSession: (taskId: string) => invoke<void>("warm_session", { taskId }),
+  newConversation: (taskId: string) => invoke<void>("new_conversation", { taskId }),
+  checkClaudeLogin: () => invoke<LoginCheck>("check_claude_login"),
+  claudeLoginInfo: () => invoke<ClaudeLoginInfo>("claude_login_info"),
+  taskCommands: (taskId: string) => invoke<SlashCommand[]>("task_commands", { taskId }),
+  openMainSession: () => invoke<Task>("open_main_session"),
+  setColor: (taskId: string, color: number) => invoke<void>("set_task_color", { taskId, color }),
+  setDraft: (taskId: string, text: string) => invoke<void>("set_draft", { taskId, text }),
+  previewUrl: (p: { taskId?: string; path?: string; html?: string }) =>
+    invoke<string>("preview_url", { taskId: p.taskId ?? null, path: p.path ?? null, html: p.html ?? null }),
+  readNotes: (taskId: string) => invoke<string | null>("read_notes", { taskId }),
+  readTaskFile: (taskId: string, path: string) => invoke<string>("read_task_file", { taskId, path }),
+  openPreview: (p: { taskId?: string; path?: string; html?: string }) =>
+    invoke<void>("open_preview", { taskId: p.taskId ?? null, path: p.path ?? null, html: p.html ?? null }),
+  localInfo: () => invoke<LocalInfo>("local_info"),
+  connections: () => invoke<Connections>("connections"),
+};
+
+export function on<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn> {
+  return listen<T>(event, (e) => handler(e.payload));
+}
+
+export function decodeBase64(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}

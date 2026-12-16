@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod tools;
+
 /// How much damage an action can do. Ordered from least to most risky.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -98,9 +100,24 @@ pub fn capped_level(level: Level, ceiling: Level) -> Level {
 mod tests {
     use super::*;
 
-    const RISKS: [Risk; 4] = [Risk::Read, Risk::Reversible, Risk::External, Risk::Irreversible];
-    const GATES: [Gate; 4] = [Gate::None, Gate::ReviewAfter, Gate::ApproveBefore, Gate::AlwaysHuman];
-    const LEVELS: [Level; 4] = [Level::Draft, Level::Ask, Level::ActThenReport, Level::Autonomous];
+    const RISKS: [Risk; 4] = [
+        Risk::Read,
+        Risk::Reversible,
+        Risk::External,
+        Risk::Irreversible,
+    ];
+    const GATES: [Gate; 4] = [
+        Gate::None,
+        Gate::ReviewAfter,
+        Gate::ApproveBefore,
+        Gate::AlwaysHuman,
+    ];
+    const LEVELS: [Level; 4] = [
+        Level::Draft,
+        Level::Ask,
+        Level::ActThenReport,
+        Level::Autonomous,
+    ];
 
     #[test]
     fn effective_gate_is_never_looser_than_either_input() {
@@ -109,7 +126,10 @@ mod tests {
                 for l in LEVELS {
                     let e = effective_gate(g, r, l);
                     assert!(e >= g, "{e:?} looser than plan gate {g:?}");
-                    assert!(e >= policy_gate(r, l), "{e:?} looser than policy for {r:?}/{l:?}");
+                    assert!(
+                        e >= policy_gate(r, l),
+                        "{e:?} looser than policy for {r:?}/{l:?}"
+                    );
                 }
             }
         }

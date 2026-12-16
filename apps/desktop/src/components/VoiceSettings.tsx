@@ -1,0 +1,319 @@
+import { useEffect, useState } from "react";
+import { AudioLines, Check, Download, RefreshCw, Trash2, X, Zap } from "lucide-react";
+import { api, type ModelState, type VoicePart, type VoiceSettings, type VoiceStatus } from "../api";
+import { KNOWN_VOICES, preview, VOICE_GROUPS, voiceName } from "../voice";
+import { busy, cancel, download, mb, needModel, remove, useDownloads } from "../voiceModels";
+import { ModelOffer } from "./ModelOffer";
+import { Button, Field, inputClass, Toggle } from "./ui";
+
+const SAMPLE = "The build passed. Your release is ready at 9:30, and it cost $4.20 to run.";
+
+/** Kokoro reads replies aloud; Whisper types what you say. Both run on this computer,
+ *  inside the app by default, or as servers of your own. */
+export function VoiceSection({ voice, onChange }: { voice: VoiceSettings; onChange: (v: VoiceSettings) => void }) {
+  const [status, setStatus] = useState<VoiceStatus | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [trying, setTrying] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const check = () => {
+    setChecking(true);
+    api
+      .voiceStatus()
+      .then(setStatus)
+      .catch(() => setStatus(null))
+      .finally(() => setChecking(false));
+  };
+  useEffect(check, []);
+
+  // A download finishing or a model being removed changes what's installed.
+  const downloads = useDownloads();
+  const finished = Object.entries(downloads)
+    .filter(([, p]) => p.phase === "ready")
+    .map(([id]) => id)
+    .join();
+  useEffect(() => {
+    if (finished) check();
+  }, [finished]);
+
+  const builtin = voice.engine !== "servers";
+  const offered = builtin
+    ? status?.engine === "builtin" && status.voices.length
+      ? status.voices
+      : KNOWN_VOICES
+    : status?.engine === "servers" && status.voices.length
+      ? status.voices
+      : KNOWN_VOICES;
+  // The Whisper model the language set here would use: English only is smaller and quicker.
+  const whisperId = !voice.whisperLanguage.trim() || voice.whisperLanguage.trim().toLowerCase() === "en" ? "whisper-base.en" : "whisper-base";
+  const shown = (status?.models ?? []).filter((m) => m.id === "kokoro" || m.id === whisperId || m.installed);
+  const removeModel = (id: string) => {
+    remove(id)
+      .then(check)
+      .catch((e) => setError(String(e)));
+  };
+  const set = (p: Partial<VoiceSettings>) => onChange({ ...voice, ...p });
+
+  // One row per accent and voice type, so a blend can mix US and UK, male and female.
+  const partFor = (prefix: string) => voice.voices.find((v) => v.id.startsWith(prefix));
+  const setPart = (prefix: string, part: VoicePart | null) => {
+    const rest = voice.voices.filter((v) => !v.id.startsWith(prefix));
+    set({ voices: part ? [...rest, part] : rest });
+  };
+
+  const tryIt = async () => {
+    setTrying(true);
+    setError(null);
+    try {
+      await preview(SAMPLE, voice);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setTrying(false);
+    }
+  };
+
+  return (
+    <fieldset className="rounded-lg border border-line px-3 py-3 space-y-3">
+      <legend className="px-1 text-[13px] font-medium">Voice</legend>
+      <div role="radiogroup" aria-label="Where Kokoro and Whisper run" className="inline-flex rounded-md border border-line p-0.5 text-[12.5px]">
+        {(
+          [
+            ["builtin", "Built into the app"],
+            ["servers", "My own servers"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            role="radio"
+            aria-checked={voice.engine === id || (id === "builtin" && builtin)}
+            onClick={() => set({ engine: id })}
+            className={`h-7 rounded px-3 ${(id === "builtin") === builtin ? "bg-raised text-text" : "text-muted hover:text-text"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {builtin ? (
+        <div className="space-y-1.5">
+          <p className="text-[12px] text-muted">
+            Kokoro and Whisper start and stop with agent-rs. Each loads the first time you use it and is let go after 15 minutes without use. Each needs a one-time download.
+          </p>
+          {shown.map((m) => (
+            <ModelRow key={m.id} m={m} whisperId={whisperId} onRemove={() => removeModel(m.id)} />
+          ))}
+          {!status && <p className="text-[12px] text-muted">Checking what's downloaded…</p>}
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px]">
+            <Running label="Kokoro, for reading aloud" ok={status?.engine === "servers" ? status.kokoro.running : undefined} />
+            <Running label="Whisper, for the mic" ok={status?.engine === "servers" ? status.whisper.running : undefined} />
+            <Button small tone="quiet" onClick={check} disabled={checking}>
+              <RefreshCw className={checking ? "animate-spin" : ""} />
+              Check again
+            </Button>
+          </div>
+          {status?.engine !== "servers" ? (
+            <p className="text-[12px] text-muted">Save to check your servers.</p>
+          ) : (
+            (!status.kokoro.running || !status.whisper.running) && (
+              <p className="text-[12px] text-muted">Start them yourself; the guide has the commands. agent-rs only talks to them on this computer.</p>
+            )
+          )}
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Kokoro address">
+              <input className={inputClass} value={voice.kokoroUrl} onChange={(e) => set({ kokoroUrl: e.target.value })} placeholder="http://127.0.0.1:8880" />
+            </Field>
+            <Field label="Whisper address">
+              <input className={inputClass} value={voice.whisperUrl} onChange={(e) => set({ whisperUrl: e.target.value })} placeholder="http://127.0.0.1:8081" />
+            </Field>
+          </div>
+        </>
+      )}
+
+      <div>
+        <p className="text-[13px]">Voice blend</p>
+        <p className="text-[12px] text-muted mb-2">Pick up to one voice of each kind. Their shares set how much each one comes through.</p>
+        <div className="space-y-1.5">
+          {VOICE_GROUPS.map((g) => {
+            const part = partFor(g.prefix);
+            const choices = offered.filter((id) => id.startsWith(g.prefix));
+            return (
+              <div key={g.prefix} className="grid grid-cols-[92px_1fr_120px_28px] items-center gap-2">
+                <span className="text-[12.5px] text-muted">{g.label}</span>
+                <select
+                  className={inputClass}
+                  aria-label={`${g.label} voice`}
+                  value={part?.id ?? ""}
+                  onChange={(e) => setPart(g.prefix, e.target.value ? { id: e.target.value, weight: part?.weight ?? 1 } : null)}
+                >
+                  <option value="">None</option>
+                  {choices.map((id) => (
+                    <option key={id} value={id}>
+                      {voiceName(id)}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="range"
+                  min={1}
+                  max={5}
+                  step={1}
+                  disabled={!part}
+                  aria-label={`${g.label} share`}
+                  value={part?.weight ?? 1}
+                  onChange={(e) => part && setPart(g.prefix, { ...part, weight: +e.target.value })}
+                  className="accent-[var(--c-accent)] disabled:opacity-40"
+                />
+                <span className="text-[12px] tabular-nums text-muted">{part ? `×${part.weight}` : ""}</span>
+              </div>
+            );
+          })}
+        </div>
+        <div className="mt-2 flex items-center gap-2">
+          <Button small onClick={tryIt} disabled={trying || !voice.voices.length}>
+            <AudioLines className={trying ? "animate-pulse" : ""} />
+            Try this voice
+          </Button>
+          {!voice.voices.length && <span className="text-[12px] text-muted">Pick at least one voice.</span>}
+          {error && needModel(error) ? (
+            <ModelOffer {...needModel(error)!} onReady={() => void tryIt()} />
+          ) : (
+            error && <span className="text-[12px] text-err">{error}</span>
+          )}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <Slider label="Speed" value={voice.speed} min={0.5} max={2} step={0.05} show={(v) => `${v.toFixed(2)}×`} onChange={(speed) => set({ speed })} />
+        <Slider
+          label="Pause after a full stop"
+          value={voice.pauseMs}
+          min={0}
+          max={1500}
+          step={50}
+          show={(v) => (v ? `${(v / 1000).toFixed(2)} s` : "None")}
+          onChange={(pauseMs) => set({ pauseMs })}
+        />
+      </div>
+
+      <Toggle
+        checked={voice.autoRead}
+        onChange={(autoRead) => set({ autoRead })}
+        label="Read new replies aloud"
+        hint="When a session you're looking at finishes, its last reply is read. Code, tables, links and commit ids are skipped; times and amounts are read."
+      />
+
+      <Field label="Language you speak">
+        <input
+          className={`${inputClass} max-w-[140px]`}
+          value={voice.whisperLanguage}
+          onChange={(e) => set({ whisperLanguage: e.target.value })}
+          placeholder="en"
+          title="A language code such as en or af, or auto to detect it"
+        />
+      </Field>
+      <p className="-mt-2 text-[12px] text-muted">
+        en uses the quicker English model. A code like af, or auto, uses the model that knows many languages.
+      </p>
+    </fieldset>
+  );
+}
+
+/** One built-in model: download it, watch it come in, see if it's loaded, remove it. */
+function ModelRow({ m, whisperId, onRemove }: { m: ModelState; whisperId: string; onRemove: () => void }) {
+  const p = useDownloads()[m.id];
+  const going = busy(p) || (m.downloading && p?.phase !== "ready" && p?.phase !== "cancelled" && p?.phase !== "error");
+  const installed = m.installed || p?.phase === "ready";
+  const pct = p && p.total ? Math.min(100, Math.round((p.done / p.total) * 100)) : 0;
+  const role = m.id === "kokoro" ? "Reads replies aloud" : m.id === "whisper-base.en" ? "Types what you say, in English" : "Types what you say, in many languages";
+  const unused = m.id !== "kokoro" && m.id !== whisperId;
+  return (
+    <div className="grid grid-cols-[1fr_auto] items-center gap-3 rounded-md bg-raised/60 px-2.5 py-2">
+      <div className="min-w-0">
+        <p className="text-[13px]">
+          {m.title}
+          <span className="ml-2 text-[12px] text-muted">{mb(m.bytes)}</span>
+        </p>
+        <p className="text-[12px] text-muted">
+          {role}
+          {unused && installed ? ". Not used with the language set below." : ""}
+        </p>
+        {going && (
+          <div className="mt-1.5 flex items-center gap-2">
+            <span className="h-1 flex-1 rounded-full bg-line overflow-hidden" aria-hidden>
+              <span className="block h-full bg-accent transition-[width]" style={{ width: `${p?.phase === "unpacking" ? 100 : pct}%` }} />
+            </span>
+            <span className="text-[11.5px] tabular-nums text-muted" aria-live="polite">
+              {p?.phase === "unpacking" ? "Unpacking…" : `${pct}%`}
+            </span>
+          </div>
+        )}
+        {p?.phase === "error" && <p className="mt-1 text-[12px] text-err">The download failed: {p.error}</p>}
+      </div>
+      <div className="flex items-center gap-1.5">
+        {going ? (
+          <Button small tone="quiet" onClick={() => cancel(m.id)}>
+            <X />
+            Cancel
+          </Button>
+        ) : installed ? (
+          <>
+            <span className="inline-flex items-center gap-1 text-[12px] text-run" title={m.loaded ? "In memory now. Let go after 15 minutes without use." : "Downloaded. Loads the first time you use it."}>
+              {m.loaded ? <Zap className="size-3.5" /> : <Check className="size-3.5" />}
+              {m.loaded ? "Loaded" : "Ready"}
+            </span>
+            <Button small tone="quiet" onClick={onRemove} title="Delete the download to free the space" aria-label={`Remove ${m.title}`}>
+              <Trash2 />
+            </Button>
+          </>
+        ) : (
+          <Button small onClick={() => download(m.id)}>
+            <Download />
+            Download
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Running({ label, ok }: { label: string; ok: boolean | undefined }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span className={`size-2 rounded-full ${ok ? "bg-run" : ok === false ? "bg-line" : "bg-line animate-pulse"}`} aria-hidden />
+      {label}
+      <span className="text-muted">{ok ? "is running" : ok === false ? "isn't running" : ""}</span>
+    </span>
+  );
+}
+
+function Slider({
+  label,
+  value,
+  min,
+  max,
+  step,
+  show,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  show: (v: number) => string;
+  onChange: (v: number) => void;
+}) {
+  return (
+    <label className="block">
+      <span className="flex justify-between text-[13px]">
+        {label}
+        <span className="text-[12px] tabular-nums text-muted">{show(value)}</span>
+      </span>
+      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(+e.target.value)} className="mt-1 w-full accent-[var(--c-accent)]" />
+    </label>
+  );
+}
