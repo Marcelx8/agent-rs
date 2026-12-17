@@ -28,7 +28,8 @@ import { BOOTED_AT, refreshConnections, requestSignIn, saveSettings, selectTask,
 import { canPreview, isRich, parseReply, REACTIONS, scVar } from "../session";
 import { serviceFor, ServiceIcon } from "../services";
 import { AskCard } from "./AskCard";
-import { Md } from "./Rich";
+import { CodeBlock, Md } from "./Rich";
+import { splitCode } from "../compose";
 import { StreamMd } from "./StreamMd";
 import { VoiceButtons } from "./VoiceButtons";
 import { play } from "../voice";
@@ -550,11 +551,29 @@ function KeepChip({ text }: { text: string }) {
   );
 }
 
-function UserBubble({ text, react }: { text: string; react?: string }) {
+function UserBubble({ text, images, react }: { text: string; images?: string[]; react?: string }) {
+  const pieces = useMemo(() => splitCode(text), [text]);
   return (
     <div className="row flex justify-end">
-      <div className="relative max-w-[80%] rounded-2xl rounded-br-md bg-raised border border-line px-4 py-2.5 whitespace-pre-wrap">
-        {text}
+      <div className="relative max-w-[80%] min-w-0 rounded-2xl rounded-br-md bg-raised border border-line px-4 py-2.5 whitespace-pre-wrap prose-claude">
+        {images && images.length > 0 && (
+          <div className={`flex flex-wrap gap-2 justify-end ${text ? "mb-2" : ""}`}>
+            {images.map((src, i) => (
+              <img key={i} src={src} alt={`Pasted image ${i + 1}`} className="h-24 max-w-[180px] object-cover rounded-md border border-line bg-base" />
+            ))}
+          </div>
+        )}
+        {pieces.map((p, i) =>
+          p.type === "text" ? (
+            p.text
+          ) : p.type === "code" ? (
+            <code key={i}>{p.text}</code>
+          ) : (
+            <div key={i} className="whitespace-normal my-1 text-left [&_pre]:whitespace-pre">
+              <CodeBlock lang={p.lang} code={p.code} />
+            </div>
+          ),
+        )}
         {react && (
           <span
             className="absolute -bottom-2.5 left-3 rounded-full border border-line bg-panel px-1.5 text-[13px] leading-5"
@@ -648,7 +667,7 @@ function Thinking({ text }: { text: string }) {
 const EntryRow = memo(function EntryRow({ e, ctx, current, quiet }: { e: LogEntry; ctx: Ctx; current: boolean; quiet: boolean }) {
   switch (e.kind) {
     case "prompt":
-      return e.from === "main" ? <BriefBubble text={e.text} /> : <UserBubble text={e.text} react={ctx.aiReacts.get(e.ts)} />;
+      return e.from === "main" ? <BriefBubble text={e.text} /> : <UserBubble text={e.text} images={e.images} react={ctx.aiReacts.get(e.ts)} />;
     case "reaction":
       return e.sent ? <ReactionSent emoji={e.emoji} /> : null;
     case "update":

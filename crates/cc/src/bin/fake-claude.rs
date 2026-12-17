@@ -192,7 +192,17 @@ fn main() {
                 );
             }
             Some("user") => {
-                let text = v["message"]["content"].as_str().unwrap_or("").to_string();
+                // A prompt is a string, or blocks when images are pasted in.
+                let content = &v["message"]["content"];
+                let text = match content.as_array() {
+                    Some(blocks) => {
+                        let images = blocks.iter().filter(|b| b["type"] == "image").count();
+                        let words: Vec<&str> =
+                            blocks.iter().filter_map(|b| b["text"].as_str()).collect();
+                        format!("[{images} image(s)] {}", words.join("\n"))
+                    }
+                    None => content.as_str().unwrap_or("").to_string(),
+                };
                 if !started {
                     started = true;
                     out(

@@ -219,6 +219,9 @@ export interface Connections {
 /** One line of a task's log, as written by the Rust side. */
 export type LogEntry = { kind: string; ts: number } & Record<string, any>;
 
+/** An image pasted into the message box: the full image for Claude, a small preview for the log. */
+export type PastedImage = { mediaType: string; data: string; thumb: string };
+
 export type Decision = "allow" | "always" | "deny" | "deny_and_stop";
 
 export const api = {
@@ -263,7 +266,7 @@ export const api = {
   loginOpen: (agent: Agent, backend: Backend, deviceCode: boolean, cols: number, rows: number) =>
     invoke<{ attached: boolean; replay: string; generation: number }>("login_open", { agent, backend, deviceCode, cols, rows }),
   wslAvailable: () => invoke<boolean>("wsl_available"),
-  send: (taskId: string, text: string) => invoke<void>("send_message", { taskId, text }),
+  send: (taskId: string, text: string, images: PastedImage[] = []) => invoke<void>("send_message", { taskId, text, images }),
   perfMark: (label: string, detail?: string) => invoke<boolean>("perf_mark", { label, detail }).catch(() => false),
   freshStart: (taskId: string) => invoke<void>("fresh_start", { taskId }),
   react: (taskId: string, emoji: string, target: number) => invoke<void>("react_to_reply", { taskId, emoji, target }),

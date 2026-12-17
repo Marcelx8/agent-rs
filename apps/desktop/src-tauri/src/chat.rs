@@ -589,13 +589,24 @@ pub async fn send_message(
     core: CoreState<'_>,
     task_id: String,
     text: String,
+    images: Option<Vec<PastedImage>>,
 ) -> Result<(), String> {
     // Async so it runs on the tokio runtime the session's tasks need.
     let text = text.trim().to_string();
-    if text.is_empty() {
+    let images = images.unwrap_or_default();
+    if text.is_empty() && images.is_empty() {
         return Err("Type a message first.".into());
     }
     let core = core.inner().clone();
+    if !images.is_empty() && core.task(&task_id)?.agent != Agent::Claude {
+        return Err("Only Claude sessions take pasted images.".into());
+    }
+    let blocks = images
+        .iter()
+        .map(PastedImage::block)
+        .collect::<Result<Vec<_>, _>>()?;
+    // The log keeps the small preview only; the full image goes to Claude.
+    let thumbs: Vec<&str> = images.iter().map(|i| i.thumb.as_str()).collect();
     // A 🙏 since the last message rides along with this one.
     let sent = match thanks_waiting(&core, &task_id) {
         Some(ts) => {
@@ -608,13 +619,44 @@ pub async fn send_message(
         }
         None => text.clone(),
     };
-    send_text(
-        &app,
-        &core,
-        &task_id,
-        &sent,
-        json!({ "kind": "prompt", "text": text, "sent": (sent != text).then_some(&sent) }),
-    )
+    let mut entry =
+        json!({ "kind": "prompt", "text": text, "sent": (sent != text).then_some(&sent) });
+    if !thumbs.is_empty() {
+        entry["images"] = json!(thumbs);
+    }
+    send_content(&app, &core, &task_id, &sent, &blocks, entry)
+}
+
+/// An image pasted into the message box.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PastedImage {
+    /// image/png, image/jpeg, image/gif or image/webp.
+    media_type: String,
+    /// The image, base64.
+    data: String,
+    /// A small data: URL preview for the transcript.
+    thumb: String,
+}
+
+/// The Messages API caps a base64 image at 5 MB.
+const MAX_IMAGE_B64: usize = 5 * 1024 * 1024;
+
+impl PastedImage {
+    fn block(&self) -> Result<Value, String> {
+        if !["image/png", "image/jpeg", "image/gif", "image/webp"]
+            .contains(&self.media_type.as_str())
+        {
+            return Err(format!("Claude can't read {} images.", self.media_type));
+        }
+        if self.data.len() > MAX_IMAGE_B64 {
+            return Err("That image is too big to send (over 5 MB).".into());
+        }
+        Ok(json!({
+            "type": "image",
+            "source": { "type": "base64", "media_type": self.media_type, "data": self.data }
+        }))
+    }
 }
 
 /// The reply a 🙏 went on, if it hasn't gone to the session yet.
@@ -673,12 +715,26 @@ pub fn send_text(
     text: &str,
     entry: Value,
 ) -> Result<(), String> {
+    send_content(app, core, task_id, text, &[], entry)
+}
+
+/// [`send_text`] with image blocks before the text (Claude sessions only).
+pub fn send_content(
+    app: &AppHandle,
+    core: &Arc<Core>,
+    task_id: &str,
+    text: &str,
+    images: &[Value],
+    entry: Value,
+) -> Result<(), String> {
     if core.task(task_id)?.agent == Agent::Local {
         return crate::local::send(app, core, task_id, entry);
     }
     let session = ensure_session(app, core, task_id)?;
     core.record(app, task_id, entry);
-    session.send_prompt(text).map_err(|e| e.to_string())?;
+    session
+        .send_prompt_with_images(text, images)
+        .map_err(|e| e.to_string())?;
     core.update_task(app, task_id, true, |_| {});
     core.set_live(app, task_id, |l| l.auth_error = false);
     refresh_live(app, core, task_id, Some("running"));

@@ -129,7 +129,7 @@ function ChartBlock({ code }: { code: string }) {
 
 const PREVIEW_LANGS = new Set(["html", "svg", "xml"]);
 
-function CodeBlock({ lang, code }: { lang: string; code: string }) {
+export function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [copied, setCopied] = useState(false);
   const previewable = PREVIEW_LANGS.has(lang) && /<(html|body|div|svg|section|main|!doctype)/i.test(code);
   return (

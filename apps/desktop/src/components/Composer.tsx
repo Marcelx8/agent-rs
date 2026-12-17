@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CircleStop, Hand, SendHorizontal, Slash } from "lucide-react";
+import { CircleStop, Code2, Hand, ImagePlus, SendHorizontal, Slash, X } from "lucide-react";
 import { api, type LiveState, type SlashCommand } from "../api";
 import { AGENT_INFO } from "../agents";
 import { loadCommands, requestSignIn, useApp } from "../state";
@@ -9,6 +9,7 @@ import { ModelOffer } from "./ModelOffer";
 import { needModel } from "../voiceModels";
 import { flushDraft, getDraft, setDraft } from "../drafts";
 import { MOD } from "../platform";
+import { codeEnter, codeTab, getImages, inFence, readImage, setImages, wrapInCode, type Attachment, type Edit } from "../compose";
 
 /** Commands agent-rs handles itself; Claude's own versions only work in its terminal screen. */
 const LOCAL: (SlashCommand & { local: true })[] = [
@@ -28,6 +29,12 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
     setTextState(v);
     setDraft(taskId, v);
   };
+  const [images, setImagesState] = useState<Attachment[]>(() => getImages(taskId));
+  const [caret, setCaret] = useState(0);
+  const setImagesFor = (id: string, list: Attachment[]) => {
+    setImages(id, list);
+    if (shown.current === id) setImagesState(list);
+  };
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -43,11 +50,37 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
   const agentLabel = useApp((s) => AGENT_INFO[s.tasks[taskId]?.agent ?? "claude"].label);
   const isLocal = useApp((s) => s.tasks[taskId]?.agent === "local");
   const live = busy || state === "idle";
+  const takesImages = useApp((s) => (s.tasks[taskId]?.agent ?? "claude") === "claude");
+  const coding = inFence(text, caret);
+
+  /** Apply an edit from the code helpers and put the caret where it belongs. */
+  const apply = (edit: Edit) => {
+    setText(edit.text);
+    setCaret(edit.caret);
+    requestAnimationFrame(() => ref.current?.setSelectionRange(edit.caret, edit.caret));
+  };
+
+  const addImages = async (files: File[]) => {
+    if (!files.length) return;
+    if (!takesImages) {
+      setError(`${agentLabel} sessions can't take images. Paste them into a Claude session.`);
+      return;
+    }
+    const id = taskId;
+    try {
+      const read = await Promise.all(files.map(readImage));
+      setImagesFor(id, [...getImages(id), ...read]);
+      setError(null);
+    } catch (e) {
+      setError(`Couldn't read that image: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
 
   useEffect(() => {
     // Each session keeps its own unsent text, with the cursor at its end.
     const draft = getDraft(taskId);
     setTextState(draft);
+    setImagesState(getImages(taskId));
     requestAnimationFrame(() => ref.current?.setSelectionRange(draft.length, draft.length));
     return () => flushDraft(taskId);
   }, [taskId]);
@@ -134,14 +167,18 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
   };
 
   const send = async () => {
-    if (!text.trim() || sending) return;
+    if ((!text.trim() && !images.length) || sending) return;
     setSending(true);
     setError(null);
     setNotice(null);
     try {
-      if (!(await runLocal(text))) {
-        await api.send(taskId, text);
-        clearSent(taskId);
+      if (images.length || !(await runLocal(text))) {
+        const id = taskId;
+        const sentImages = images;
+        await api.send(id, text, sentImages.map(({ mediaType, data, thumb }) => ({ mediaType, data, thumb })));
+        clearSent(id);
+        // Keep any pasted while this one was going.
+        setImagesFor(id, getImages(id).filter((a) => !sentImages.includes(a)));
       }
     } catch (e) {
       setError(String(e));
@@ -193,12 +230,55 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
             )}
           </div>
         )}
+        {images.length > 0 && (
+          <ul className="flex flex-wrap gap-2 mb-2" aria-label="Images to send">
+            {images.map((a) => (
+              <li key={a.id} className="relative group/thumb">
+                <img
+                  src={a.thumb}
+                  alt={a.name}
+                  title={a.name}
+                  className="h-16 max-w-[120px] object-cover rounded-md border border-line bg-base"
+                />
+                <button
+                  type="button"
+                  aria-label={`Remove ${a.name}`}
+                  title="Remove"
+                  onClick={() => setImagesFor(taskId, images.filter((x) => x !== a))}
+                  className="absolute -top-1.5 -right-1.5 grid place-items-center size-5 rounded-full bg-panel border border-line text-muted hover:text-text opacity-0 group-hover/thumb:opacity-100 focus:opacity-100 [&_svg]:size-3"
+                >
+                  <X />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
         <textarea
           ref={ref}
           value={text}
           onFocus={warm}
           onBlur={(e) => (lastCaret.current = [e.currentTarget.selectionStart, e.currentTarget.selectionEnd])}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+            setCaret(e.target.selectionStart);
+          }}
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+          onPaste={(e) => {
+            const files = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
+            if (!files.length) return;
+            // A copied image can come with a file name or HTML too; the image is what's wanted.
+            e.preventDefault();
+            void addImages(files);
+          }}
+          onDragOver={(e) => {
+            if ([...e.dataTransfer.items].some((i) => i.kind === "file" && i.type.startsWith("image/"))) e.preventDefault();
+          }}
+          onDrop={(e) => {
+            const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith("image/"));
+            if (!files.length) return;
+            e.preventDefault();
+            void addImages(files);
+          }}
           onKeyDown={(e) => {
             if (menuOpen) {
               if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -219,6 +299,34 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
                 return;
               }
             }
+            const el = e.currentTarget;
+            const [from, to] = [el.selectionStart, el.selectionEnd];
+            // ` around a selection makes it `code` (or a ``` block over several lines).
+            if (e.key === "`" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+              const edit = wrapInCode(text, from, to);
+              if (edit) {
+                e.preventDefault();
+                apply(edit);
+                return;
+              }
+            }
+            // In a ``` block, Tab indents and Enter is a new line (Ctrl+Enter still sends).
+            if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+              const edit = codeTab(text, from, to, e.shiftKey);
+              if (edit) {
+                e.preventDefault();
+                apply(edit);
+                return;
+              }
+            }
+            if (e.key === "Enter" && !e.nativeEvent.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+              const edit = codeEnter(text, from, to);
+              if (edit) {
+                e.preventDefault();
+                apply(edit);
+                return;
+              }
+            }
             // Ctrl+Enter (Cmd+Enter on a Mac) always sends. Plain Enter sends too unless that's turned off;
             // Shift+Enter is always a new line. IME composition never sends.
             if (e.key === "Enter" && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey || (withEnter && !e.shiftKey && !e.altKey))) {
@@ -230,16 +338,27 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
           placeholder={
             busy ? `Add a follow-up. It's sent when ${agentLabel} finishes this step.` : isLocal ? `Message ${agentLabel}.` : `Message ${agentLabel}. Type / for commands and skills.`
           }
-          className="w-full resize-y min-h-[64px] max-h-[40vh] rounded-md border border-line bg-base px-3 py-2 outline-none focus:border-accent placeholder:text-muted"
+          className={`w-full resize-y min-h-[64px] max-h-[40vh] rounded-md border border-line bg-base px-3 py-2 outline-none focus:border-accent placeholder:text-muted ${
+            coding ? "font-mono text-[13px]" : ""
+          }`}
         />
         <div className="flex items-center gap-2 mt-2">
-          <Button tone="primary" onClick={send} disabled={!text.trim() || sending}>
+          <Button tone="primary" onClick={send} disabled={(!text.trim() && !images.length) || sending}>
             <SendHorizontal />
             Send
           </Button>
           <MicButton onText={insertSpoken} onError={setError} />
           <span className="text-[12px] text-muted flex items-center gap-1">
-            {withEnter ? (
+            {coding ? (
+              <>
+                <Code2 className="size-3" aria-hidden />
+                <span className="mr-1">In a code block:</span>
+                <kbd>Enter</kbd>
+                <span className="mx-1">for a new line,</span>
+                <kbd>{MOD}</kbd> <kbd>Enter</kbd>
+                <span className="mx-1">to send</span>
+              </>
+            ) : withEnter ? (
               <>
                 <kbd>Enter</kbd>
                 <span className="mx-1">to send,</span>
@@ -252,10 +371,12 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
                 <span className="mx-1">to send{isLocal ? "" : ","}</span>
               </>
             )}
-            {!isLocal && (
+            {!isLocal && !coding && (
               <>
                 <Slash className="size-3" aria-hidden />
-                <span>for commands</span>
+                <span>for commands,</span>
+                <ImagePlus className="size-3 ml-1" aria-hidden />
+                <span>paste images</span>
               </>
             )}
           </span>

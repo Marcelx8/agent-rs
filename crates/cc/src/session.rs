@@ -213,6 +213,15 @@ impl ChatSession {
         self.send_raw(&protocol::user_message(text))
     }
 
+    /// Send a prompt with pasted images (Messages API image blocks).
+    pub fn send_prompt_with_images(
+        &self,
+        text: &str,
+        images: &[Value],
+    ) -> Result<(), SessionError> {
+        self.send_raw(&protocol::user_message_with_images(text, images))
+    }
+
     pub fn allow(&self, request_id: &str, input: Value) -> Result<(), SessionError> {
         self.send_raw(&protocol::allow(request_id, input))
     }

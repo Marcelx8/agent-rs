@@ -135,6 +135,8 @@ agent-rs shows what Claude Code does as it does it, not as raw data.
 - **Background commands.** Commands that keep running are marked **In the background**, and checks on them read as such.
 - **Compaction.** When a long conversation is compacted to make room, a divider marks the spot and how big it was. **What the summary kept** shows the summary Claude carries forward.
 - **Slash commands and skills.** Type **/** at the start of a message to see the commands and skills in that folder. Their output shows in the conversation.
+- **Code in a message.** Wrap words in single backticks for `inline code`, or select text and type **`** to wrap it (several lines become a block). Type **```** (optionally with a language, like ```ts) and press Enter to open a code block: the closing ``` is added for you, Enter adds lines, Tab indents, and Ctrl+Enter (⌘Enter on a Mac) sends. Your message shows the code formatted.
+- **Images.** Paste an image (or drop one) into the message box to send it to Claude with your message. Thumbnails show above the box; hover one and click × to remove it. You can send images with no text. Big images are scaled down to fit; Codex, Gemini and local sessions don't take images.
 - **Hooks, skills and CLAUDE.md** work as they do in your terminal, because every session runs the real `claude` program in its folder.
 
 ## Panels
