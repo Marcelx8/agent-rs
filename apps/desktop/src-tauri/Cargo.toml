@@ -48,7 +48,7 @@ nnnoiseless = { version = "0.5", default-features = false }
 tar = { version = "0.4", default-features = false }
 bzip2 = "0.6"
 # whisper.cpp, built into the app (only with the features above).
-whisper-rs = { version = "0.15", optional = true }
+whisper-rs = { version = "0.16", optional = true }
 
 # HTTPS for downloading the voice models: Windows' own TLS there, rustls elsewhere.
 [target.'cfg(windows)'.dependencies]

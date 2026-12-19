@@ -249,13 +249,23 @@ For Whisper turbo on an NVIDIA card, build with the `gpu-whisper` feature. This 
 1. The **NVIDIA driver** (already there if the card works in games or CUDA apps).
 2. The **CUDA toolkit** 12.x from NVIDIA (`winget install Nvidia.CUDA`, or the installer from NVIDIA's site). It sets `CUDA_PATH`; open a new terminal afterwards. Check with `nvcc --version`.
 3. **CMake** (`winget install Kitware.CMake`) and Visual Studio's C++ build tools, which the Rust toolchain already needs.
+4. **CUDA's Visual Studio extensions.** The CUDA installer only adds them to the Visual Studio editions it finds, and often misses the Build Tools, so CMake stops with "No CUDA toolset found". In PowerShell as administrator, copy them in (this is the Build Tools path; use your edition's folder if it differs):
+
+   ```
+   Copy-Item "$env:CUDA_PATH\extras\visual_studio_integration\MSBuildExtensions\*" "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Microsoft\VC\v170\BuildCustomizations\"
+   ```
+
+   Check that `CUDA 12.x.props` is in that folder afterwards. Building with Ninja from an "x64 Native Tools" prompt (`$env:CMAKE_GENERATOR="Ninja"`) skips this step.
+5. **LLVM 19 for this build.** whisper.cpp's Rust bindings are made by libclang, and LLVM 23 makes them wrong (the build fails on a size check for `whisper_full_params`, after compiling whisper.cpp). LLVM 19.1.7 works. Keep your newer LLVM if you like: put 19 in its own folder (for example `C:\LLVM19`, from the LLVM 19.1.7 release) and point this build at it with `$env:LIBCLANG_PATH="C:\LLVM19\bin"`. agent-rs now uses whisper-rs 0.16, whose newer bindgen may cope with LLVM 23, but that hasn't been tried yet.
 
 Then, in `apps/desktop`:
 
 ```
-npm run tauri dev -- --features gpu-whisper
-npm run tauri build -- --features gpu-whisper --config src-tauri/tauri.cuda.conf.json
+npm run dev:gpu
+npm run build:gpu
 ```
+
+Both run `scripts/check-gpu-build.mjs` first. It checks for the CUDA toolkit, the Visual Studio extensions and the libclang version, and stops in seconds with what to fix rather than half an hour into the build. To build with a libclang it says is too new, set `$env:AGENT_RS_ALLOW_NEW_LIBCLANG="1"`. (`npm run tauri dev -- --features gpu-whisper` still works; it skips the check, though the app's own build script still stops early on LLVM 23.)
 
 The first build compiles whisper.cpp with CUDA and takes a while (10 to 30 minutes). To build only for your card, set `CMAKE_CUDA_ARCHITECTURES` first (a Quadro RTX 5000 is `75`: `$env:CMAKE_CUDA_ARCHITECTURES="75"` in PowerShell).
 

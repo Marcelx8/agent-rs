@@ -42,6 +42,7 @@ fn main() {
         Ok("windows") => {
             gather_libs(&WINDOWS_LIBS);
             if std::env::var_os("CARGO_FEATURE_GPU_WHISPER").is_some() {
+                check_libclang();
                 gather_cuda();
             }
         }
@@ -55,6 +56,49 @@ fn main() {
         _ => {}
     }
     tauri_build::build()
+}
+
+/// libclang 23 makes broken whisper.cpp bindings (whisper_full_params comes
+/// out as 1 byte, and whisper-rs-sys's size check fails after half an hour of
+/// compiling). This build script finishes long before that, so stop here with
+/// a clear message. scripts/check-gpu-build.mjs does the same before cargo.
+fn check_libclang() {
+    println!("cargo:rerun-if-env-changed=LIBCLANG_PATH");
+    println!("cargo:rerun-if-env-changed=AGENT_RS_ALLOW_NEW_LIBCLANG");
+    if std::env::var("AGENT_RS_ALLOW_NEW_LIBCLANG").as_deref() == Ok("1") {
+        return;
+    }
+    let dir = std::env::var_os("LIBCLANG_PATH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files\LLVM\bin"));
+    let Some(major) = clang_major(&dir) else {
+        return;
+    };
+    if major >= 23 {
+        panic!(
+            "\n\nlibclang {major} (in {}) makes broken whisper.cpp bindings for the gpu-whisper build.\n\
+             Install LLVM 19 (19.1.7 works) next to it and point LIBCLANG_PATH at its bin folder, e.g.\n\
+             $env:LIBCLANG_PATH=\"C:\\LLVM19\\bin\"\n\
+             To try this libclang anyway, set AGENT_RS_ALLOW_NEW_LIBCLANG=1. See docs/GUIDE.md.\n",
+            dir.display()
+        );
+    }
+}
+
+/// LLVM's major version from the lib/clang/<N> folder beside its bin folder.
+fn clang_major(bin: &Path) -> Option<u32> {
+    let dir = if bin
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("dll"))
+    {
+        bin.parent()?.to_path_buf()
+    } else {
+        bin.to_path_buf()
+    };
+    fs::read_dir(dir.join("..").join("lib").join("clang"))
+        .ok()?
+        .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok())
+        .max()
 }
 
 /// The installer bundles sherpa-onnx's libraries from `voice-libs/` (see

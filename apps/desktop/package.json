@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "dev:gpu": "node scripts/check-gpu-build.mjs && tauri dev --features gpu-whisper",
+    "build:gpu": "node scripts/check-gpu-build.mjs && tauri build --features gpu-whisper --config src-tauri/tauri.cuda.conf.json"
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans": "^5.1.0",
