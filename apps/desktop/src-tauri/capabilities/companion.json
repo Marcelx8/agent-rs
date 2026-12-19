@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "companion",
+  "description": "The floating companion orb. It only listens for the main window's state and tells it about presses.",
+  "windows": [
+    "companion"
+  ],
+  "permissions": [
+    "core:event:default"
+  ]
+}

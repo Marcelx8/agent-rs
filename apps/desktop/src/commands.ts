@@ -65,6 +65,16 @@ export function dismissPill() {
   setPill({ phase: "idle", text: "", need: null, open: null, settings: false });
 }
 
+/** The pill outside React (the companion shows its words by the orb). */
+export const getPill = () => pill;
+export function onPill(f: () => void): () => void {
+  subs.add(f);
+  return () => subs.delete(f);
+}
+
+/** Show something in the pill for a while (the companion's errors use it too). */
+export const showPill = settle;
+
 export function usePill(): Pill {
   return useSyncExternalStore(
     (f) => (subs.add(f), () => subs.delete(f)),
@@ -84,20 +94,18 @@ let session: Session | null = null;
 /** Bumped on each key press, so a slow start that was let go of cleans up. */
 let press = 0;
 
-async function startListening() {
-  const mine = ++press;
-  window.clearTimeout(hideTimer);
-  // Barge-in: the key always stops a reply being read.
-  voice.stop();
-  setPill({ phase: "listening", text: "", level: 0, speech: false, need: null, open: null });
-  let id: number;
-  try {
-    id = await api.listenStart();
-  } catch (e) {
-    const need = needModel(String(e));
-    settle({ phase: "error", text: need ? need.message : String(e), need: need?.id ?? null }, need ? 20000 : 5000);
-    return;
-  }
+/** The mic, streaming to the backend's listener `id`. */
+export interface Mic {
+  stop: () => void;
+  /** Resolves once every piece sent so far has been taken. */
+  feeding: () => Promise<unknown>;
+}
+
+/**
+ * Open the mic and send it to listener `id` in small pieces, in order.
+ * Throws a plain-words error when the mic can't start.
+ */
+export async function openMic(id: number, on: { onLevel: (level: number) => void; onSpeech: (speech: boolean) => void }): Promise<Mic> {
   let stream: MediaStream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({
@@ -106,10 +114,8 @@ async function startListening() {
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
   } catch (e) {
-    void api.listenCancel();
     const name = (e as DOMException)?.name;
-    settle({ phase: "error", text: name === "NotAllowedError" ? "The mic is blocked for agent-rs. Allow it in Windows' privacy settings." : `The mic couldn't start: ${String(e)}` }, 6000);
-    return;
+    throw new Error(name === "NotAllowedError" ? "The mic is blocked for agent-rs. Allow it in Windows' privacy settings." : `The mic couldn't start: ${String(e)}`);
   }
   const ctx = new AudioContext();
   // Started from a key press in another app, not a click here: make sure it runs.
@@ -124,9 +130,7 @@ async function startListening() {
     feeding = feeding.then(() =>
       api
         .listenFeed(id, data, ctx.sampleRate)
-        .then((speech) => {
-          if (speech !== pill.speech) setPill({ speech });
-        })
+        .then(on.onSpeech)
         .catch(() => {}),
     );
     const now = performance.now();
@@ -134,7 +138,7 @@ async function startListening() {
       last = now;
       let sum = 0;
       for (let i = 0; i < data.length; i += 4) sum += data[i] * data[i];
-      setPill({ level: Math.min(1, Math.sqrt(sum / (data.length / 4)) * 4) });
+      on.onLevel(Math.min(1, Math.sqrt(sum / (data.length / 4)) * 4));
     }
   };
   src.connect(proc);
@@ -146,7 +150,36 @@ async function startListening() {
     stream.getTracks().forEach((t) => t.stop());
     void ctx.close();
   };
-  session = { id, stop, feeding: () => feeding };
+  return { stop, feeding: () => feeding };
+}
+
+async function startListening() {
+  const mine = ++press;
+  window.clearTimeout(hideTimer);
+  // Barge-in: the key always stops a reply being read.
+  voice.stop();
+  setPill({ phase: "listening", text: "", level: 0, speech: false, need: null, open: null });
+  let id: number;
+  try {
+    id = await api.listenStart();
+  } catch (e) {
+    const need = needModel(String(e));
+    settle({ phase: "error", text: need ? need.message : String(e), need: need?.id ?? null }, need ? 20000 : 5000);
+    return;
+  }
+  let mic: Mic;
+  try {
+    mic = await openMic(id, {
+      onLevel: (level) => setPill({ level }),
+      onSpeech: (speech) => speech !== pill.speech && setPill({ speech }),
+    });
+  } catch (e) {
+    void api.listenCancel();
+    settle({ phase: "error", text: e instanceof Error ? e.message : String(e) }, 6000);
+    return;
+  }
+  const { stop, feeding } = mic;
+  session = { id, stop, feeding };
   // Let go before the mic was ready: finish now.
   if (mine !== press) await stopListening();
 }
@@ -177,15 +210,19 @@ async function stopListening() {
 
 // ---- Doing what was said ----
 
-async function run(text: string) {
+/**
+ * Sort what was said and do it. `speak` reads the answer aloud whatever the
+ * setting says (the companion always answers out loud).
+ */
+export async function run(text: string, opts: { speak?: boolean } = {}) {
   const st = getState();
   const current = st.selected;
   const r = await api.routeCommand(text, current);
   const how = r.tier === "claude" ? "" : r.tier === "local" ? " (local model)" : "";
-  await act(r.intent, text, current, r.tier, r.confidence, how);
+  await act(r.intent, text, current, r.tier, r.confidence, how, opts.speak ?? false);
 }
 
-async function act(intent: Intent, heard: string, current: string | null, tier: string, confidence: number, how: string) {
+async function act(intent: Intent, heard: string, current: string | null, tier: string, confidence: number, how: string, speak: boolean) {
   switch (intent.kind) {
     case "stopVoice":
       voice.stop();
@@ -226,7 +263,7 @@ async function act(intent: Intent, heard: string, current: string | null, tier: 
       const t = await quickSession();
       if (!t) return settle({ phase: "error", text: "Start one session from the + button first, so I know which folder to use." }, 6000);
       await api.send(t.id, intent.text);
-      if (getState().settings?.voice.speakReplies) void voice.follow(t.id);
+      if (speak || getState().settings?.voice.speakReplies) void voice.follow(t.id);
       return settle({ phase: "done", text: `Asked in ${t.name}.`, open: t.id }, 6000);
     }
     case "prompt": {
@@ -235,7 +272,7 @@ async function act(intent: Intent, heard: string, current: string | null, tier: 
       const task = getState().tasks[target];
       if (task?.mode !== "chat") return settle({ phase: "done", text: `"${heard}" wasn't a command, and this session is a terminal, so nothing was sent.` }, 6000);
       await api.send(target, intent.text);
-      if (getState().settings?.voice.speakReplies) void voice.follow(target);
+      if (speak || getState().settings?.voice.speakReplies) void voice.follow(target);
       return settle({ phase: "done", text: `Sent: "${intent.text}"` }, 3000);
     }
     case "unclear":
@@ -317,6 +354,11 @@ export function warmQuick() {
 // ---- The hotkey ----
 
 let started = false;
+/** While companion mode is on, the key wakes it instead of starting its own listening. */
+let pttHandler: (() => void) | null = null;
+export function setPttHandler(f: (() => void) | null) {
+  pttHandler = f;
+}
 /** The key is down: Windows repeats the press while it's held. */
 let held = false;
 
@@ -326,6 +368,10 @@ export function startVoiceCommands() {
   started = true;
   void listen<{ down: boolean }>("ptt", ({ payload }) => {
     if (!getState().settings?.voice.commands) return;
+    if (pttHandler) {
+      if (payload.down) pttHandler();
+      return;
+    }
     if (payload.down) {
       if (held) return;
       held = true;

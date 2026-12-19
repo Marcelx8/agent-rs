@@ -9,7 +9,16 @@ type Phase = "idle" | "starting" | "listening" | "typing";
  * Speak instead of typing: click to listen, click again to have Whisper type
  * it into the prompt where the cursor is. Escape throws the recording away.
  */
-export function MicButton({ onText, onError }: { onText: (text: string) => void; onError: (e: string | null) => void }) {
+export function MicButton({
+  onText,
+  onError,
+  compact,
+}: {
+  onText: (text: string) => void;
+  onError: (e: string | null) => void;
+  /** A round icon, for the floating message box. */
+  compact?: boolean;
+}) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [level, setLevel] = useState(0);
   const [since, setSince] = useState(0);
@@ -83,7 +92,7 @@ export function MicButton({ onText, onError }: { onText: (text: string) => void;
 
   if (phase === "listening")
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-md border border-err/50 bg-err-wash pl-2 pr-1 h-8 text-[13px]">
+      <span className={`inline-flex items-center gap-1.5 border border-err/50 bg-err-wash pl-2 pr-1 h-8 text-[13px] ${compact ? "rounded-full" : "rounded-md"}`}>
         <span className="relative size-2.5" aria-hidden>
           <span className="absolute inset-0 rounded-full bg-err" style={{ transform: `scale(${1 + level * 1.4})`, opacity: 0.35 }} />
           <span className="absolute inset-0 rounded-full bg-err" />
@@ -112,7 +121,9 @@ export function MicButton({ onText, onError }: { onText: (text: string) => void;
       disabled={phase !== "idle"}
       title={phase === "typing" ? "Typing out what you said" : "Speak instead of typing"}
       aria-label={phase === "typing" ? "Typing out what you said" : "Speak instead of typing"}
-      className="inline-flex items-center gap-1.5 h-8 rounded-md border border-line px-2.5 text-[13px] text-muted hover:text-text hover:bg-raised disabled:pointer-events-none"
+      className={`inline-flex items-center gap-1.5 h-8 text-[13px] text-muted hover:text-text hover:bg-raised disabled:pointer-events-none ${
+        compact ? (phase === "typing" ? "rounded-full px-2.5" : "rounded-full w-8 justify-center") : "rounded-md border border-line px-2.5"
+      }`}
     >
       {phase === "idle" ? <Mic className="size-4" /> : <Loader2 className="size-4 animate-spin" />}
       {phase === "typing" && <span>Typing it out…</span>}

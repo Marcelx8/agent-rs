@@ -278,6 +278,11 @@ pub struct VoiceSettings {
     pub speak_replies: bool,
     /// The model quick questions go to ("haiku").
     pub quick_model: String,
+    /// Companion mode: "wake" answers only after the wake words, "open"
+    /// treats everything said as meant for it.
+    pub companion_listen: String,
+    /// What wakes the companion ("Hey Claude").
+    pub wake_word: String,
 }
 
 /// The push-to-talk key out of the box. Ctrl+Alt+Space was the first
@@ -305,6 +310,8 @@ impl Default for VoiceSettings {
             min_speech_ms: 300,
             speak_replies: true,
             quick_model: "haiku".into(),
+            companion_listen: "wake".into(),
+            wake_word: "Hey Claude".into(),
         }
     }
 }

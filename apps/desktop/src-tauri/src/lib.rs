@@ -5,6 +5,7 @@
 mod capture;
 mod chat;
 mod claude;
+mod companion;
 mod conn;
 mod listen;
 mod local;
@@ -737,6 +738,7 @@ pub fn run() {
         .plugin(listen::plugin())
         .manage(preview::Previews::default())
         .manage(listen::Listener::default())
+        .manage(companion::Hits::default())
         .register_uri_scheme_protocol(preview::SCHEME, |ctx, req| {
             ctx.app_handle().state::<preview::Previews>().serve(&req)
         })
@@ -837,6 +839,10 @@ pub fn run() {
             listen::listen_finish,
             listen::listen_cancel,
             listen::set_voice_hotkey,
+            companion::companion_show,
+            companion::companion_hide,
+            companion::companion_drag,
+            companion::companion_hits,
             router::route_command,
             conn::connections,
             pty::pty_open,

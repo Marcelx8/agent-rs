@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AppWindow, CircleStop, Code2, Hand, ImagePlus, SendHorizontal, Slash } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { ArrowUp, Camera, Code2, Hand, ImagePlus } from "lucide-react";
 import { api, type LiveState, type SlashCommand } from "../api";
 import { AGENT_INFO } from "../agents";
 import { loadCommands, requestSignIn, useApp } from "../state";
-import { Button } from "./ui";
+import { IconButton } from "./ui";
 import { MicButton } from "./MicButton";
 import { ModelOffer } from "./ModelOffer";
 import { needModel } from "../voiceModels";
@@ -67,7 +67,6 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
   const withEnter = useApp((s) => s.settings?.sendWithEnter ?? true);
   const agentLabel = useApp((s) => AGENT_INFO[s.tasks[taskId]?.agent ?? "claude"].label);
   const isLocal = useApp((s) => s.tasks[taskId]?.agent === "local");
-  const live = busy || state === "idle";
   const takesImages = useApp((s) => (s.tasks[taskId]?.agent ?? "claude") === "claude");
   const coding = inFence(text, caret);
   const pics = useApp((s) => s.settings?.images);
@@ -75,6 +74,27 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
   const [cropping, setCropping] = useState<Attachment | null>(null);
   const [picking, setPicking] = useState(false);
   const [reading, setReading] = useState<Set<string>>(new Set());
+  const [focused, setFocused] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+
+  // The box floats over the conversation; the conversation leaves room for it.
+  useLayoutEffect(() => {
+    const el = root.current;
+    const host = el?.parentElement;
+    if (!el || !host) return;
+    const ro = new ResizeObserver(() => host.style.setProperty("--composer-h", `${el.offsetHeight}px`));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // The box grows with what you type, up to 40% of the window.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [text, taskId]);
 
   /** Apply an edit from the code helpers and put the caret where it belongs. */
   const apply = (edit: Edit) => {
@@ -285,233 +305,241 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
     ref.current?.focus();
   };
 
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (menuOpen) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const n = items.length;
+        setMenuIndex((i) => (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
+        return;
+      }
+      if (e.key === "Tab" || (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.shiftKey)) {
+        e.preventDefault();
+        pick(items[menuIndex]);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setMenuClosed(true);
+        return;
+      }
+    }
+    const el = e.currentTarget;
+    const [from, to] = [el.selectionStart, el.selectionEnd];
+    // ` around a selection makes it `code` (or a ``` block over several lines).
+    if (e.key === "`" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const edit = wrapInCode(text, from, to);
+      if (edit) {
+        e.preventDefault();
+        apply(edit);
+        return;
+      }
+    }
+    // In a ``` block, Tab indents and Enter is a new line (Ctrl+Enter still sends).
+    if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const edit = codeTab(text, from, to, e.shiftKey);
+      if (edit) {
+        e.preventDefault();
+        apply(edit);
+        return;
+      }
+    }
+    if (e.key === "Enter" && !e.nativeEvent.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+      const edit = codeEnter(text, from, to);
+      if (edit) {
+        e.preventDefault();
+        apply(edit);
+        return;
+      }
+    }
+    // Ctrl+Enter (Cmd+Enter on a Mac) always sends. Plain Enter sends too unless that's turned off;
+    // Shift+Enter is always a new line. IME composition never sends.
+    if (e.key === "Enter" && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey || (withEnter && !e.shiftKey && !e.altKey))) {
+      e.preventDefault();
+      void send();
+    }
+  };
+
+  const hint = coding
+    ? `In a code block: Enter for a new line, ${MOD}+Enter to send`
+    : `${withEnter ? "Enter to send, Shift+Enter for a new line" : `${MOD}+Enter to send`}${isLocal ? "" : ", / for commands"}${takesImages ? `, ${MOD}+V or drop to add a picture` : ""}`;
+
   return (
-    <div className="border-t border-line bg-panel">
-      <div className="max-w-[860px] mx-auto px-6 py-3 relative">
-        {menuOpen && (
+    <div ref={root} className="absolute inset-x-0 bottom-0 z-10 pointer-events-none">
+      <div className="bg-linear-to-t from-base from-55% to-transparent pt-8 pb-3">
+        <div className="max-w-[860px] mx-auto px-6 relative pointer-events-auto">
+          {menuOpen && (
+            <div
+              role="listbox"
+              aria-label="Commands and skills"
+              className="absolute left-6 right-6 bottom-full mb-2 max-h-[300px] overflow-y-auto rounded-xl border border-line bg-panel shadow-xl py-1 z-10"
+            >
+              {items.map((c, i) => (
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={i === menuIndex}
+                  key={c.name}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    pick(c);
+                  }}
+                  onMouseEnter={() => setMenuIndex(i)}
+                  className={`w-full text-left px-3 py-1.5 flex items-baseline gap-3 ${i === menuIndex ? "bg-raised" : ""}`}
+                >
+                  <span className="font-mono text-[13px] shrink-0">
+                    /{c.name}
+                    {c.argumentHint ? <span className="text-muted"> {c.argumentHint}</span> : null}
+                  </span>
+                  <span className="text-[12.5px] text-muted truncate flex-1">{c.description}</span>
+                  {c.local && <span className="text-[11px] text-accent shrink-0">agent-rs</span>}
+                </button>
+              ))}
+              {!remote?.length && (
+                <p className="px-3 py-1.5 text-[12px] text-muted">
+                  Your commands and skills appear once Claude Code has started in this folder.
+                </p>
+              )}
+            </div>
+          )}
+          {cropping && (
+            <CropDialog
+              a={cropping}
+              onClose={() => setCropping(null)}
+              onDone={(crop) => {
+                const a = getImages(taskId).find((x) => x.id === cropping.id);
+                setCropping(null);
+                if (a) void changePicture(taskId, a, { crop });
+              }}
+            />
+          )}
+          {picking && (
+            <CapturePicker
+              onClose={() => setPicking(false)}
+              onPick={(w) => {
+                setPicking(false);
+                void captureWindow(taskId, w.id);
+              }}
+            />
+          )}
+          <input
+            ref={fileInput}
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            onChange={(e) => {
+              const files = [...(e.currentTarget.files ?? [])];
+              e.currentTarget.value = "";
+              void addImages(files);
+            }}
+          />
           <div
-            role="listbox"
-            aria-label="Commands and skills"
-            className="absolute left-6 right-6 bottom-full mb-1 max-h-[300px] overflow-y-auto rounded-lg border border-line bg-panel shadow-xl py-1 z-10"
+            className={`rounded-2xl border bg-panel shadow-[0_10px_34px_-12px_rgba(0,0,0,0.55)] transition-colors ${
+              focused ? "border-accent/60" : "border-line"
+            }`}
           >
-            {items.map((c, i) => (
+            {images.length > 0 && (
+              <ul className="flex flex-wrap gap-2 px-3 pt-3" aria-label="Pictures to send">
+                {images.map((a) => (
+                  <PictureChip
+                    key={a.id}
+                    a={a}
+                    reading={reading.has(a.id)}
+                    onChange={(patch) => void changePicture(taskId, a, patch)}
+                    onRemove={() => setImagesFor(taskId, images.filter((x) => x !== a))}
+                    onCrop={() => setCropping(a)}
+                  />
+                ))}
+              </ul>
+            )}
+            <textarea
+              ref={ref}
+              value={text}
+              onFocus={() => {
+                setFocused(true);
+                warm();
+              }}
+              onBlur={(e) => {
+                setFocused(false);
+                lastCaret.current = [e.currentTarget.selectionStart, e.currentTarget.selectionEnd];
+              }}
+              onChange={(e) => {
+                setText(e.target.value);
+                setCaret(e.target.selectionStart);
+              }}
+              onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+              onPaste={(e) => {
+                const files = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
+                if (!files.length) return;
+                // A copied image can come with a file name or HTML too; the image is what's wanted.
+                e.preventDefault();
+                void addImages(files);
+              }}
+              onDragOver={(e) => {
+                if ([...e.dataTransfer.items].some((i) => i.kind === "file" && i.type.startsWith("image/"))) e.preventDefault();
+              }}
+              onDrop={(e) => {
+                const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith("image/"));
+                if (!files.length) return;
+                e.preventDefault();
+                void addImages(files);
+              }}
+              onKeyDown={onKeyDown}
+              rows={2}
+              placeholder={
+                busy ? `Add a follow-up. It's sent when ${agentLabel} finishes this step.` : isLocal ? `Message ${agentLabel}.` : `Message ${agentLabel}. Type / for commands and skills.`
+              }
+              className={`block w-full resize-none bg-transparent px-4 pt-3 pb-1 !outline-none placeholder:text-muted max-h-[40vh] ${
+                coding ? "font-mono text-[13px]" : ""
+              }`}
+            />
+            <div className="flex items-center gap-1 px-2 pb-2">
+              {takesImages && (
+                <>
+                  {isWindows && (
+                    <IconButton label="Capture a window" onClick={() => setPicking(true)} className="size-8 rounded-full">
+                      <Camera />
+                    </IconButton>
+                  )}
+                  <IconButton label="Add a picture from a file" onClick={() => fileInput.current?.click()} className="size-8 rounded-full">
+                    <ImagePlus />
+                  </IconButton>
+                </>
+              )}
+              <MicButton compact onText={insertSpoken} onError={setError} />
+              <span className="flex-1 min-w-0 truncate text-right text-[11.5px] text-muted/70 px-2 inline-flex items-center justify-end gap-1" title={hint}>
+                {coding && <Code2 className="size-3 shrink-0" aria-hidden />}
+                <span className="truncate">{hint}</span>
+              </span>
+              {busy && (
+                <IconButton label="Interrupt: stop this step" onClick={() => api.interrupt(taskId)} className="size-8 rounded-full">
+                  <Hand />
+                </IconButton>
+              )}
               <button
                 type="button"
-                role="option"
-                aria-selected={i === menuIndex}
-                key={c.name}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  pick(c);
-                }}
-                onMouseEnter={() => setMenuIndex(i)}
-                className={`w-full text-left px-3 py-1.5 flex items-baseline gap-3 ${i === menuIndex ? "bg-raised" : ""}`}
+                onClick={() => void send()}
+                disabled={(!text.trim() && !images.length) || sending}
+                aria-label="Send"
+                title="Send"
+                className="grid place-items-center size-8 rounded-full bg-accent text-white hover:brightness-110 disabled:opacity-35 disabled:pointer-events-none transition [&_svg]:size-4"
               >
-                <span className="font-mono text-[13px] shrink-0">
-                  /{c.name}
-                  {c.argumentHint ? <span className="text-muted"> {c.argumentHint}</span> : null}
-                </span>
-                <span className="text-[12.5px] text-muted truncate flex-1">{c.description}</span>
-                {c.local && <span className="text-[11px] text-accent shrink-0">agent-rs</span>}
+                <ArrowUp />
               </button>
-            ))}
-            {!remote?.length && (
-              <p className="px-3 py-1.5 text-[12px] text-muted">
-                Your commands and skills appear once Claude Code has started in this folder.
-              </p>
-            )}
+            </div>
           </div>
-        )}
-        {images.length > 0 && (
-          <ul className="flex flex-wrap gap-2 mb-2" aria-label="Pictures to send">
-            {images.map((a) => (
-              <PictureChip
-                key={a.id}
-                a={a}
-                reading={reading.has(a.id)}
-                onChange={(patch) => void changePicture(taskId, a, patch)}
-                onRemove={() => setImagesFor(taskId, images.filter((x) => x !== a))}
-                onCrop={() => setCropping(a)}
-              />
-            ))}
-          </ul>
-        )}
-        {cropping && (
-          <CropDialog
-            a={cropping}
-            onClose={() => setCropping(null)}
-            onDone={(crop) => {
-              const a = getImages(taskId).find((x) => x.id === cropping.id);
-              setCropping(null);
-              if (a) void changePicture(taskId, a, { crop });
-            }}
-          />
-        )}
-        {picking && (
-          <CapturePicker
-            onClose={() => setPicking(false)}
-            onPick={(w) => {
-              setPicking(false);
-              void captureWindow(taskId, w.id);
-            }}
-          />
-        )}
-        <textarea
-          ref={ref}
-          value={text}
-          onFocus={warm}
-          onBlur={(e) => (lastCaret.current = [e.currentTarget.selectionStart, e.currentTarget.selectionEnd])}
-          onChange={(e) => {
-            setText(e.target.value);
-            setCaret(e.target.selectionStart);
-          }}
-          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-          onPaste={(e) => {
-            const files = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
-            if (!files.length) return;
-            // A copied image can come with a file name or HTML too; the image is what's wanted.
-            e.preventDefault();
-            void addImages(files);
-          }}
-          onDragOver={(e) => {
-            if ([...e.dataTransfer.items].some((i) => i.kind === "file" && i.type.startsWith("image/"))) e.preventDefault();
-          }}
-          onDrop={(e) => {
-            const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith("image/"));
-            if (!files.length) return;
-            e.preventDefault();
-            void addImages(files);
-          }}
-          onKeyDown={(e) => {
-            if (menuOpen) {
-              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                e.preventDefault();
-                const n = items.length;
-                setMenuIndex((i) => (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
-                return;
-              }
-              if (e.key === "Tab" || (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.shiftKey)) {
-                e.preventDefault();
-                pick(items[menuIndex]);
-                return;
-              }
-              if (e.key === "Escape") {
-                e.preventDefault();
-                e.stopPropagation();
-                setMenuClosed(true);
-                return;
-              }
-            }
-            const el = e.currentTarget;
-            const [from, to] = [el.selectionStart, el.selectionEnd];
-            // ` around a selection makes it `code` (or a ``` block over several lines).
-            if (e.key === "`" && !e.ctrlKey && !e.metaKey && !e.altKey) {
-              const edit = wrapInCode(text, from, to);
-              if (edit) {
-                e.preventDefault();
-                apply(edit);
-                return;
-              }
-            }
-            // In a ``` block, Tab indents and Enter is a new line (Ctrl+Enter still sends).
-            if (e.key === "Tab" && !e.ctrlKey && !e.metaKey && !e.altKey) {
-              const edit = codeTab(text, from, to, e.shiftKey);
-              if (edit) {
-                e.preventDefault();
-                apply(edit);
-                return;
-              }
-            }
-            if (e.key === "Enter" && !e.nativeEvent.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
-              const edit = codeEnter(text, from, to);
-              if (edit) {
-                e.preventDefault();
-                apply(edit);
-                return;
-              }
-            }
-            // Ctrl+Enter (Cmd+Enter on a Mac) always sends. Plain Enter sends too unless that's turned off;
-            // Shift+Enter is always a new line. IME composition never sends.
-            if (e.key === "Enter" && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey || (withEnter && !e.shiftKey && !e.altKey))) {
-              e.preventDefault();
-              void send();
-            }
-          }}
-          rows={3}
-          placeholder={
-            busy ? `Add a follow-up. It's sent when ${agentLabel} finishes this step.` : isLocal ? `Message ${agentLabel}.` : `Message ${agentLabel}. Type / for commands and skills.`
-          }
-          className={`w-full resize-y min-h-[64px] max-h-[40vh] rounded-md border border-line bg-base px-3 py-2 outline-none focus:border-accent placeholder:text-muted ${
-            coding ? "font-mono text-[13px]" : ""
-          }`}
-        />
-        <div className="flex items-center gap-2 mt-2">
-          <Button tone="primary" onClick={send} disabled={(!text.trim() && !images.length) || sending}>
-            <SendHorizontal />
-            Send
-          </Button>
-          <MicButton onText={insertSpoken} onError={setError} />
-          {isWindows && takesImages && (
-            <Button tone="quiet" small onClick={() => setPicking(true)} title="Picture another app's window and send it">
-              <AppWindow />
-              Capture
-            </Button>
-          )}
-          <span className="text-[12px] text-muted flex items-center gap-1">
-            {coding ? (
-              <>
-                <Code2 className="size-3" aria-hidden />
-                <span className="mr-1">In a code block:</span>
-                <kbd>Enter</kbd>
-                <span className="mx-1">for a new line,</span>
-                <kbd>{MOD}</kbd> <kbd>Enter</kbd>
-                <span className="mx-1">to send</span>
-              </>
-            ) : withEnter ? (
-              <>
-                <kbd>Enter</kbd>
-                <span className="mx-1">to send,</span>
-                <kbd>Shift</kbd> <kbd>Enter</kbd>
-                <span className="mx-1">for a new line{isLocal ? "" : ","}</span>
-              </>
+          {notice && <p className="text-muted text-[13px] mt-1.5 px-2">{notice}</p>}
+          {error &&
+            (needModel(error) ? (
+              <p className="mt-1.5 px-2">
+                <ModelOffer {...needModel(error)!} onReady={() => setError(null)} />
+              </p>
             ) : (
-              <>
-                <kbd>{MOD}</kbd> <kbd>Enter</kbd>
-                <span className="mx-1">to send{isLocal ? "" : ","}</span>
-              </>
-            )}
-            {!isLocal && !coding && (
-              <>
-                <Slash className="size-3" aria-hidden />
-                <span>for commands,</span>
-                <ImagePlus className="size-3 ml-1" aria-hidden />
-                <span>paste images</span>
-              </>
-            )}
-          </span>
-          <span className="flex-1" />
-          {busy && (
-            <Button tone="quiet" small onClick={() => api.interrupt(taskId)}>
-              <Hand />
-              Interrupt
-            </Button>
-          )}
-          {live && (
-            <Button tone="quiet" small onClick={() => api.stop(taskId)} title="End the Claude Code process. Sending again resumes the conversation.">
-              <CircleStop />
-              End session
-            </Button>
-          )}
+              <p className="text-err text-[13px] mt-1.5 px-2 whitespace-pre-wrap">{error}</p>
+            ))}
         </div>
-        {notice && <p className="text-muted text-[13px] mt-2">{notice}</p>}
-        {error &&
-          (needModel(error) ? (
-            <p className="mt-2">
-              <ModelOffer {...needModel(error)!} onReady={() => setError(null)} />
-            </p>
-          ) : (
-            <p className="text-err text-[13px] mt-2 whitespace-pre-wrap">{error}</p>
-          ))}
       </div>
     </div>
   );

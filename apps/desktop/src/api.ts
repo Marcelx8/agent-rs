@@ -172,6 +172,9 @@ export interface VoiceSettings {
   minSpeechMs: number;
   speakReplies: boolean;
   quickModel: string;
+  /** Companion mode: "wake" (only after the wake words) or "open" (everything said). */
+  companionListen: "wake" | "open";
+  wakeWord: string;
 }
 
 export interface ServerState {
@@ -291,7 +294,7 @@ export const api = {
   /** A WAV recording, typed out. */
   sttTranscribe: (wav: Uint8Array) => invoke<string>("stt_transcribe", wav),
   /** Voice commands: start listening, feed sound (f32 little-endian), finish. */
-  listenStart: () => invoke<number>("listen_start"),
+  listenStart: (handsFree = false) => invoke<number>("listen_start", { handsFree }),
   listenFeed: (id: number, samples: Float32Array, rate: number) =>
     invoke<boolean>("listen_feed", new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength), {
       headers: { "x-rate": String(rate), "x-listen": String(id) },
@@ -299,6 +302,11 @@ export const api = {
   listenFinish: (id: number) => invoke<{ text: string; heard: boolean }>("listen_finish", { id }),
   listenCancel: () => invoke<void>("listen_cancel"),
   setVoiceHotkey: () => invoke<void>("set_voice_hotkey"),
+  /** Companion mode: the floating orb. */
+  companionShow: () => invoke<void>("companion_show"),
+  companionHide: () => invoke<void>("companion_hide"),
+  companionDrag: () => invoke<void>("companion_drag"),
+  companionHits: (rects: { x: number; y: number; w: number; h: number }[]) => invoke<void>("companion_hits", { rects }),
   routeCommand: (text: string, current: string | null) => invoke<Routed>("route_command", { text, current }),
   listWindows: () => invoke<WindowInfo[]>("list_windows"),
   captureWindow: (id: number, readText: boolean, marks: boolean) => invoke<WindowCapture>("capture_window", { id, readText, marks }),

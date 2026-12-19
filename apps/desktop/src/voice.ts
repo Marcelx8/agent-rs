@@ -16,14 +16,23 @@ export interface Player {
   at: number;
   count: number;
   error: { key: string; text: string } | null;
+  /** The sentence being said, for the companion's caption. */
+  line: string;
 }
 
-let player: Player = { key: null, phase: "idle", at: 0, count: 0, error: null };
+let player: Player = { key: null, phase: "idle", at: 0, count: 0, error: null, line: "" };
 const subs = new Set<() => void>();
 const set = (p: Partial<Player>) => {
   player = { ...player, ...p };
   subs.forEach((f) => f());
 };
+
+/** The player outside React (the companion follows it). */
+export const getPlayer = () => player;
+export function onPlayer(f: () => void): () => void {
+  subs.add(f);
+  return () => subs.delete(f);
+}
 
 export function usePlayer(): Player {
   return useSyncExternalStore(
@@ -100,7 +109,7 @@ export async function play(key: string, text: string) {
       if (mine !== run) return;
       await waitWhilePaused(mine);
       if (mine !== run) return;
-      set({ at: i, phase: "playing" });
+      set({ at: i, phase: "playing", line: sentences[i].text });
       await playBuffer(buf);
       if (mine !== run) return;
       const v = getState().settings?.voice;
@@ -273,7 +282,7 @@ export async function follow(taskId: string) {
   const key = `follow:${taskId}`;
   followed.add(taskId);
   set({ key, phase: "loading", at: 0, count: 0, error: null });
-  const queue: { audio: Promise<AudioBuffer | null>; stop: boolean }[] = [];
+  const queue: { audio: Promise<AudioBuffer | null>; stop: boolean; text: string }[] = [];
   let producing = true;
   let handed = "";
   let seen = getState().logs[taskId]?.length ?? 0;
@@ -291,7 +300,7 @@ export async function follow(taskId: string) {
             .ttsSpeak(s.text)
             .then((b) => ctx!.decodeAudioData(b))
             .catch(() => null);
-          queue.push({ audio, stop: s.stop });
+          queue.push({ audio, stop: s.stop, text: s.text });
         }
       } catch {
         // A batch that can't be prepared is skipped.
@@ -343,7 +352,7 @@ export async function follow(taskId: string) {
       if (mine !== run) return;
       await waitWhilePaused(mine);
       if (mine !== run) return;
-      set({ at: i, count: queue.length, phase: "playing" });
+      set({ at: i, count: queue.length, phase: "playing", line: queue[i].text });
       if (buf) await playBuffer(buf);
       if (mine !== run) return;
       const gap = queue[i].stop ? (getState().settings?.voice?.pauseMs ?? 350) : 150;

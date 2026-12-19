@@ -370,7 +370,7 @@ export function Transcript({
       }}
       className="flex-1 min-h-0 overflow-y-auto"
     >
-      <div ref={content} className="max-w-[880px] mx-auto px-6 py-5 space-y-2.5">
+      <div ref={content} className="max-w-[880px] mx-auto px-6 pt-5 pb-[calc(var(--composer-h,140px)+12px)] space-y-2.5">
         {hidden > 0 && (
           <div className="text-center">
             <Button small tone="quiet" onClick={showEarlier}>

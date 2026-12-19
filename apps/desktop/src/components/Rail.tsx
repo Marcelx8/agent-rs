@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  Orbit,
   BellRing,
   BookOpen,
   ChevronRight,
@@ -23,7 +24,8 @@ import { ActivityButton } from "./Activity";
 import { ConnectionsButton } from "./Connections";
 import { Resizer, useStoredWidth } from "./Panels";
 import { IconButton, Lamp } from "./ui";
-import { MOD, shortcut } from "../platform";
+import { MOD, isMac, shortcut } from "../platform";
+import { startCompanion, stopCompanion, useCompanionOn } from "../companion";
 
 interface Props {
   onNew: () => void;
@@ -76,6 +78,7 @@ function Full({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain }: Pro
     <>
       <div className="flex items-center gap-1 pl-4 pr-2 pt-3.5 pb-2">
         <span className="font-semibold text-[15px] tracking-tight flex-1">agent-rs</span>
+        <CompanionButton />
         <ActivityButton />
         <ConnectionsButton onAgents={onAgents} onSettings={onSettings} />
         <IconButton label="Hide the session list" onClick={() => toggleRail(false)}>
@@ -176,6 +179,22 @@ function Full({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain }: Pro
         </IconButton>
       </div>
     </>
+  );
+}
+
+/** Companion mode: shrink agent-rs to a floating orb that listens hands-free. */
+function CompanionButton() {
+  const on = useCompanionOn();
+  if (isMac) return null;
+  return (
+    <IconButton
+      label={on ? "Companion is on. Click to turn it off." : "Companion mode: shrink agent-rs to a floating orb you can talk to"}
+      onClick={() => void (on ? stopCompanion() : startCompanion())}
+      aria-pressed={on}
+      className={on ? "!text-accent bg-accent/12" : ""}
+    >
+      <Orbit />
+    </IconButton>
   );
 }
 

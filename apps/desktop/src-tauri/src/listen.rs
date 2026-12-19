@@ -8,6 +8,10 @@
 //! Each stretch of speech is typed out by Whisper as soon as it ends, while
 //! you're still holding the key, so letting go only waits for the last bit.
 //!
+//! In companion mode the mic stays open ("hands-free"): each stretch of
+//! speech is typed out in turn and sent to the page as a `heard` event as soon
+//! as it ends, with nothing to let go of.
+//!
 //! The hotkey itself is registered here too, and comes to the page as `ptt`
 //! events (down and up).
 
@@ -41,6 +45,15 @@ struct Live {
     jobs: Vec<tauri::async_runtime::JoinHandle<Result<String, String>>>,
     /// Whether the detector heard a voice at all.
     heard: bool,
+    /// Hands-free: stretches of speech go to one worker, in order, instead of `jobs`.
+    stream: Option<std::sync::mpsc::Sender<Vec<f32>>>,
+}
+
+/// One stretch of speech heard hands-free, typed out.
+#[derive(Serialize, Clone)]
+pub struct Said {
+    pub id: u64,
+    pub text: String,
 }
 
 const WINDOW: usize = 512;
@@ -53,21 +66,33 @@ pub struct Heard {
 }
 
 /// Start listening. Fails with a download offer if the detector isn't here.
+/// `hands_free` keeps listening until cancelled, sending what's said as
+/// `heard` events; otherwise it's push-to-talk and `listen_finish` answers.
 #[tauri::command]
 pub fn listen_start(
+    app: AppHandle,
+    hands_free: Option<bool>,
     core: CoreState<'_>,
     engine: EngineState<'_>,
     listener: State<'_, Listener>,
 ) -> Result<u64, String> {
     let v = core.settings().voice;
+    let hands_free = hands_free.unwrap_or(false);
+    // Hands-free waits a little longer for the end of a sentence, and cuts a
+    // stretch that never stops (a radio in the room) sooner.
+    let (silence, longest) = if hands_free {
+        (0.6, 15.0)
+    } else {
+        (0.35, 25.0)
+    };
     let model = engine.vad_model()?;
     let vad = SileroVad::new(
         SileroVadConfig {
             model: model.to_string_lossy().into_owned(),
             threshold: v.vad_threshold.clamp(0.3, 0.9),
             min_speech_duration: (v.min_speech_ms.clamp(100, 2000) as f32) / 1000.0,
-            min_silence_duration: 0.35,
-            max_speech_duration: 25.0,
+            min_silence_duration: silence,
+            max_speech_duration: longest,
             sample_rate: 16_000,
             window_size: WINDOW as i32,
             provider: Some("cpu".into()),
@@ -78,6 +103,8 @@ pub fn listen_start(
     )
     .map_err(|e| format!("The speech detector didn't start: {e}"))?;
     let id = next_id();
+    let stream = hands_free
+        .then(|| said_worker(app, engine.inner().clone(), id, v.whisper_language.clone()));
     *listener.live.lock().unwrap() = Some(Live {
         id,
         denoise: v.denoise.then(DenoiseState::new),
@@ -86,6 +113,7 @@ pub fn listen_start(
         vad,
         jobs: Vec::new(),
         heard: false,
+        stream,
     });
     // Load Whisper while you talk.
     let engine = engine.inner().clone();
@@ -222,6 +250,10 @@ impl Live {
             let seg = self.vad.front();
             self.vad.pop();
             self.heard = true;
+            if let Some(tx) = &self.stream {
+                let _ = tx.send(seg.samples);
+                continue;
+            }
             let engine = engine.clone();
             let lang = lang.to_string();
             self.jobs
@@ -230,6 +262,32 @@ impl Live {
                 }));
         }
     }
+}
+
+/// The hands-free worker: types out each stretch in the order it was said and
+/// sends it to the main window. It ends when listening stops (the sender goes).
+fn said_worker(
+    app: AppHandle,
+    engine: Arc<Engine>,
+    id: u64,
+    lang: String,
+) -> std::sync::mpsc::Sender<Vec<f32>> {
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<f32>>();
+    std::thread::spawn(move || {
+        for samples in rx {
+            let text = match engine.transcribe_pcm(&samples, &lang) {
+                Ok(t) => crate::voice::tidy(t.trim()),
+                Err(e) => {
+                    let _ = app.emit_to("main", "heard-error", json!({ "id": id, "error": e }));
+                    continue;
+                }
+            };
+            if !text.trim().is_empty() {
+                let _ = app.emit_to("main", "heard", Said { id, text });
+            }
+        }
+    });
+    tx
 }
 
 /// Linear resampling; plenty for speech going to a detector and Whisper.

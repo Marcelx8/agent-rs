@@ -47,9 +47,9 @@ export function TaskView({ task, themeKey }: { task: Task; themeKey: string }) {
           <TerminalPane key={task.id} task={task} running={state === "running"} themeKey={themeKey} />
         </Suspense>
       ) : (
-        <>
+        <div className="relative flex-1 min-h-0 flex flex-col">
           {entries.length === 0 && !streaming ? (
-            <div className="flex-1 grid place-items-center text-center px-8">
+            <div className="flex-1 grid place-items-center text-center px-8 pb-[var(--composer-h,140px)]">
               <div className="max-w-[420px] flex flex-col items-center">
                 <AgentMark agent={task.agent} size={40} />
                 {task.role === "main" ? (
@@ -75,7 +75,7 @@ export function TaskView({ task, themeKey }: { task: Task; themeKey: string }) {
             <Transcript task={task} entries={entries} streaming={streaming} pending={pending} active={state === "running" || state === "waiting" || state === "starting"} />
           )}
           {!task.archived && <Composer taskId={task.id} state={state} />}
-        </>
+        </div>
       )}
     </section>
   );
@@ -175,6 +175,12 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
               ))}
             </select>
           </label>
+        )}
+        {task.mode === "chat" && !task.archived && state !== "stopped" && (
+          <Button small tone="quiet" onClick={() => api.stop(task.id)} title="End the Claude Code process. Sending again resumes the conversation.">
+            <CircleStop />
+            End session
+          </Button>
         )}
         {task.mode === "terminal" && state === "running" && (
           <Button small tone="quiet" onClick={() => api.ptyKill(task.id)}>

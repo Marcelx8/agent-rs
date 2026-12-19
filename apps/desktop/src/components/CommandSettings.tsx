@@ -100,6 +100,49 @@ export function CommandsSection({
   );
 }
 
+/** Companion mode: the floating orb that listens hands-free. */
+export function CompanionSection({ voice, onChange }: { voice: VoiceSettings; onChange: (v: VoiceSettings) => void }) {
+  const set = (p: Partial<VoiceSettings>) => onChange({ ...voice, ...p });
+  return (
+    <fieldset className="rounded-lg border border-line px-3 py-3 space-y-3">
+      <legend className="px-1 text-[13px] font-medium">Companion</legend>
+      <p className="text-[12px] text-muted -mt-1">
+        The orbit button at the top of the session list shrinks agent-rs to a small orb that floats over your other apps. The mic stays on, what
+        you say is handled like a voice command, and answers are read out. Click the orb to come back. It uses the noise filter and the listening
+        settings above.
+      </p>
+      <Field label="When it listens">
+        <select
+          className={`${inputClass} max-w-[320px]`}
+          value={voice.companionListen}
+          onChange={(e) => set({ companionListen: e.target.value as VoiceSettings["companionListen"] })}
+        >
+          <option value="wake">Only after the wake words (suggested)</option>
+          <option value="open">Everything I say is for it</option>
+        </select>
+      </Field>
+      {voice.companionListen === "wake" ? (
+        <Field
+          label="Wake words"
+          hint="Say them before a request, or on their own and then the request. For a few seconds after an answer, a follow-up needs no wake words."
+        >
+          <input
+            className={`${inputClass} max-w-[220px]`}
+            value={voice.wakeWord}
+            onChange={(e) => set({ wakeWord: e.target.value })}
+            aria-label="Wake words"
+          />
+        </Field>
+      ) : (
+        <p className="text-[12px] text-muted">
+          Anything it hears is taken as a request, so it suits a quiet room. While it's reading an answer, only "stop" or "pause"
+          count, so its own voice isn't taken as you.
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
 /** How pasted and captured pictures are made smaller before they're sent. */
 export function PicturesSection({ images, onChange }: { images: ImageSettings; onChange: (i: ImageSettings) => void }) {
   const set = (p: Partial<ImageSettings>) => onChange({ ...images, ...p });

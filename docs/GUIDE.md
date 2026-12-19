@@ -63,7 +63,7 @@ Each row says what the session is doing right now, in plain words, and for how l
 
 The same line shows under **Sessions it started** in the main session's details panel, so you can follow every side session without opening it. In a conversation, while nothing has come back yet for a few seconds, a line under the last reply says what it's doing and how long it has taken so far.
 
-**…** then **End session** stops the session's process. That is a normal stop, not a crash: the session shows as ended, the main session isn't told it failed, and your next message picks the conversation back up.
+**End session**, at the top of a running chat, stops the session's process. That is a normal stop, not a crash: the session shows as ended, the main session isn't told it failed, and your next message picks the conversation back up.
 
 Double-click a session's name to rename it. The **…** menu archives or deletes it; deleting removes it from agent-rs, and the agent's own copy of the conversation stays on disk.
 
@@ -247,7 +247,7 @@ whisper-server -m models/ggml-base.en.bin --host 127.0.0.1 --port 8081
 
 ### Speaking instead of typing (Whisper)
 
-- The **mic** button sits next to **Send**. Click it and speak; it shows **Listening** with a timer and a dot that moves with your voice. **Done** sends the recording to Whisper and types the words where your cursor was. **Esc** or **×** throws it away.
+- The **mic** button sits in the row of icons under the message box. Click it and speak; it shows **Listening** with a timer and a dot that moves with your voice. **Done** sends the recording to Whisper and types the words where your cursor was. **Esc** or **×** throws it away.
 - A recording stops by itself after 3 minutes.
 - **Language you speak** in Settings is a code such as `en` or `af`, or `auto`. `en` uses the English model, which is more accurate for English; anything else uses the one that knows many languages. With your own server, a `.en` model only knows English.
 - Whisper works on 30 seconds at a time, so a longer recording is cut at the quietest moment before each 30 seconds and typed out in one go.
@@ -258,9 +258,15 @@ whisper-server -m models/ggml-base.en.bin --host 127.0.0.1 --port 8081
 
 Pictures cost tokens by their size: about width × height ÷ 750. Claude scales anything bigger than about 1.15 megapixels down anyway, so a full 4K screenshot and a 2560 × 1440 one cost the same, about 1,530 tokens. agent-rs makes each picture smaller before it goes, and on Windows reads its text on your computer, so Claude can often work from the words.
 
+### The message box
+
+The message box floats over the bottom of the conversation, and the conversation scrolls underneath it. Under the text is one row of icons: the **camera** (capture a window, Windows only), the **picture** (pick image files from your computer), the **mic**, and **Send** at the end. The faint line beside them lists the keys: **Enter** sends, **Shift+Enter** starts a new line, **/** opens commands, and **Ctrl+V** or dropping a file adds a picture. While a reply is coming in, a **hand** button interrupts it.
+
+The picture button and **Ctrl+V** end in the same place. Use whichever is closer: **Ctrl+V** for a screenshot you just took, the picture button for a file on disk.
+
 ### Pasting and dropping
 
-- Paste or drop a picture into the message box. It's scaled so its longest side is **1280 px** (change it in **Settings > Pictures**). PNGs stay PNG when that's small enough; photos become JPEG.
+- Paste or drop a picture into the message box, or click the **picture** icon and pick one or more files. It's scaled so its longest side is **1280 px** (change it in **Settings > Pictures**). PNGs stay PNG when that's small enough; photos become JPEG.
 - Under each thumbnail is what it will cost, such as **≈ 790, was 2,750**. Click the thumbnail for its menu:
   - **Crop**: drag a box over the part that matters. Cropping is the biggest saving, since a window is usually a small part of the screen.
   - **Send original size**: skip the scaling for this one, for small print you need read exactly.
@@ -271,7 +277,7 @@ Pictures cost tokens by their size: about width × height ÷ 750. Claude scales 
 
 ### Capturing a window (Windows)
 
-- The **window** button next to the mic lists the windows that are open. Pick one and it's added to the message box like a pasted picture: just that window, without the rest of the screen, even if it's behind other windows.
+- The **camera** button next to the picture icon lists the windows that are open. Pick one and it's added to the message box like a pasted picture: just that window, without the rest of the screen, even if it's behind other windows.
 - Its text comes from the app itself where the app shares it (Windows' accessibility tree), and from Windows' own text recognition otherwise, whichever found more.
 - **Number its buttons and fields** draws a numbered box on each button, field, link and tab, and adds a key under your message (`4: button "Save"`), so you and Claude can talk about "4" instead of describing where it is.
 - A minimised window can't be captured; bring it back first. A few apps that draw with protected video come out black; use **Win+Shift+S** and paste for those.
@@ -314,6 +320,33 @@ With **Read the answer as it's written** on, the reply to a spoken message is re
 - **Filter out background noise** then removes fans, typing and room noise (RNNoise) before the speech detector listens.
 - **How strict it listens** sets how sure the speech detector must be that it's a voice; **Shortest speech it listens to** drops anything shorter, such as a cough or a click. Raise either if noise still gets through.
 - Everything runs on your computer.
+
+## Companion mode (Windows)
+
+A small round agent that floats over every other app and listens without a key, like Skydive. Turn it on with the **orbit** button at the top of the session list. agent-rs then minimises itself into the orb, in the bottom-right corner of your screen.
+
+- **Click the orb** to bring agent-rs back and end companion mode. **Drag it** to move it. Everything around the orb lets clicks through to the app underneath.
+- Its ring shows what it's doing: it pulses with your voice while **listening**, spins while **thinking**, and shows a wave while **speaking**. What it heard and what it's answering show in a bubble beside it.
+- Hover over the orb for the **pause** button, which closes the mic until you click it again.
+- Your push-to-talk key still works. In companion mode it wakes the orb instead of opening the bar at the top.
+
+### When it listens
+
+Set this in **Settings > Companion**.
+
+- **Wake words** (the default): it only acts on what starts with your wake words, **Hey Claude** unless you change them. "Hey Claude, what's left on the API task?" After it answers, it stays awake for 8 seconds, so you can follow up without the wake words.
+- **Open mic**: it acts on anything you say that sounds like a request. Short noise like "thank you" or a cough is left alone.
+
+The wake words are found in what Whisper writes down, so there's no separate wake-word model to download. A name Whisper often mishears ("Hey Cloud") still counts.
+
+### While it's talking
+
+The rule from voice commands holds: noise never cancels work.
+
+- Your wake words on their own stop the reading and it listens. Your wake words with a request stop the reading and act on the request.
+- **"stop"** stops reading; **"pause"** pauses it, and **"continue"** picks it up.
+- Anything else said while it reads is ignored, so its own voice coming back through your speakers can't set it off. Headphones help most in open mic mode.
+- Only "cancel" (with the wake words) stops a session's work, as with voice commands.
 
 ## Reactions and feedback
 

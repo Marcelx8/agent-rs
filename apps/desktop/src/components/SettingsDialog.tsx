@@ -7,8 +7,8 @@ import { setSettings, useApp } from "../state";
 import { selectTask } from "../state";
 import { Button, Dialog, Field, IconButton, inputClass, Toggle } from "./ui";
 import { VoiceSection } from "./VoiceSettings";
-import { CommandsSection, PicturesSection } from "./CommandSettings";
-import { shortcut } from "../platform";
+import { CommandsSection, CompanionSection, PicturesSection } from "./CommandSettings";
+import { isMac, shortcut } from "../platform";
 
 const STYLES = [
   { value: "brief", label: "Brief", hint: "A few sentences or a short list. No preamble, no recap." },
@@ -143,6 +143,7 @@ export function SettingsDialog({ onClose, onAgents }: { onClose: () => void; onA
 
       <VoiceSection voice={s.voice} onChange={(voice) => setS({ ...s, voice })} />
       <CommandsSection voice={s.voice} onChange={(voice) => setS({ ...s, voice })} keyError={keyError} />
+      {!isMac && <CompanionSection voice={s.voice} onChange={(voice) => setS({ ...s, voice })} />}
       <PicturesSection images={s.images} onChange={(images) => setS({ ...s, images })} />
 
       <div className="grid grid-cols-2 gap-3">
