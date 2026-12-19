@@ -14,7 +14,7 @@
 import { emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
 import { api } from "./api";
-import { getPill, onPill, openMic, prepareQuick, run, setPttHandler, showPill, type Mic } from "./commands";
+import { ASK_MS, getPill, onPill, openMic, prepareQuick, run, setPttHandler, showPill, waitingAnswer, type Mic } from "./commands";
 import { getState } from "./state";
 import * as voice from "./voice";
 import { needModel } from "./voiceModels";
@@ -395,6 +395,9 @@ function hear(text: string, secs: number): boolean {
       return true;
     }
     request = rest;
+  } else if (waitingAnswer()) {
+    // An answer to "Open WhatsApp?" or "Open what?": "yes" counts here.
+    request = text;
   } else if (fromAwake || Date.now() < awakeUntil) {
     if (!meant(text)) {
       clog("ignored: awake, but doesn't sound like a request");
@@ -423,8 +426,9 @@ function hear(text: string, secs: number): boolean {
       say(String(e), 6000);
     } finally {
       working--;
-      // A short while to follow up without the wake words.
-      awakeUntil = Date.now() + AWAKE_MS;
+      // A short while to follow up without the wake words, or to answer
+      // the question just asked.
+      awakeUntil = Date.now() + (waitingAnswer() ? ASK_MS : AWAKE_MS);
       push();
     }
   })();

@@ -45,8 +45,15 @@ export function VoiceSection({ voice, onChange }: { voice: VoiceSettings; onChan
       ? status.voices
       : KNOWN_VOICES;
   // The Whisper model the language set here would use: English only is smaller and quicker.
-  const whisperId = !voice.whisperLanguage.trim() || voice.whisperLanguage.trim().toLowerCase() === "en" ? "whisper-base.en" : "whisper-base";
-  const shown = (status?.models ?? []).filter((m) => m.id === "kokoro" || m.id === whisperId || (m.id === "silero-vad" && voice.commands) || m.installed);
+  const english = !voice.whisperLanguage.trim() || voice.whisperLanguage.trim().toLowerCase() === "en";
+  const size = voice.whisperSize || "best";
+  const has = (id: string) => (status?.models ?? []).some((m) => m.id === id && m.installed);
+  const best = has("whisper-small.en") ? "small" : has("whisper-distil-small.en") ? "distil-small" : "base";
+  const used = size === "best" ? best : size;
+  const whisperId = !english ? "whisper-base" : used === "small" ? "whisper-small.en" : used === "distil-small" ? "whisper-distil-small.en" : "whisper-base.en";
+  // With "best", the larger English models are offered for download too.
+  const offerBig = (id: string) => english && size === "best" && (id === "whisper-small.en" || id === "whisper-distil-small.en");
+  const shown = (status?.models ?? []).filter((m) => m.id === "kokoro" || m.id === whisperId || offerBig(m.id) || (m.id === "silero-vad" && voice.commands) || m.installed);
   const removeModel = (id: string) => {
     remove(id)
       .then(check)
@@ -221,9 +228,51 @@ export function VoiceSection({ voice, onChange }: { voice: VoiceSettings; onChan
       <p className="-mt-2 text-[12px] text-muted">
         en uses the quicker English model. A code like af, or auto, uses the model that knows many languages.
       </p>
+
+      {english && (
+        <>
+          <Field label="English speech model">
+            <select className={`${inputClass} max-w-[260px]`} value={size} onChange={(e) => set({ whisperSize: e.target.value })}>
+              {SIZES.map((z) => (
+                <option key={z.id} value={z.id}>
+                  {z.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <p className="-mt-2 text-[12px] text-muted">{SIZES.find((z) => z.id === size)?.hint} A larger model hears accents and short commands better. Download it in the list above.</p>
+          <ForgetHeard />
+        </>
+      )}
     </fieldset>
   );
 }
+
+/** When you say yes to "Open WhatsApp?" after it heard "water", it remembers. This clears those. */
+function ForgetHeard() {
+  const [done, setDone] = useState(false);
+  return (
+    <p className="text-[12px] text-muted">
+      When you say yes to a guess like "Open WhatsApp?", the app remembers what it heard for next time.{" "}
+      <button
+        type="button"
+        className="underline underline-offset-2 hover:text-text disabled:no-underline"
+        disabled={done}
+        onClick={() => void api.forgetHeardApps().then(() => setDone(true))}
+      >
+        {done ? "Forgotten" : "Forget them"}
+      </button>
+    </p>
+  );
+}
+
+/** The English speech models, smallest first. Times are estimates per clip on a laptop processor (base measured at 0.3 to 0.5 s). */
+const SIZES = [
+  { id: "best", label: "The best one downloaded", hint: "Uses small if it's downloaded, then distil-small, then base." },
+  { id: "base", label: "Base (fastest)", hint: "About 210 MB to download, 160 MB on disk. Around 0.3 to 0.5 s per clip." },
+  { id: "distil-small", label: "Distil-small (more accurate, quicker than small)", hint: "About 450 MB to download, 300 MB on disk. Roughly 1 to 1.5 s per clip." },
+  { id: "small", label: "Small (most accurate)", hint: "About 640 MB to download, 375 MB on disk. Roughly 1 to 2 s per clip." },
+];
 
 /** One built-in model: download it, watch it come in, see if it's loaded, remove it. */
 function ModelRow({ m, whisperId, onRemove }: { m: ModelState; whisperId: string; onRemove: () => void }) {
@@ -231,7 +280,7 @@ function ModelRow({ m, whisperId, onRemove }: { m: ModelState; whisperId: string
   const going = busy(p) || (m.downloading && p?.phase !== "ready" && p?.phase !== "cancelled" && p?.phase !== "error");
   const installed = m.installed || p?.phase === "ready";
   const pct = p && p.total ? Math.min(100, Math.round((p.done / p.total) * 100)) : 0;
-  const role = m.id === "silero-vad" ? "Hears when you're speaking, for voice commands" : m.id === "kokoro" ? "Reads replies aloud" : m.id === "whisper-base.en" ? "Types what you say, in English" : "Types what you say, in many languages";
+  const role = m.id === "silero-vad" ? "Hears when you're speaking, for voice commands" : m.id === "kokoro" ? "Reads replies aloud" : m.id.endsWith(".en") ? "Types what you say, in English" : "Types what you say, in many languages";
   const unused = m.id !== "kokoro" && m.id !== "silero-vad" && m.id !== whisperId;
   return (
     <div className="grid grid-cols-[1fr_auto] items-center gap-3 rounded-md bg-raised/60 px-2.5 py-2">
@@ -242,7 +291,7 @@ function ModelRow({ m, whisperId, onRemove }: { m: ModelState; whisperId: string
         </p>
         <p className="text-[12px] text-muted">
           {role}
-          {unused && installed ? ". Not used with the language set below." : ""}
+          {unused && installed ? ". Not used with the language and model set below." : ""}
         </p>
         {going && (
           <div className="mt-1.5 flex items-center gap-2">
@@ -279,6 +328,10 @@ function ModelRow({ m, whisperId, onRemove }: { m: ModelState; whisperId: string
               <Trash2 />
             </Button>
           </>
+        ) : !m.available ? (
+          <span className="text-[12px] text-muted" title="This build doesn't have its fingerprint yet, so it can't check the download">
+            Not in this build yet
+          </span>
         ) : (
           <Button small onClick={() => download(m.id)}>
             <Download />

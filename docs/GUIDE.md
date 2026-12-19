@@ -215,6 +215,10 @@ Each needs a one-time download the first time you use it. Press **Download** in 
 | Kokoro | 350 MB | Reading replies aloud |
 | Whisper, English | 209 MB | The mic, when the language is `en` |
 | Whisper, many languages | 208 MB | The mic, for `af`, `auto` or any other code |
+| Whisper small, English | 636 MB | Optional: more accurate with accents and short commands, roughly 1 to 2 s per clip |
+| Whisper distil-small, English | 454 MB | Optional: nearly as accurate as small, a little quicker |
+
+**English speech model** in **Settings > Voice** picks which English model types what you say. Out of the box it's **The best one downloaded**: small if you've downloaded it, then distil-small, then base. Base stays as the fast choice. The larger models help most with accents and with short commands like app names. Whisper can't be trained on your voice, so a larger model is the way to make it hear you better.
 
 - The downloads come from the sherpa-onnx releases on GitHub and are checked against a fingerprint built into agent-rs before they're used, so a changed or broken file is thrown away.
 - They're kept in `%LOCALAPPDATA%\dev.marcel.agent-rs\voice-models` (on a Mac, `~/Library/Application Support/dev.marcel.agent-rs/voice-models`). The bin icon next to a model deletes it.
@@ -331,7 +335,9 @@ A small round agent that floats over every other app and listens without a key, 
 - Your push-to-talk key still works. In companion mode it wakes the orb instead of opening the bar at the top.
 - If the orb doesn't appear within 10 seconds, agent-rs closes it, comes back and says why. What happened is written to `companion.log` in `%LOCALAPPDATA%\dev.marcel.agent-rs\logs`: the mic's loudness every 15 seconds, when it hears speech, what Whisper typed out, whether the wake words were found, where the request went and what came back.
 - In companion mode, a question that isn't a command goes to the **Quick questions** session (Haiku), not to the session you had open, so the answer comes fast. Quick questions runs in its own empty folder (`quick` in the app's data folder) with no tools, so it answers in a sentence or three and never stops to ask for permission. Ask a coding session for anything that needs files or commands.
-- **"Open WhatsApp"** (or "launch", "start up") opens the app straight away from your Start menu, or brings its window forward if it's already open, without asking Claude. It also catches some mishearings ("open what's up", "open whatsup") and ignores words Whisper adds after the name ("open WhatsApp desktop please", "open what's up this though"). Something like "open notes in VS Code" is still a request and goes to Claude. If no app sounds close enough, the orb says so and names the closest one instead of sending it to Claude.
+- **"Open WhatsApp"** (or "launch", "start up") opens the app straight away from your Start menu, or brings its window forward if it's already open, without asking Claude. It also catches some mishearings ("open what's up", "open whatsup") and ignores words Whisper adds after the name ("open WhatsApp desktop please", "open what's up this though"). It also skips a word or two before "open" ("can you open Spotify"), but not "don't open". If no app sounds close enough, the orb says so out loud and names the closest one. In companion mode an "open ..." never goes on to Quick questions, which can't open anything.
+- **"Open WhatsApp?"** When a one-word name only comes close to one app ("open water"), the orb asks first. Say "yes" (or "yeah", "sure", "open it") within 10 seconds to open it, or "no". After a yes it remembers what it heard, so next time "open water" opens WhatsApp straight away. **Settings > Voice > Forget them** clears what it learnt.
+- **"Open what?"** If you only say "open", the orb asks which app and listens for the name without the wake words.
 - When a session it asked something stops to wait for your OK, the orb says "It needs your OK in ..." and shows it, with a link to open that session.
 - The Kokoro voice is loaded as soon as companion mode starts and kept loaded while it's on, so the first answer isn't slow.
 - If your mic is so loud that it clips, the orb tells you once. Clipped sound is what makes Whisper mishear most often: turn the mic's level down in Windows' **Sound settings > Input** until it stops. agent-rs also softens the loudest peaks and evens out each stretch of speech before Whisper hears it. Windows' own automatic gain is off in companion mode, because it kept turning quiet rooms up into noise.
@@ -351,7 +357,7 @@ Wake words said on their own are the hardest part, because Whisper hears very li
 - It waits for 0.9 seconds of quiet before it treats what you said as finished.
 - If a short clip did nothing and you speak again within a second and a half, the two are joined and Whisper hears them together.
 
-Whisper here can't be given a list of words to expect (the engine has no setting for it), so an app name or wake word it has never heard can still come out wrong. `companion.log` shows what it heard each time.
+Whisper here can't be given a list of words to expect (the engine has no setting for it), so an app name or wake word it has never heard can still come out wrong. A larger English speech model helps most, and the app names it learns from your yeses help too. `companion.log` shows what it heard each time.
 
 ### While it's talking
 

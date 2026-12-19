@@ -187,7 +187,7 @@ pub fn listen_start(
             engine.inner().clone(),
             listener.recent.clone(),
             id,
-            v.whisper_language.clone(),
+            crate::voice_engine::speech(&v),
         )
     });
     *listener.live.lock().unwrap() = Some(Live {
@@ -207,7 +207,7 @@ pub fn listen_start(
     });
     // Load Whisper while you talk.
     let engine = engine.inner().clone();
-    let lang = v.whisper_language.clone();
+    let lang = crate::voice_engine::speech(&v);
     std::thread::spawn(move || {
         let _ = engine.warm_whisper(crate::voice_engine::whisper_for(&lang), &lang);
     });
@@ -244,7 +244,7 @@ pub fn listen_feed(
         .chunks_exact(4)
         .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
         .collect();
-    let lang = core.settings().voice.whisper_language;
+    let lang = crate::voice_engine::speech(&core.settings().voice);
     let mut slot = listener.live.lock().unwrap();
     let Some(live) = slot.as_mut().filter(|l| l.id == id) else {
         // Stopped or replaced: late pieces are dropped.
@@ -310,7 +310,7 @@ pub async fn listen_finish(
     engine: EngineState<'_>,
     listener: State<'_, Listener>,
 ) -> Result<Heard, String> {
-    let lang = core.settings().voice.whisper_language;
+    let lang = crate::voice_engine::speech(&core.settings().voice);
     let jobs = {
         let mut slot = listener.live.lock().unwrap();
         let Some(mut live) = slot.take().filter(|l| l.id == id) else {
@@ -532,7 +532,7 @@ pub async fn listen_join(
         joined.extend(b);
         joined
     };
-    let lang = core.settings().voice.whisper_language;
+    let lang = crate::voice_engine::speech(&core.settings().voice);
     let engine = engine.inner().clone();
     let text = tauri::async_runtime::spawn_blocking(move || engine.transcribe_pcm(&joined, &lang))
         .await

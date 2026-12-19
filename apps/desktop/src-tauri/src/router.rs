@@ -18,12 +18,13 @@
 //! the grammar tier, from an explicit "cancel": noise and near-misses never
 //! cancel work.
 
-use crate::apps::{sounds_alike, StartApp};
+use crate::apps::{sounds_alike, sounds_near, StartApp};
 use crate::capture::WindowInfo;
 use crate::Core;
 use agent_store::Task;
 use serde::Serialize;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::State;
@@ -64,7 +65,11 @@ pub enum Intent {
         window_id: Option<i64>,
         /// What was heard, when it only sounded like the name.
         heard_as: Option<String>,
+        /// Only a guess: ask "Open WhatsApp?" first, and open on a yes.
+        confirm: bool,
     },
+    /// "Open" with nothing after it: ask "Open what?" and listen for the name.
+    OpenWhat,
     /// A short question for the quick (Haiku) session.
     Quick {
         text: String,
@@ -91,24 +96,26 @@ pub struct Routed {
 pub async fn route_command(
     text: String,
     current: Option<String>,
+    companion: Option<bool>,
     core: State<'_, Arc<Core>>,
 ) -> Result<Routed, String> {
-    let tasks: Vec<Task> = core
-        .store
-        .lock()
-        .unwrap()
-        .tasks()
-        .into_iter()
-        .filter(|t| !t.archived)
-        .collect();
-    // Windows are listed only when a command needs them.
+    let companion = companion.unwrap_or(false);
+    let (tasks, heard): (Vec<Task>, BTreeMap<String, String>) = {
+        let store = core.store.lock().unwrap();
+        (
+            store.tasks().into_iter().filter(|t| !t.archived).collect(),
+            store.heard_names().clone(),
+        )
+    };
+    // Windows and apps are listed only when a command needs them.
     let said = normalize(&text);
-    let windows = if needs_windows(&said) || opens_app(&said).is_some() {
+    let opening = opens_app(&said).is_some() || (companion && open_lead(&said).is_some());
+    let windows = if needs_windows(&said) || opening {
         crate::capture::list_windows().await.unwrap_or_default()
     } else {
         Vec::new()
     };
-    let apps = if opens_app(&said).is_some() {
+    let apps = if opening {
         crate::apps::start_apps().await
     } else {
         Vec::new()
@@ -118,10 +125,18 @@ pub async fn route_command(
             tasks: &tasks,
             windows: &windows,
             apps: &apps,
+            heard: &heard,
             current: current.as_deref(),
         };
         if let Some(r) = grammar(&text, &live) {
             return Ok(r);
+        }
+        // The companion's quick questions have no tools, so an "open ..." that
+        // found nothing is answered here rather than sent on to be refused.
+        if companion {
+            if let Some(r) = app_miss(&said, &live) {
+                return Ok(r);
+            }
         }
     }
     if let Some(r) = close_match(&said) {
@@ -138,6 +153,7 @@ pub async fn route_command(
             tasks: &tasks,
             windows: &windows,
             apps: &apps,
+            heard: &heard,
             current: current.as_deref(),
         };
         if let Some(r) = local_model(&url, &text, &live).await {
@@ -153,10 +169,37 @@ pub async fn route_command(
     })
 }
 
+/// The user said yes to "Open WhatsApp?" after Whisper heard "water":
+/// next time "open water" opens WhatsApp straight away.
+#[tauri::command]
+pub fn remember_heard_app(
+    heard: String,
+    app: String,
+    core: State<'_, Arc<Core>>,
+) -> Result<(), String> {
+    core.store
+        .lock()
+        .unwrap()
+        .remember_heard(&heard, &app)
+        .map_err(|e| e.to_string())
+}
+
+/// Forget every name learnt that way.
+#[tauri::command]
+pub fn forget_heard_apps(core: State<'_, Arc<Core>>) -> Result<(), String> {
+    core.store
+        .lock()
+        .unwrap()
+        .forget_heard()
+        .map_err(|e| e.to_string())
+}
+
 struct Live<'a> {
     tasks: &'a [Task],
     windows: &'a [WindowInfo],
     apps: &'a [StartApp],
+    /// Names Whisper heard for apps before, and the app each one was.
+    heard: &'a BTreeMap<String, String>,
     current: Option<&'a str>,
 }
 
@@ -309,6 +352,7 @@ struct AppAsk {
 
 /// "open WhatsApp" -> "whatsapp": the app's name, if the words ask to open one.
 fn opens_app(said: &str) -> Option<AppAsk> {
+    let said = open_lead(said)?;
     OPEN_LEADS.iter().find_map(|lead| {
         let rest = said.strip_prefix(lead)?;
         const DROP: &[&str] = &["the", "my", "app", "application", "program", "window"];
@@ -347,6 +391,131 @@ fn opens_app(said: &str) -> Option<AppAsk> {
         })
     })
 }
+
+/// Words that may come before "open" and still leave it a command: "can you
+/// open Spotify", or Whisper's "take a open WhatsApp". Two at most, and none
+/// that turns it into something else ("don't open", "why won't it open").
+const BEFORE_OPEN: usize = 2;
+const NOT_BEFORE_OPEN: &[&str] = &[
+    "not", "don't", "dont", "do", "never", "didn't", "won't", "can't", "cannot", "why", "how",
+    "what", "when", "where", "who", "which", "if", "it", "i", "we", "they", "you'll",
+];
+
+/// The part of `said` from "open" on, when it starts there or after a word
+/// or two that leave it a command.
+fn open_lead(said: &str) -> Option<&str> {
+    let starts = |s: &str| OPEN_LEADS.iter().any(|l| s.starts_with(l)) || BARE_OPEN.contains(&s);
+    let mut rest = said;
+    for _ in 0..=BEFORE_OPEN {
+        if starts(rest) {
+            return Some(rest);
+        }
+        let (word, after) = rest.split_once(' ')?;
+        if NOT_BEFORE_OPEN.contains(&word) {
+            return None;
+        }
+        rest = after;
+    }
+    None
+}
+
+/// "Open" with nothing after it.
+const BARE_OPEN: &[&str] = &[
+    "open",
+    "open up",
+    "open it",
+    "open it up",
+    "open an app",
+    "open the app",
+    "open app",
+    "open something",
+    "launch",
+    "launch an app",
+    "start up",
+];
+
+/// An "open ..." that found nothing, for the companion: say so, and name the
+/// app that came closest.
+fn app_miss(said: &str, live: &Live) -> Option<Routed> {
+    let rest = open_lead(said)?;
+    let lead = OPEN_LEADS.iter().find(|l| rest.starts_with(*l))?;
+    let mut words: Vec<&str> = rest[lead.len()..]
+        .split_whitespace()
+        .filter(|w| !["the", "my", "app", "application", "program", "window"].contains(w))
+        .take_while(|w| !APP_JOINERS.contains(w))
+        .take(APP_WORDS)
+        .collect();
+    while words.len() > 1 && words.last().is_some_and(|w| APP_TAIL.contains(w)) {
+        words.pop();
+    }
+    if words.is_empty() {
+        return Some(routed(Intent::OpenWhat, "grammar", 0.8));
+    }
+    let name = words.join(" ");
+    let closest = match find_app(&name, live) {
+        Err(c) => c,
+        // The app's there, but more was said after it: ask before opening.
+        Ok(Intent::OpenApp {
+            name: n,
+            app_id,
+            window_id,
+            ..
+        }) => {
+            return Some(routed(
+                Intent::OpenApp {
+                    name: n,
+                    app_id,
+                    window_id,
+                    heard_as: Some(name),
+                    confirm: true,
+                },
+                "grammar",
+                0.6,
+            ))
+        }
+        Ok(_) => None,
+    }
+    .or_else(|| near_apps(&name, live).first().map(|(a, _)| a.name.clone()));
+    Some(routed(
+        Intent::Unclear {
+            reason: match closest {
+                Some(c) => format!("I couldn't find an app called {name}. The closest is {c}."),
+                None => format!("I couldn't find an app called {name}."),
+            },
+        },
+        "grammar",
+        0.7,
+    ))
+}
+
+/// Apps a one-word name might have been, best first, for a question rather
+/// than opening: "water" -> WhatsApp.
+fn near_apps<'a>(name: &str, live: &Live<'a>) -> Vec<(&'a StartApp, f32)> {
+    if name.split_whitespace().count() != 1 {
+        return Vec::new();
+    }
+    let mut found: Vec<(&StartApp, f32)> = live
+        .apps
+        .iter()
+        .map(|a| {
+            let mut s = sounds_near(name, &a.name);
+            // An app with a window open is the likelier one.
+            if s > 0.0
+                && live.windows.iter().any(|w| {
+                    sounds_alike(&w.app, &a.name) >= 0.8 || name_score(&w.app, &a.name) >= APP_SURE
+                })
+            {
+                s += 0.05;
+            }
+            (a, s)
+        })
+        .filter(|(_, s)| *s >= NEAR)
+        .collect();
+    found.sort_by(|a, b| b.1.total_cmp(&a.1));
+    found
+}
+/// How near a one-word name must be to ask about it.
+const NEAR: f32 = 0.6;
 
 /// How well a spoken name fits an app's name: by its words, or a little less
 /// by how it sounds. The second part is whether the words fit on their own.
@@ -423,7 +592,29 @@ fn find_app(name: &str, live: &Live) -> Result<Intent, Option<String>> {
         app_id: app.map(|(a, _)| a.app_id.clone()),
         window_id: win.map(|(w, _)| w.id),
         heard_as: (!sure).then(|| name.to_string()),
+        confirm: false,
     })
+}
+
+/// The app a name was heard as before ("water" -> WhatsApp), if the user said
+/// yes to it once.
+fn learnt_app(name: &str, live: &Live) -> Option<Intent> {
+    let app = live.heard.get(name)?;
+    match find_app(app, live) {
+        Ok(Intent::OpenApp {
+            name: n,
+            app_id,
+            window_id,
+            ..
+        }) => Some(Intent::OpenApp {
+            name: n,
+            app_id,
+            window_id,
+            heard_as: Some(name.to_string()),
+            confirm: false,
+        }),
+        _ => None,
+    }
 }
 
 fn grammar(text: &str, live: &Live) -> Option<Routed> {
@@ -532,6 +723,9 @@ fn grammar(text: &str, live: &Live) -> Option<Routed> {
             });
         }
     }
+    if open_lead(&said).is_some_and(|r| BARE_OPEN.contains(&r)) {
+        return Some(routed(Intent::OpenWhat, "grammar", 0.9));
+    }
     // "open WhatsApp": a session by that name first, then an app, and never Claude.
     if let Some(ask) = opens_app(&said) {
         let name = &ask.tries[0];
@@ -543,6 +737,9 @@ fn grammar(text: &str, live: &Live) -> Option<Routed> {
             }
         }
         if !live.apps.is_empty() || !live.windows.is_empty() {
+            if let Some(intent) = ask.tries.iter().find_map(|t| learnt_app(t, live)) {
+                return Some(routed(intent, "grammar", 0.85));
+            }
             let mut closest = None;
             for t in &ask.tries {
                 match find_app(t, live) {
@@ -551,6 +748,33 @@ fn grammar(text: &str, live: &Live) -> Option<Routed> {
                 }
             }
             if ask.whole {
+                // One word Whisper got wrong: ask about the one app it's near.
+                let near = near_apps(name, live);
+                match near.as_slice() {
+                    [(a, s), rest @ ..] if rest.first().is_none_or(|(_, t)| s - t >= 0.05) => {
+                        if let Ok(Intent::OpenApp {
+                            name: n,
+                            app_id,
+                            window_id,
+                            ..
+                        }) = find_app(&a.name, live)
+                        {
+                            return Some(routed(
+                                Intent::OpenApp {
+                                    name: n,
+                                    app_id,
+                                    window_id,
+                                    heard_as: Some(name.clone()),
+                                    confirm: true,
+                                },
+                                "grammar",
+                                0.6,
+                            ));
+                        }
+                    }
+                    [(a, _), ..] => closest = closest.or(Some(a.name.clone())),
+                    [] => {}
+                }
                 return Some(routed(
                     Intent::Unclear {
                         reason: match closest {
@@ -860,7 +1084,7 @@ mod tests {
         }
     }
 
-    fn route(text: &str, current: Option<&str>) -> Option<Intent> {
+    fn routes(text: &str, current: Option<&str>, companion: bool) -> Option<Intent> {
         let tasks = vec![task("a", "API refactor"), task("b", "Landing page")];
         let windows = vec![
             win(1, "General | Slack", "slack"),
@@ -888,15 +1112,29 @@ mod tests {
                 app_id: "Microsoft.VisualStudioCode".into(),
             },
         ];
+        let mut heard = BTreeMap::new();
+        heard.insert("spotty fly".to_string(), "Spotify".to_string());
         let live = Live {
             tasks: &tasks,
             windows: &windows,
             apps: &apps,
+            heard: &heard,
             current,
         };
         grammar(text, &live)
+            .or_else(|| {
+                if companion {
+                    app_miss(&normalize(text), &live)
+                } else {
+                    None
+                }
+            })
             .or_else(|| close_match(&normalize(text)))
             .map(|r| r.intent)
+    }
+
+    fn route(text: &str, current: Option<&str>) -> Option<Intent> {
+        routes(text, current, false)
     }
 
     #[test]
@@ -1023,6 +1261,50 @@ mod tests {
         assert_eq!(route("open notes in VS Code", None), None);
         assert_eq!(route("open notes for the meeting tomorrow", None), None);
         assert_eq!(route("open my holiday photos folder", None), None);
+    }
+
+    #[test]
+    fn a_misheard_name_is_asked_about() {
+        // "water" is only near WhatsApp: asked, not opened.
+        assert!(matches!(
+            route("take a open water", None),
+            Some(Intent::OpenApp { confirm: true, ref name, heard_as: Some(ref h), .. })
+                if name == "WhatsApp" && h == "water"
+        ));
+        // A name heard before and confirmed opens at once.
+        assert!(matches!(
+            route("open spotty fly", None),
+            Some(Intent::OpenApp { confirm: false, ref name, .. }) if name == "Spotify"
+        ));
+        // A word or two before "open" are fine; a "don't" is not.
+        assert!(matches!(
+            route("can you open spotify", None),
+            Some(Intent::OpenApp { confirm: false, .. })
+        ));
+        assert_eq!(route("don't open spotify", None), None);
+    }
+
+    #[test]
+    fn open_alone_asks_what() {
+        assert_eq!(route("Open.", None), Some(Intent::OpenWhat));
+        assert_eq!(route("a cloud open", None), Some(Intent::OpenWhat));
+        assert_eq!(route("hey Claude, open up", None), Some(Intent::OpenWhat));
+    }
+
+    #[test]
+    fn the_companion_never_sends_a_failed_open_on() {
+        // In a session, Claude can still be asked to open a file.
+        assert_eq!(route("open notes in VS Code", None), None);
+        // The companion's quick questions can't open anything: answer here.
+        assert!(matches!(
+            routes("open my holiday photos folder", None, true),
+            Some(Intent::Unclear { ref reason }) if reason.starts_with("I couldn't find an app called holiday photos")
+        ));
+        assert!(routes("open notes in VS Code", None, true).is_some());
+        assert!(matches!(
+            routes("open what's up this morning with Sam please", None, true),
+            Some(Intent::OpenApp { confirm: true, ref name, .. }) if name == "WhatsApp"
+        ));
     }
 
     #[test]

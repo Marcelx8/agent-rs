@@ -180,6 +180,54 @@ pub fn sounds_alike(said: &str, name: &str) -> f32 {
     best
 }
 
+/// A looser fit for one spoken word that Whisper got wrong, "water" for
+/// "WhatsApp": the same first letter, then half how alike the sounds are and
+/// half how many of the word's letters the name has in the same order. 0-1.
+/// Only ever good enough to ask ("Open WhatsApp?"), never to open outright.
+pub fn sounds_near(word: &str, name: &str) -> f32 {
+    let squash = |s: &str| -> Vec<char> {
+        s.to_lowercase()
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect()
+    };
+    let (w, n) = (squash(word), squash(name));
+    if w.len() < 4 || n.len() < 3 || w[0] != n[0] {
+        return 0.0;
+    }
+    let (a, b) = (sound_key(word), sound_key(name));
+    if a.len() < 3 {
+        return 0.0;
+    }
+    let mut sound = 0f32;
+    for len in [a.len(), a.len() + 1] {
+        let len = len.min(b.len());
+        let head: String = b.chars().take(len).collect();
+        let d = crate::router::distance(&a, &head) as f32;
+        sound = sound.max(1.0 - d / a.len().max(len) as f32);
+    }
+    let reach = (w.len() + 3).min(n.len());
+    let letters = in_order(&w, &n[..reach]) as f32 / w.len() as f32;
+    0.5 * sound + 0.5 * letters
+}
+
+/// How many letters of `a` appear in `b` in the same order.
+fn in_order(a: &[char], b: &[char]) -> usize {
+    let mut prev = vec![0usize; b.len() + 1];
+    for &x in a {
+        let mut row = vec![0usize; b.len() + 1];
+        for (j, &y) in b.iter().enumerate() {
+            row[j + 1] = if x == y {
+                prev[j] + 1
+            } else {
+                prev[j + 1].max(row[j])
+            };
+        }
+        prev = row;
+    }
+    prev[b.len()]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,6 +248,16 @@ mod tests {
         assert!(sounds_alike("spot a fly", "Spotify") > 0.99);
         assert!(sounds_alike("calculator", "WhatsApp") < 0.5);
         assert_eq!(sounds_alike("photoshop", "WhatsApp"), 0.0);
+    }
+
+    #[test]
+    fn near_names_for_a_question() {
+        assert!(sounds_near("water", "WhatsApp") >= 0.6);
+        assert!(sounds_near("tellagram", "Telegram") >= 0.8);
+        // Another first letter, or too short, is never near.
+        assert_eq!(sounds_near("water", "Outlook"), 0.0);
+        assert_eq!(sounds_near("fire", "Firefox"), 0.0);
+        assert!(sounds_near("water", "Windows PowerShell") < 0.6);
     }
 
     #[test]

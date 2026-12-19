@@ -73,6 +73,41 @@ pub const WHISPER_MULTI: Model = Model {
     skip: &["test_wavs/", "base-encoder.onnx", "base-decoder.onnx"],
 };
 
+/// Larger English models, for when the base one mishears (accents, short
+/// clips). Same file layout; only the int8 files are kept.
+pub const WHISPER_SMALL_EN: Model = Model {
+    id: "whisper-small.en",
+    title: "Whisper small, English",
+    url: "asr-models/sherpa-onnx-whisper-small.en.tar.bz2",
+    sha256: SMALL_EN_SHA256,
+    bytes: 635_693_775,
+    top: "sherpa-onnx-whisper-small.en",
+    skip: &[
+        "test_wavs/",
+        "small.en-encoder.onnx",
+        "small.en-decoder.onnx",
+    ],
+};
+
+pub const WHISPER_DISTIL_SMALL_EN: Model = Model {
+    id: "whisper-distil-small.en",
+    title: "Whisper distil-small, English",
+    url: "asr-models/sherpa-onnx-whisper-distil-small.en.tar.bz2",
+    sha256: DISTIL_SMALL_EN_SHA256,
+    bytes: 453_710_017,
+    top: "sherpa-onnx-whisper-distil-small.en",
+    skip: &[
+        "test_wavs/",
+        "distil-small.en-encoder.onnx",
+        "distil-small.en-decoder.onnx",
+    ],
+};
+
+/// Fingerprints of the two archives above, not recorded yet: until they are,
+/// these models can't be downloaded (a download is only kept if it matches).
+const SMALL_EN_SHA256: &str = "";
+const DISTIL_SMALL_EN_SHA256: &str = "";
+
 /// Silero's speech detector, for voice commands: it tells a voice from a
 /// noise, so a cough or the TV doesn't become a command. One small file.
 pub const SILERO: Model = Model {
@@ -89,17 +124,81 @@ pub const SILERO: Model = Model {
 /// voice, so it's used until the full model is downloaded, not thrown away.
 const KOKORO_INT8_SHA256: &str = "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653";
 
-pub const MODELS: [&Model; 4] = [&KOKORO, &WHISPER_EN, &WHISPER_MULTI, &SILERO];
+pub const MODELS: [&Model; 6] = [
+    &KOKORO,
+    &WHISPER_EN,
+    &WHISPER_SMALL_EN,
+    &WHISPER_DISTIL_SMALL_EN,
+    &WHISPER_MULTI,
+    &SILERO,
+];
+
+impl Model {
+    /// Whether this build can download it: only a download that matches a
+    /// recorded fingerprint is kept.
+    pub fn available(&self) -> bool {
+        !self.sha256.is_empty()
+    }
+}
 
 pub fn model(id: &str) -> Option<&'static Model> {
     MODELS.iter().copied().find(|m| m.id == id)
 }
 
-/// The Whisper model for a language setting: English uses the smaller,
-/// English-only model; anything else (or "auto") the one for any language.
-pub fn whisper_for(language: &str) -> &'static Model {
-    match language.trim() {
-        "" | "en" => &WHISPER_EN,
+/// What Whisper is set to use, as one string the engine keys on: the
+/// language setting, and for English the model size ("en", "en|small").
+/// "best" (the default) is the most accurate English model downloaded.
+pub fn speech(v: &agent_store::VoiceSettings) -> String {
+    let lang = v.whisper_language.trim();
+    let size = match v.whisper_size.trim() {
+        "best" | "" => best_english(),
+        s => s,
+    };
+    match (lang, size) {
+        ("" | "en", "small" | "distil-small") => format!("en|{size}"),
+        _ => lang.to_string(),
+    }
+}
+
+/// Where the models live, set when the engine starts.
+static MODELS_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// The most accurate English model that's downloaded: small, then
+/// distil-small, then base.
+fn best_english() -> &'static str {
+    let Some(dir) = MODELS_DIR.get() else {
+        return "base";
+    };
+    let ready = |m: &Model| {
+        m.available()
+            && fs::read_to_string(dir.join(m.id).join(".complete"))
+                .is_ok_and(|s| s.trim() == m.sha256)
+    };
+    if ready(&WHISPER_SMALL_EN) {
+        "small"
+    } else if ready(&WHISPER_DISTIL_SMALL_EN) {
+        "distil-small"
+    } else {
+        "base"
+    }
+}
+
+/// The language part of a `speech` string.
+fn language_of(setting: &str) -> &str {
+    setting.split('|').next().unwrap_or("").trim()
+}
+
+/// The Whisper model for a `speech` string: English uses an English-only
+/// model (base unless a larger one is chosen); anything else (or "auto") the
+/// one for any language.
+pub fn whisper_for(setting: &str) -> &'static Model {
+    let mut parts = setting.split('|');
+    let lang = parts.next().unwrap_or("").trim();
+    let size = parts.next().unwrap_or("").trim();
+    match (lang, size) {
+        ("" | "en", "small") => &WHISPER_SMALL_EN,
+        ("" | "en", "distil-small") => &WHISPER_DISTIL_SMALL_EN,
+        ("" | "en", _) => &WHISPER_EN,
         _ => &WHISPER_MULTI,
     }
 }
@@ -222,6 +321,7 @@ fn threads() -> i32 {
 
 impl Engine {
     pub fn new(dir: PathBuf) -> Arc<Engine> {
+        let _ = MODELS_DIR.set(dir.clone());
         let engine = Arc::new(Engine {
             dir,
             kokoro: Mutex::new(None),
@@ -266,7 +366,7 @@ impl Engine {
     /// still works and is kept until the full model replaces it.
     pub fn installed(&self, m: &Model) -> bool {
         match self.fingerprint(m) {
-            Some(sum) if sum == m.sha256 => true,
+            Some(sum) if m.available() && sum == m.sha256 => true,
             Some(sum) => {
                 m.id == KOKORO.id
                     && sum == KOKORO_INT8_SHA256
@@ -545,7 +645,7 @@ impl Engine {
                 );
             }
         }
-        let lang = match language.trim() {
+        let lang = match language_of(language) {
             "auto" => "",
             l => l,
         };
@@ -555,7 +655,7 @@ impl Engine {
             decoder: s(&decoder),
             tokens: s(&tokens),
             // The English-only model takes no language.
-            language: if m.id == WHISPER_EN.id {
+            language: if m.top.ends_with(".en") {
                 String::new()
             } else {
                 lang.to_string()
@@ -610,6 +710,12 @@ impl Engine {
     /// Download, check and unpack a model, reporting progress as
     /// `voice-download` events. Blocking: run it on its own thread.
     pub fn download(&self, app: &AppHandle, m: &'static Model) -> Result<(), String> {
+        if !m.available() {
+            return Err(format!(
+                "{} can't be downloaded yet: this build doesn't know its fingerprint.",
+                m.title
+            ));
+        }
         let cancel = {
             let mut d = self.downloads.lock().unwrap();
             if d.contains_key(m.id) {
@@ -1204,5 +1310,14 @@ mod tests {
         assert_eq!(whisper_for("").id, "whisper-base.en");
         assert_eq!(whisper_for("af").id, "whisper-base");
         assert_eq!(whisper_for("auto").id, "whisper-base");
+        assert_eq!(whisper_for("en|small").id, "whisper-small.en");
+        assert_eq!(whisper_for("en|distil-small").id, "whisper-distil-small.en");
+        let mut v = agent_store::VoiceSettings::default();
+        assert_eq!(speech(&v), "en");
+        v.whisper_size = "small".into();
+        assert_eq!(speech(&v), "en|small");
+        // The larger models are English only: another language keeps base.
+        v.whisper_language = "af".into();
+        assert_eq!(whisper_for(&speech(&v)).id, "whisper-base");
     }
 }

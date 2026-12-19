@@ -264,6 +264,10 @@ pub struct VoiceSettings {
     pub whisper_url: String,
     /// A language code such as "en", or "auto".
     pub whisper_language: String,
+    /// The English speech model: "best" (the most accurate one downloaded),
+    /// "base" (the first download, fastest), "small" (more accurate, slower)
+    /// or "distil-small" (nearly as accurate, quicker).
+    pub whisper_size: String,
     /// Voice commands: hold the hotkey anywhere, speak, let go.
     pub commands: bool,
     /// The push-to-talk key, as Tauri writes shortcuts ("Ctrl+Alt+V").
@@ -303,6 +307,7 @@ impl Default for VoiceSettings {
             auto_read: false,
             whisper_url: "http://127.0.0.1:8081".into(),
             whisper_language: "en".into(),
+            whisper_size: "best".into(),
             commands: true,
             hotkey: DEFAULT_HOTKEY.into(),
             denoise: true,
@@ -413,6 +418,10 @@ pub struct Store {
     dir: PathBuf,
     tasks: Vec<Task>,
     settings: Settings,
+    /// Names Whisper heard for apps, and the app each turned out to be
+    /// ("water" -> "WhatsApp"), learnt when the user says yes to "Open
+    /// WhatsApp?".
+    heard: std::collections::BTreeMap<String, String>,
     /// Files that couldn't be read on open and were set aside, so the app can
     /// say so instead of refusing to start.
     recovered: Vec<String>,
@@ -482,10 +491,12 @@ impl Store {
         let settings: Settings =
             read_json_or_set_aside::<Settings>(&dir.join("settings.json"), &mut recovered)?
                 .migrate();
+        let heard = read_json_or_set_aside(&dir.join("heard-names.json"), &mut recovered)?;
         Ok(Store {
             dir,
             tasks,
             settings,
+            heard,
             recovered,
         })
     }
@@ -517,6 +528,38 @@ impl Store {
             &serde_json::to_vec_pretty(&s)?,
         )?;
         self.settings = s.migrate();
+        Ok(())
+    }
+
+    /// Names Whisper heard for apps, and the app each one was.
+    pub fn heard_names(&self) -> &std::collections::BTreeMap<String, String> {
+        &self.heard
+    }
+
+    /// Remember that `heard` meant the app called `app`. Kept to the last
+    /// hundred or so, since a bad one only costs a question.
+    pub fn remember_heard(&mut self, heard: &str, app: &str) -> Result<()> {
+        let heard = heard.trim().to_lowercase();
+        if heard.is_empty() || heard.len() > 60 || app.trim().is_empty() {
+            return Ok(());
+        }
+        if self.heard.len() >= 100 && !self.heard.contains_key(&heard) {
+            if let Some(k) = self.heard.keys().next().cloned() {
+                self.heard.remove(&k);
+            }
+        }
+        self.heard.insert(heard, app.trim().to_string());
+        write_atomic(
+            &self.dir.join("heard-names.json"),
+            &serde_json::to_vec_pretty(&self.heard)?,
+        )?;
+        Ok(())
+    }
+
+    /// Forget every learnt name.
+    pub fn forget_heard(&mut self) -> Result<()> {
+        self.heard.clear();
+        write_atomic(&self.dir.join("heard-names.json"), b"{}")?;
         Ok(())
     }
 
@@ -1024,6 +1067,18 @@ mod tests {
         s.delete(&t.id).unwrap();
         assert!(s.read_events(&t.id, 3).unwrap().is_empty());
         assert!(s.get(&t.id).is_err());
+    }
+
+    #[test]
+    fn heard_names_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path()).unwrap();
+        s.remember_heard(" Water ", "WhatsApp").unwrap();
+        let s = Store::open(dir.path()).unwrap();
+        assert_eq!(
+            s.heard_names().get("water").map(String::as_str),
+            Some("WhatsApp")
+        );
     }
 
     #[test]

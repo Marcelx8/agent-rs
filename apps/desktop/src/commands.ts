@@ -220,7 +220,24 @@ async function stopListening() {
 export async function run(text: string, opts: { speak?: boolean; companion?: boolean; log?: (line: string) => void } = {}) {
   const st = getState();
   const current = st.selected;
-  const r = await api.routeCommand(text, current);
+  // An answer to "Open WhatsApp?" or "Open what?".
+  const ask = asked && Date.now() < asked.until ? asked : null;
+  asked = null;
+  if (ask) {
+    const said = plain(text);
+    if (ask.kind === "confirm" && YES.test(said)) {
+      opts.log?.(`yes to opening ${ask.intent.name}`);
+      if (ask.intent.heardAs) void api.rememberHeardApp(ask.intent.heardAs, ask.intent.name).catch(() => {});
+      return act({ ...ask.intent, confirm: false }, text, current, "grammar", 1, "", opts.speak ?? false, opts);
+    }
+    if (NO.test(said)) {
+      opts.log?.("no to the question");
+      if (opts.companion) void voice.play(`ask:${Date.now()}`, "OK.");
+      return settle({ phase: "done", text: "OK, I won't open anything." }, 2500);
+    }
+    if (ask.kind === "what" && !/^(open|launch|start)\b/.test(said)) text = `open ${text}`;
+  }
+  const r = await api.routeCommand(text, current, opts.companion ?? false);
   opts.log?.(`router: ${r.intent.kind} (${r.tier}, ${r.confidence.toFixed(2)})`);
   // In companion mode a plain question goes to the quick session (Haiku, kept
   // warm), not into whatever work session happens to be open.
@@ -228,6 +245,24 @@ export async function run(text: string, opts: { speak?: boolean; companion?: boo
   const how = r.tier === "claude" ? "" : r.tier === "local" ? " (local model)" : "";
   await act(r.intent, text, current, r.tier, r.confidence, how, opts.speak ?? false, opts);
 }
+
+// ---- A question the orb asked and waits on ----
+
+/** How long a question waits for its answer. */
+export const ASK_MS = 10000;
+type Ask = { kind: "confirm"; intent: Extract<Intent, { kind: "openApp" }>; until: number } | { kind: "what"; until: number };
+let asked: Ask | null = null;
+/** Whether "Open WhatsApp?" or "Open what?" is waiting for an answer. */
+export const waitingAnswer = () => asked !== null && Date.now() < asked.until;
+const YES = /^(yes|yeah|yep|yup|ya|ja|sure|please|ok|okay|go ahead|do it|open it|correct|right|that's right|thats right|that one)\b/;
+const NO = /^(no|nope|nah|nee|don't|dont|do not|cancel|never mind|nevermind|forget it|stop)\b/;
+/** Lower case, no punctuation, no wake words. */
+const plain = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[^a-z0-9' ]+/g, " ")
+    .replace(/^\s*(hey|ok|okay)?\s*(claude|code|cod)?\s+/, "")
+    .trim();
 
 /** Read a session's reply aloud, and say so out loud when it stops for your
  *  OK instead (the companion has no screen to show it on). */
@@ -284,6 +319,14 @@ async function act(intent: Intent, heard: string, current: string | null, tier: 
       return settle({ phase: "done", text: `Capturing ${intent.app || intent.title}${how}. It's in the message box to check before you send.` }, 4000);
     }
     case "openApp": {
+      if (intent.confirm) {
+        // Only a guess: ask first, and open on a yes.
+        asked = { kind: "confirm", intent, until: Date.now() + ASK_MS };
+        const q = `Open ${intent.name}?`;
+        if (opts.companion) void voice.play(`ask:${Date.now()}`, q);
+        const heardAs = intent.heardAs ? ` I heard "${intent.heardAs}".` : "";
+        return settle({ phase: "done", text: `${q}${heardAs} Say yes or no.` }, ASK_MS);
+      }
       try {
         await api.openApp(intent.appId, intent.windowId);
       } catch (e) {
@@ -313,7 +356,12 @@ async function act(intent: Intent, heard: string, current: string | null, tier: 
       if (speak || getState().settings?.voice.speakReplies) followAloud(task, opts);
       return settle({ phase: "done", text: `Sent: "${intent.text}"` }, 3000);
     }
+    case "openWhat":
+      asked = { kind: "what", until: Date.now() + ASK_MS };
+      if (opts.companion) void voice.play(`ask:${Date.now()}`, "Open what?");
+      return settle({ phase: "done", text: "Open what? Say the app's name." }, ASK_MS);
     case "unclear":
+      if (opts.companion) void voice.play(`unclear:${Date.now()}`, intent.reason);
       return settle({ phase: "done", text: intent.reason }, 4000);
   }
 }

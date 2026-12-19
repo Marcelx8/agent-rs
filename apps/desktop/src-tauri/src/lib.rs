@@ -849,6 +849,8 @@ pub fn run() {
             companion::companion_hits,
             companion::companion_report,
             router::route_command,
+            router::remember_heard_app,
+            router::forget_heard_apps,
             conn::connections,
             pty::pty_open,
             pty::pty_write,

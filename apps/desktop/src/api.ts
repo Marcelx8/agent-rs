@@ -164,6 +164,8 @@ export interface VoiceSettings {
   autoRead: boolean;
   whisperUrl: string;
   whisperLanguage: string;
+  /** The English speech model: "base", "small" or "distil-small". */
+  whisperSize: string;
   /** Voice commands with a push-to-talk key held anywhere. */
   commands: boolean;
   hotkey: string;
@@ -195,6 +197,8 @@ export interface ModelState {
   outdated: boolean;
   /** Why it needs a download, or that a better one is waiting. */
   note: string | null;
+  /** This build can download it. */
+  available: boolean;
 }
 
 export interface VoiceStatus {
@@ -261,7 +265,8 @@ export type Intent =
   | { kind: "newSession"; name: string | null }
   | { kind: "switchTo"; taskId: string; name: string }
   | { kind: "capture"; windowId: number; title: string; app: string }
-  | { kind: "openApp"; name: string; appId: string | null; windowId: number | null; heardAs: string | null }
+  | { kind: "openApp"; name: string; appId: string | null; windowId: number | null; heardAs: string | null; confirm: boolean }
+  | { kind: "openWhat" }
   | { kind: "quick"; text: string }
   | { kind: "prompt"; text: string }
   | { kind: "unclear"; reason: string };
@@ -313,7 +318,9 @@ export const api = {
   companionDrag: () => invoke<void>("companion_drag"),
   companionReport: (kind: "ready" | "error" | "main", text: string) => invoke<void>("companion_report", { kind, text }),
   companionHits: (rects: { x: number; y: number; w: number; h: number }[]) => invoke<void>("companion_hits", { rects }),
-  routeCommand: (text: string, current: string | null) => invoke<Routed>("route_command", { text, current }),
+  routeCommand: (text: string, current: string | null, companion = false) => invoke<Routed>("route_command", { text, current, companion }),
+  rememberHeardApp: (heard: string, app: string) => invoke<void>("remember_heard_app", { heard, app }),
+  forgetHeardApps: () => invoke<void>("forget_heard_apps"),
   listWindows: () => invoke<WindowInfo[]>("list_windows"),
   captureWindow: (id: number, readText: boolean, marks: boolean) => invoke<WindowCapture>("capture_window", { id, readText, marks }),
   /** Windows' OCR on RGBA pixels; null where it isn't available. */

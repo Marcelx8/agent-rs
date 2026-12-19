@@ -89,6 +89,8 @@ pub struct ModelState {
     pub outdated: bool,
     /// Why it needs a download, or that a better one is waiting.
     pub note: Option<String>,
+    /// This build can download it (its fingerprint is recorded).
+    pub available: bool,
 }
 
 async fn kokoro_state(url: &str) -> (ServerState, Vec<String>) {
@@ -179,7 +181,7 @@ pub async fn voice_status(
     engine: EngineState<'_>,
 ) -> Result<VoiceStatus, String> {
     let v = core.settings().voice;
-    let whisper_model = voice_engine::whisper_for(&v.whisper_language);
+    let whisper_model = voice_engine::whisper_for(&voice_engine::speech(&v));
     let models = voice_engine::MODELS
         .iter()
         .map(|m| ModelState {
@@ -196,6 +198,7 @@ pub async fn voice_status(
             in_use: m.id == voice_engine::KOKORO.id || m.id == whisper_model.id,
             outdated: engine.outdated(m),
             note: engine.note(m),
+            available: m.available(),
         })
         .collect();
     let folder = engine.folder().display().to_string();
@@ -267,10 +270,10 @@ pub async fn voice_warm(
     let engine = engine.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _ = match which.as_str() {
-            "whisper" => engine.warm_whisper(
-                voice_engine::whisper_for(&v.whisper_language),
-                &v.whisper_language,
-            ),
+            "whisper" => {
+                let speech = voice_engine::speech(&v);
+                engine.warm_whisper(voice_engine::whisper_for(&speech), &speech)
+            }
             _ => engine.warm_kokoro(&parts(&v)),
         };
     })
@@ -697,7 +700,7 @@ pub async fn stt_transcribe(
         let engine = engine.inner().clone();
         let wav = wav.to_vec();
         let text = tauri::async_runtime::spawn_blocking(move || {
-            engine.transcribe(&wav, &v.whisper_language)
+            engine.transcribe(&wav, &voice_engine::speech(&v))
         })
         .await
         .map_err(|e| e.to_string())??;
