@@ -106,7 +106,8 @@ pub const WHISPER_DISTIL_SMALL_EN: Model = Model {
 /// Fingerprints of the two archives above (SHA-256 of the release files): a
 /// download is only kept if it matches.
 const SMALL_EN_SHA256: &str = "0cdba2b8aaab69e04847f3427cc9709574112e67913a1a84b7fec3a8729faa9a";
-const DISTIL_SMALL_EN_SHA256: &str = "1483a4ddd62ea2e892a366262740f4dd5e24fc6effecbdf277c5b2d34600f7f1";
+const DISTIL_SMALL_EN_SHA256: &str =
+    "1483a4ddd62ea2e892a366262740f4dd5e24fc6effecbdf277c5b2d34600f7f1";
 
 /// Silero's speech detector, for voice commands: it tells a voice from a
 /// noise, so a cough or the TV doesn't become a command. One small file.
@@ -120,24 +121,81 @@ pub const SILERO: Model = Model {
     skip: &[],
 };
 
+/// Whisper large-v3-turbo for whisper.cpp (8-bit), the most accurate model,
+/// run on an NVIDIA card in builds with the `gpu-whisper` feature. One file,
+/// from whisper.cpp's own model page.
+pub const WHISPER_TURBO: Model = Model {
+    id: "whisper-large-v3-turbo",
+    title: "Whisper large-v3-turbo (graphics card)",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin",
+    sha256: "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1",
+    bytes: 874_188_075,
+    top: "",
+    skip: &[],
+};
+
+/// The wake-word spotter's model (sherpa-onnx's 3.3 MB English keyword
+/// spotter). It listens for the wake phrase in the sound itself, so waking
+/// doesn't depend on how Whisper types it. Its fingerprint is filled in once
+/// the archive has been hashed; until then it isn't offered.
+pub const KWS_EN: Model = Model {
+    id: "kws-gigaspeech",
+    title: "Wake-word spotter",
+    url: "kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2",
+    sha256: KWS_SHA256,
+    bytes: KWS_BYTES,
+    top: "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01",
+    skip: &[
+        "test_wavs/",
+        "README.md",
+        "configuration.json",
+        "keywords.txt",
+        "keywords_raw.txt",
+        "encoder-epoch-12-avg-2-chunk-16-left-64.onnx",
+        "decoder-epoch-12-avg-2-chunk-16-left-64.onnx",
+        "joiner-epoch-12-avg-2-chunk-16-left-64.onnx",
+    ],
+};
+
+/// The spotter archive's fingerprint and size: empty until it's been hashed.
+const KWS_SHA256: &str = "";
+const KWS_BYTES: u64 = 0;
+
 /// The int8 Kokoro that builds before Dec 15 downloaded. Still a working
 /// voice, so it's used until the full model is downloaded, not thrown away.
 const KOKORO_INT8_SHA256: &str = "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653";
 
-pub const MODELS: [&Model; 6] = [
+pub const MODELS: [&Model; 8] = [
     &KOKORO,
     &WHISPER_EN,
     &WHISPER_SMALL_EN,
     &WHISPER_DISTIL_SMALL_EN,
+    &WHISPER_TURBO,
     &WHISPER_MULTI,
     &SILERO,
+    &KWS_EN,
 ];
 
 impl Model {
     /// Whether this build can download it: only a download that matches a
     /// recorded fingerprint is kept.
     pub fn available(&self) -> bool {
-        !self.sha256.is_empty()
+        !self.sha256.is_empty() && self.bytes > 0
+    }
+
+    /// Whether this build can run it at all: the turbo model needs
+    /// whisper.cpp in the build.
+    pub fn runs_here(&self) -> bool {
+        self.id != WHISPER_TURBO.id || crate::gpu_whisper::BUILT
+    }
+
+    /// The address it's downloaded from.
+    fn address(&self) -> String {
+        if self.url.starts_with("https://") {
+            self.url.to_string()
+        } else {
+            format!("{RELEASES}/{}", self.url)
+        }
     }
 }
 
@@ -151,12 +209,43 @@ pub fn model(id: &str) -> Option<&'static Model> {
 pub fn speech(v: &agent_store::VoiceSettings) -> String {
     let lang = v.whisper_language.trim();
     let size = match v.whisper_size.trim() {
-        "best" | "" => best_english(),
+        "best" => best_english(),
+        "" => "base",
         s => s,
     };
     match (lang, size) {
+        // Turbo knows every language; without it (no card, not downloaded,
+        // or a build without whisper.cpp) the base models are used.
+        (_, "turbo") if turbo_ready() => {
+            format!("{}|turbo", if lang.is_empty() { "en" } else { lang })
+        }
         ("" | "en", "small" | "distil-small") => format!("en|{size}"),
         _ => lang.to_string(),
+    }
+}
+
+/// Whether the turbo model can be used: built in, an NVIDIA card is there
+/// (in a GPU build), and it's downloaded.
+fn turbo_ready() -> bool {
+    crate::gpu_whisper::BUILT
+        && (!crate::gpu_whisper::GPU || nvidia_card())
+        && MODELS_DIR.get().is_some_and(|dir| {
+            fs::read_to_string(dir.join(WHISPER_TURBO.id).join(".complete"))
+                .is_ok_and(|s| s.trim() == WHISPER_TURBO.sha256)
+        })
+}
+
+/// Whether the NVIDIA driver is installed: without it the graphics-card
+/// Whisper can't run, so the base model is used instead.
+pub fn nvidia_card() -> bool {
+    if cfg!(windows) {
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
+        Path::new(&root)
+            .join("System32")
+            .join("nvcuda.dll")
+            .exists()
+    } else {
+        Path::new("/dev/nvidia0").exists()
     }
 }
 
@@ -174,7 +263,9 @@ fn best_english() -> &'static str {
             && fs::read_to_string(dir.join(m.id).join(".complete"))
                 .is_ok_and(|s| s.trim() == m.sha256)
     };
-    if ready(&WHISPER_SMALL_EN) {
+    if turbo_ready() {
+        "turbo"
+    } else if ready(&WHISPER_SMALL_EN) {
         "small"
     } else if ready(&WHISPER_DISTIL_SMALL_EN) {
         "distil-small"
@@ -196,6 +287,7 @@ pub fn whisper_for(setting: &str) -> &'static Model {
     let lang = parts.next().unwrap_or("").trim();
     let size = parts.next().unwrap_or("").trim();
     match (lang, size) {
+        (_, "turbo") => &WHISPER_TURBO,
         ("" | "en", "small") => &WHISPER_SMALL_EN,
         ("" | "en", "distil-small") => &WHISPER_DISTIL_SMALL_EN,
         ("" | "en", _) => &WHISPER_EN,
@@ -295,6 +387,11 @@ pub struct Engine {
     dir: PathBuf,
     kokoro: Mutex<Option<Loaded<Kokoro>>>,
     whisper: Mutex<Option<Loaded<WhisperRecognizer>>>,
+    /// Whisper turbo through whisper.cpp, in builds that have it.
+    #[cfg(feature = "whisper-cpp")]
+    turbo: Mutex<Option<Loaded<crate::gpu_whisper::Turbo>>>,
+    /// What turbo is primed with: the wake words and app names.
+    hints: Mutex<String>,
     /// Downloads under way, each with its cancel flag.
     downloads: Mutex<HashMap<&'static str, Arc<AtomicBool>>>,
 }
@@ -326,6 +423,9 @@ impl Engine {
             dir,
             kokoro: Mutex::new(None),
             whisper: Mutex::new(None),
+            #[cfg(feature = "whisper-cpp")]
+            turbo: Mutex::new(None),
+            hints: Mutex::new(String::new()),
             downloads: Mutex::new(HashMap::new()),
         });
         // Let go of models nobody has used for a while.
@@ -348,6 +448,19 @@ impl Engine {
             if w.as_ref().is_some_and(|l| l.last_used.elapsed() > after) {
                 *w = None;
             }
+        }
+        #[cfg(feature = "whisper-cpp")]
+        if let Ok(mut t) = self.turbo.try_lock() {
+            if t.as_ref().is_some_and(|l| l.last_used.elapsed() > after) {
+                *t = None;
+            }
+        }
+    }
+
+    /// What the turbo model is primed with (see `gpu_whisper::prompt`).
+    pub fn set_hints(&self, hints: String) {
+        if let Ok(mut h) = self.hints.lock() {
+            *h = hints;
         }
     }
 
@@ -429,6 +542,12 @@ impl Engine {
     }
 
     pub fn whisper_loaded(&self, m: &Model) -> bool {
+        if m.id == WHISPER_TURBO.id {
+            #[cfg(feature = "whisper-cpp")]
+            return self.turbo.lock().map(|t| t.is_some()).unwrap_or(true);
+            #[cfg(not(feature = "whisper-cpp"))]
+            return false;
+        }
         self.whisper
             .lock()
             .map(|w| {
@@ -589,6 +708,9 @@ impl Engine {
         if !self.installed(m) {
             return Err(need(m));
         }
+        if m.id == WHISPER_TURBO.id {
+            return self.warm_turbo();
+        }
         let key = format!("{}:{}", m.id, language.trim());
         let mut slot = self
             .whisper
@@ -628,6 +750,61 @@ impl Engine {
             l.last_used = Instant::now();
         }
         Ok(())
+    }
+
+    /// Load the turbo model, if this build has whisper.cpp.
+    fn warm_turbo(&self) -> Result<(), String> {
+        #[cfg(feature = "whisper-cpp")]
+        {
+            let mut slot = self
+                .turbo
+                .lock()
+                .map_err(|_| "The mic is busy.".to_string())?;
+            match slot.as_mut() {
+                Some(l) => l.last_used = Instant::now(),
+                None => {
+                    let file = self.model_dir(&WHISPER_TURBO).join(turbo_file());
+                    if !file.exists() {
+                        let _ = fs::remove_file(self.model_dir(&WHISPER_TURBO).join(".complete"));
+                        return Err("The Whisper turbo download is incomplete. Download it again in Settings > Voice.".into());
+                    }
+                    *slot = Some(Loaded {
+                        inner: crate::gpu_whisper::Turbo::load(&file)?,
+                        key: WHISPER_TURBO.id.into(),
+                        last_used: Instant::now(),
+                    });
+                }
+            }
+            Ok(())
+        }
+        #[cfg(not(feature = "whisper-cpp"))]
+        Err("This build doesn't include Whisper turbo.".into())
+    }
+
+    /// Speech typed out by the turbo model, primed with the hints.
+    #[cfg(feature = "whisper-cpp")]
+    fn transcribe_turbo(&self, samples: &[f32], language: &str) -> Result<String, String> {
+        self.warm_turbo()?;
+        let hints = self.hints.lock().map(|h| h.clone()).unwrap_or_default();
+        let lang = match language_of(language) {
+            "auto" => "",
+            "" => "en",
+            l => l,
+        };
+        let mut slot = self
+            .turbo
+            .lock()
+            .map_err(|_| "The mic is busy.".to_string())?;
+        let l = slot.as_mut().ok_or("Whisper turbo didn't load.")?;
+        let mut text = Vec::new();
+        for piece in pieces(samples, 16_000) {
+            let t = l.inner.transcribe(piece, lang, &hints, threads())?;
+            if !t.is_empty() {
+                text.push(t);
+            }
+        }
+        l.last_used = Instant::now();
+        Ok(text.join(" "))
     }
 
     fn load_whisper(&self, m: &Model, language: &str) -> Result<WhisperRecognizer, String> {
@@ -673,6 +850,11 @@ impl Engine {
         self.transcribe_pcm(&to_16k(&samples, rate), language)
     }
 
+    /// The wake-word spotter's folder, once downloaded.
+    pub fn spotter_dir(&self) -> Option<PathBuf> {
+        self.installed(&KWS_EN).then(|| self.model_dir(&KWS_EN))
+    }
+
     /// The speech detector's model file, once downloaded.
     pub fn vad_model(&self) -> Result<PathBuf, String> {
         if !self.installed(&SILERO) {
@@ -684,6 +866,19 @@ impl Engine {
     /// 16 kHz mono samples typed out. Blocking.
     pub fn transcribe_pcm(&self, samples: &[f32], language: &str) -> Result<String, String> {
         let m = whisper_for(language);
+        #[cfg(feature = "whisper-cpp")]
+        if m.id == WHISPER_TURBO.id {
+            match self.transcribe_turbo(samples, language) {
+                Ok(t) => return Ok(t),
+                // The card or its driver let it down: the base model hears
+                // this clip instead, so the mic keeps working.
+                Err(e) if self.installed(&WHISPER_EN) => {
+                    eprintln!("whisper turbo failed, using base.en: {e}");
+                    return self.transcribe_pcm(samples, "en");
+                }
+                Err(e) => return Err(e),
+            }
+        }
         self.warm_whisper(m, language)?;
         let mut slot = self
             .whisper
@@ -753,7 +948,7 @@ impl Engine {
     ) -> Result<(), String> {
         fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
         let part = self.dir.join(format!("{}.tar.bz2.part", m.id));
-        let url = format!("{RELEASES}/{}", m.url);
+        let url = m.address();
         let progress = |phase: &str, done: u64| {
             let _ = app.emit(
                 "voice-download",
@@ -780,7 +975,7 @@ impl Engine {
                 .map_err(|e| format!("The download didn't start: {e}"))?;
             if !r.status().is_success() {
                 return Err(format!(
-                    "The download failed: GitHub answered {}.",
+                    "The download failed: the server answered {}.",
                     r.status()
                 ));
             }
@@ -830,7 +1025,12 @@ impl Engine {
         let staging = self.dir.join(format!("{}.unpacking", m.id));
         let _ = fs::remove_dir_all(&staging);
         // A single model file is kept as it is; archives are unpacked.
-        let unpacked = match m.url.rsplit('/').next().filter(|f| f.ends_with(".onnx")) {
+        let unpacked = match m
+            .url
+            .rsplit('/')
+            .next()
+            .filter(|f| f.ends_with(".onnx") || f.ends_with(".bin"))
+        {
             Some(file) => fs::create_dir_all(&staging)
                 .and_then(|_| fs::copy(&part, staging.join(file)).map(|_| ()))
                 .map_err(|e| e.to_string()),
@@ -846,6 +1046,10 @@ impl Engine {
         if m.id == KOKORO.id {
             *self.kokoro.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
+        #[cfg(feature = "whisper-cpp")]
+        if m.id == WHISPER_TURBO.id {
+            *self.turbo.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
         let _ = fs::remove_dir_all(&target);
         fs::rename(&staging, &target).map_err(|e| e.to_string())?;
         Ok(())
@@ -855,6 +1059,11 @@ impl Engine {
     pub fn remove(&self, m: &Model) -> Result<(), String> {
         if m.id == KOKORO.id {
             *self.kokoro.lock().unwrap() = None;
+        } else if m.id == WHISPER_TURBO.id {
+            #[cfg(feature = "whisper-cpp")]
+            {
+                *self.turbo.lock().unwrap() = None;
+            }
         } else if self.whisper_loaded(m) {
             *self.whisper.lock().unwrap() = None;
         }
@@ -864,6 +1073,12 @@ impl Engine {
         }
         Ok(())
     }
+}
+
+/// The turbo model's file name in its folder.
+#[cfg(feature = "whisper-cpp")]
+fn turbo_file() -> &'static str {
+    WHISPER_TURBO.url.rsplit('/').next().unwrap_or("model.bin")
 }
 
 /// Unpack only the model's own files, refusing anything that would land

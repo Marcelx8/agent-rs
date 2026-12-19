@@ -156,6 +156,39 @@ export async function openMic(id: number, on: { onLevel: (level: number) => void
   return { stop, feeding: () => feeding };
 }
 
+/**
+ * Listen for one thing said and type it out: from when you start speaking
+ * to the pause after it, or `maxMs` at most. For teaching it your voice in
+ * Settings. It takes the mic, so the companion has to be off meanwhile.
+ */
+export async function hearOnce(onLevel: (level: number) => void, maxMs = 6000): Promise<string> {
+  const id = await api.listenStart();
+  let mic: Mic;
+  let spoke = false;
+  let done: () => void = () => {};
+  const ended = new Promise<void>((r) => (done = r));
+  try {
+    mic = await openMic(id, {
+      onLevel,
+      onSpeech: (speech) => {
+        if (speech) spoke = true;
+        // A pause after speaking: that's the take.
+        else if (spoke) window.setTimeout(done, 400);
+      },
+    });
+  } catch (e) {
+    void api.listenCancel();
+    throw e;
+  }
+  const timer = window.setTimeout(done, maxMs);
+  await ended;
+  window.clearTimeout(timer);
+  mic.stop();
+  await mic.feeding();
+  onLevel(0);
+  return (await api.listenFinish(id)).text.trim();
+}
+
 async function startListening() {
   const mine = ++press;
   window.clearTimeout(hideTimer);

@@ -69,7 +69,8 @@ export function soundKey(word: string): string {
  * often mishears a lone "Hey Claude" ("Take Lord.", "Fight load"), and all
  * this does is wake it to listen, so a near miss costs little.
  */
-export function wakeLoose(text: string, wakeWord: string): boolean {
+export function wakeLoose(text: string, wakeWord: string, taught: string[] = []): boolean {
+  if (taughtAt(words(text), taught) > 0) return true;
   const want = words(wakeWord);
   const name = want[want.length - 1];
   const said = words(text);
@@ -87,13 +88,15 @@ export function wakeLoose(text: string, wakeWord: string): boolean {
  * The name may stand first, or second after a greeting ("hey", "ok"), so a
  * sentence that only mentions the cloud halfway through doesn't wake it.
  */
-export function wakeSplit(text: string, wakeWord: string): { woke: boolean; rest: string } {
+export function wakeSplit(text: string, wakeWord: string, taught: string[] = []): { woke: boolean; rest: string } {
   const want = words(wakeWord);
   const name = want[want.length - 1];
   if (!name) return { woke: false, rest: text };
   const said = words(text);
   let at = -1;
-  if (said[0] && isName(said[0], name)) at = 0;
+  const t = taughtAt(said, taught);
+  if (t > 0) at = t - 1;
+  else if (said[0] && isName(said[0], name)) at = 0;
   else if (said[1] && GREETINGS.has(said[0]) && isName(said[1], name, true)) at = 1;
   // "Hey Claude" said as one word: "heyclaude".
   else if (said[0] && want.length > 1 && alike(said[0], want.join("")) >= 0.7) at = 0;
@@ -101,6 +104,40 @@ export function wakeSplit(text: string, wakeWord: string): { woke: boolean; rest
   // The rest, from the original text, so its punctuation and case survive.
   const rest = dropWords(text, at + 1).replace(/^[\s,.!?;:-]+/, "").trim();
   return { woke: true, rest };
+}
+
+/**
+ * How many words of `said` a taught version of the wake words covers, or 0.
+ * Taught versions are what Whisper typed when the user said the wake words
+ * in Settings ("take load" for "Hey Claude"). A word matches when it's the
+ * same, or sounds the same ("take lord" for "take load"), so one take
+ * covers the near misses around it.
+ */
+export function taughtAt(said: string[], taught: string[]): number {
+  let best = 0;
+  for (const t of taught) {
+    const want = words(t);
+    if (want.length <= best || want.length > said.length) continue;
+    const fits = want.every((w, i) => {
+      if (said[i] === w) return true;
+      const a = soundKey(w);
+      return a.length >= 2 && a === soundKey(said[i]);
+    });
+    if (fits) best = want.length;
+  }
+  return best;
+}
+
+/**
+ * Whether a take is good to keep as a taught version of the wake words:
+ * long enough that everyday speech won't start with it by chance. "Take a"
+ * or "Okay" would wake it all day.
+ */
+export function teachable(text: string): boolean {
+  const w = words(text);
+  if (!w.length || w.length > 4) return false;
+  if (NOISE.has(w.join(" "))) return false;
+  return w.join("").length >= 6 && w.some((x) => x.length >= 4);
 }
 
 /** `text` without its first `n` words. */

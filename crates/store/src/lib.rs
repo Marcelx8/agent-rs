@@ -264,9 +264,10 @@ pub struct VoiceSettings {
     pub whisper_url: String,
     /// A language code such as "en", or "auto".
     pub whisper_language: String,
-    /// The English speech model: "best" (the most accurate one downloaded),
-    /// "base" (the first download, fastest), "small" (more accurate, slower)
-    /// or "distil-small" (nearly as accurate, quicker).
+    /// The English speech model: "base" (the first download, fastest),
+    /// "best" (the most accurate one downloaded), "small" (more accurate,
+    /// about three times slower) or "distil-small" (nearly as accurate,
+    /// quicker), or "turbo" (large-v3-turbo on an NVIDIA graphics card).
     pub whisper_size: String,
     /// Voice commands: hold the hotkey anywhere, speak, let go.
     pub commands: bool,
@@ -287,6 +288,11 @@ pub struct VoiceSettings {
     pub companion_listen: String,
     /// What wakes the companion ("Hey Claude").
     pub wake_word: String,
+    /// What Whisper typed when the user taught it the wake words in their
+    /// own voice ("take load"), lower case. They wake it too.
+    pub wake_heard: Vec<String>,
+    /// The wake words `wake_heard` was taught for; other wake words don't use them.
+    pub wake_heard_for: String,
 }
 
 /// The push-to-talk key out of the box. Ctrl+Alt+Space was the first
@@ -307,7 +313,7 @@ impl Default for VoiceSettings {
             auto_read: false,
             whisper_url: "http://127.0.0.1:8081".into(),
             whisper_language: "en".into(),
-            whisper_size: "best".into(),
+            whisper_size: "base".into(),
             commands: true,
             hotkey: DEFAULT_HOTKEY.into(),
             denoise: true,
@@ -317,6 +323,8 @@ impl Default for VoiceSettings {
             quick_model: "haiku".into(),
             companion_listen: "wake".into(),
             wake_word: "Hey Claude".into(),
+            wake_heard: Vec::new(),
+            wake_heard_for: String::new(),
         }
     }
 }
@@ -553,6 +561,17 @@ impl Store {
             &self.dir.join("heard-names.json"),
             &serde_json::to_vec_pretty(&self.heard)?,
         )?;
+        Ok(())
+    }
+
+    /// Forget one learnt name.
+    pub fn forget_heard_one(&mut self, heard: &str) -> Result<()> {
+        if self.heard.remove(&heard.trim().to_lowercase()).is_some() {
+            write_atomic(
+                &self.dir.join("heard-names.json"),
+                &serde_json::to_vec_pretty(&self.heard)?,
+            )?;
+        }
         Ok(())
     }
 

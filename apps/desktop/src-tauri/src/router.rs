@@ -184,6 +184,22 @@ pub fn remember_heard_app(
         .map_err(|e| e.to_string())
 }
 
+/// The names learnt so far: what Whisper heard, and the app it was.
+#[tauri::command]
+pub fn heard_apps(core: State<'_, Arc<Core>>) -> BTreeMap<String, String> {
+    core.store.lock().unwrap().heard_names().clone()
+}
+
+/// Forget one learnt name.
+#[tauri::command]
+pub fn forget_heard_app(heard: String, core: State<'_, Arc<Core>>) -> Result<(), String> {
+    core.store
+        .lock()
+        .unwrap()
+        .forget_heard_one(&heard)
+        .map_err(|e| e.to_string())
+}
+
 /// Forget every name learnt that way.
 #[tauri::command]
 pub fn forget_heard_apps(core: State<'_, Arc<Core>>) -> Result<(), String> {

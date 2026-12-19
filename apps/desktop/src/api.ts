@@ -164,7 +164,8 @@ export interface VoiceSettings {
   autoRead: boolean;
   whisperUrl: string;
   whisperLanguage: string;
-  /** The English speech model: "base", "small" or "distil-small". */
+  /** The speech model: "base" (default), "best", "small", "distil-small"
+   *  or "turbo" (the graphics-card model, in builds that have it). */
   whisperSize: string;
   /** Voice commands with a push-to-talk key held anywhere. */
   commands: boolean;
@@ -177,6 +178,10 @@ export interface VoiceSettings {
   /** Companion mode: "wake" (only after the wake words) or "open" (everything said). */
   companionListen: "wake" | "open";
   wakeWord: string;
+  /** What Whisper typed for the wake words in the user's voice, lower case. */
+  wakeHeard: string[];
+  /** The wake words `wakeHeard` was taught for. */
+  wakeHeardFor: string;
 }
 
 export interface ServerState {
@@ -209,6 +214,10 @@ export interface VoiceStatus {
   models: ModelState[];
   /** Where the models are kept, the same for every build. */
   folder: string;
+  /** Whether this build has Whisper turbo (the graphics-card model). */
+  turboBuilt: boolean;
+  /** Why turbo won't run here, if it won't. */
+  turboNote: string | null;
 }
 
 export interface VoiceDownload {
@@ -321,6 +330,8 @@ export const api = {
   routeCommand: (text: string, current: string | null, companion = false) => invoke<Routed>("route_command", { text, current, companion }),
   rememberHeardApp: (heard: string, app: string) => invoke<void>("remember_heard_app", { heard, app }),
   forgetHeardApps: () => invoke<void>("forget_heard_apps"),
+  heardApps: () => invoke<Record<string, string>>("heard_apps"),
+  forgetHeardApp: (heard: string) => invoke<void>("forget_heard_app", { heard }),
   listWindows: () => invoke<WindowInfo[]>("list_windows"),
   captureWindow: (id: number, readText: boolean, marks: boolean) => invoke<WindowCapture>("capture_window", { id, readText, marks }),
   /** Windows' OCR on RGBA pixels; null where it isn't available. */

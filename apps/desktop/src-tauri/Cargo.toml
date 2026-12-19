@@ -13,6 +13,14 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 name = "agent-desktop"
 path = "src/main.rs"
 
+[features]
+# Whisper large-v3-turbo through whisper.cpp, on the processor. Mostly for
+# checking the code builds; `gpu-whisper` is the one to use.
+whisper-cpp = ["dep:whisper-rs"]
+# The same on an NVIDIA graphics card (CUDA). Needs the CUDA toolkit to build;
+# see the guide. Builds without it use the sherpa-onnx models only.
+gpu-whisper = ["whisper-cpp", "whisper-rs/cuda"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -33,12 +41,14 @@ getrandom = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["system-proxy"] }
 # Kokoro and Whisper run inside the app through sherpa-onnx (prebuilt, checked
 # against its published SHA-256 when the build downloads it).
-sherpa-rs = { version = "0.6.8", default-features = false, features = ["download-binaries", "tts"] }
+sherpa-rs = { version = "0.6.8", default-features = false, features = ["download-binaries", "tts", "sys"] }
 sha2 = "0.11"
 # Voice commands: RNNoise noise removal before the speech detector and Whisper.
 nnnoiseless = { version = "0.5", default-features = false }
 tar = { version = "0.4", default-features = false }
 bzip2 = "0.6"
+# whisper.cpp, built into the app (only with the features above).
+whisper-rs = { version = "0.15", optional = true }
 
 # HTTPS for downloading the voice models: Windows' own TLS there, rustls elsewhere.
 [target.'cfg(windows)'.dependencies]

@@ -4,6 +4,7 @@ import { api, type ModelState, type VoicePart, type VoiceSettings, type VoiceSta
 import { KNOWN_VOICES, preview, VOICE_GROUPS, voiceName } from "../voice";
 import { busy, cancel, download, mb, needModel, remove, useDownloads } from "../voiceModels";
 import { ModelOffer } from "./ModelOffer";
+import { LearntApps } from "./Teach";
 import { Button, Field, inputClass, Toggle } from "./ui";
 
 const SAMPLE = "The build passed. Your release is ready at 9:30, and it cost $4.20 to run.";
@@ -46,14 +47,21 @@ export function VoiceSection({ voice, onChange }: { voice: VoiceSettings; onChan
       : KNOWN_VOICES;
   // The Whisper model the language set here would use: English only is smaller and quicker.
   const english = !voice.whisperLanguage.trim() || voice.whisperLanguage.trim().toLowerCase() === "en";
-  const size = voice.whisperSize || "best";
+  const size = voice.whisperSize || "base";
   const has = (id: string) => (status?.models ?? []).some((m) => m.id === id && m.installed);
-  const best = has("whisper-small.en") ? "small" : has("whisper-distil-small.en") ? "distil-small" : "base";
+  // Whisper turbo runs on an NVIDIA card, in builds that include it.
+  const turboRuns = !!status?.turboBuilt && !status.turboNote;
+  const best = turboRuns && has(TURBO) ? "turbo" : has("whisper-small.en") ? "small" : has("whisper-distil-small.en") ? "distil-small" : "base";
   const used = size === "best" ? best : size;
-  const whisperId = !english ? "whisper-base" : used === "small" ? "whisper-small.en" : used === "distil-small" ? "whisper-distil-small.en" : "whisper-base.en";
+  const whisperId =
+    used === "turbo" && status?.turboBuilt ? TURBO : !english ? "whisper-base" : used === "small" ? "whisper-small.en" : used === "distil-small" ? "whisper-distil-small.en" : "whisper-base.en";
   // With "best", the larger English models are offered for download too.
-  const offerBig = (id: string) => english && size === "best" && (id === "whisper-small.en" || id === "whisper-distil-small.en");
-  const shown = (status?.models ?? []).filter((m) => m.id === "kokoro" || m.id === whisperId || offerBig(m.id) || (m.id === "silero-vad" && voice.commands) || m.installed);
+  const offerBig = (id: string) => english && size === "best" && (id === "whisper-small.en" || id === "whisper-distil-small.en" || (id === TURBO && turboRuns));
+  const spotter = voice.companionListen !== "open";
+  const shown = (status?.models ?? []).filter(
+    (m) => m.id === "kokoro" || m.id === whisperId || offerBig(m.id) || (m.id === "silero-vad" && voice.commands) || (m.id === KWS && spotter) || m.installed,
+  );
+  const sizes = SIZES.filter((z) => (z.id === "turbo" ? !!status?.turboBuilt : english || z.id === "base"));
   const removeModel = (id: string) => {
     remove(id)
       .then(check)
@@ -229,50 +237,43 @@ export function VoiceSection({ voice, onChange }: { voice: VoiceSettings; onChan
         en uses the quicker English model. A code like af, or auto, uses the model that knows many languages.
       </p>
 
-      {english && (
+      {(english || status?.turboBuilt) && (
         <>
-          <Field label="English speech model">
+          <Field label={english ? "English speech model" : "Speech model"}>
             <select className={`${inputClass} max-w-[260px]`} value={size} onChange={(e) => set({ whisperSize: e.target.value })}>
-              {SIZES.map((z) => (
+              {sizes.map((z) => (
                 <option key={z.id} value={z.id}>
                   {z.label}
                 </option>
               ))}
             </select>
           </Field>
-          <p className="-mt-2 text-[12px] text-muted">{SIZES.find((z) => z.id === size)?.hint} A larger model hears accents and short commands better. Download it in the list above.</p>
-          <ForgetHeard />
+          <p className="-mt-2 text-[12px] text-muted">
+            {SIZES.find((z) => z.id === size)?.hint} A larger model hears accents and short commands better. Download it in the list above.
+            {size === "turbo" && status?.turboNote ? ` ${status.turboNote}` : ""}
+          </p>
         </>
       )}
+      {english && <LearntApps />}
     </fieldset>
-  );
-}
-
-/** When you say yes to "Open WhatsApp?" after it heard "water", it remembers. This clears those. */
-function ForgetHeard() {
-  const [done, setDone] = useState(false);
-  return (
-    <p className="text-[12px] text-muted">
-      When you say yes to a guess like "Open WhatsApp?", the app remembers what it heard for next time.{" "}
-      <button
-        type="button"
-        className="underline underline-offset-2 hover:text-text disabled:no-underline"
-        disabled={done}
-        onClick={() => void api.forgetHeardApps().then(() => setDone(true))}
-      >
-        {done ? "Forgotten" : "Forget them"}
-      </button>
-    </p>
   );
 }
 
 /** The English speech models, smallest first. Times are estimates per clip on a laptop processor (base measured at 0.3 to 0.5 s). */
 const SIZES = [
+  { id: "base", label: "Base (fastest, suggested)", hint: "About 210 MB to download, 160 MB on disk. Around 0.2 to 0.5 s per clip." },
   { id: "best", label: "The best one downloaded", hint: "Uses small if it's downloaded, then distil-small, then base." },
-  { id: "base", label: "Base (fastest)", hint: "About 210 MB to download, 160 MB on disk. Around 0.3 to 0.5 s per clip." },
   { id: "distil-small", label: "Distil-small (more accurate, quicker than small)", hint: "About 450 MB to download, 300 MB on disk. Roughly 1 to 1.5 s per clip." },
-  { id: "small", label: "Small (most accurate)", hint: "About 640 MB to download, 375 MB on disk. Roughly 1 to 2 s per clip." },
+  { id: "small", label: "Small (more accurate)", hint: "About 640 MB to download, 375 MB on disk. Roughly 1 to 2 s per clip." },
+  {
+    id: "turbo",
+    label: "Large-v3-turbo on the graphics card",
+    hint: "About 875 MB to download. Runs on an NVIDIA card, any language, and is primed with your wake words and app names. Falls back to base without a card.",
+  },
 ];
+
+const TURBO = "whisper-large-v3-turbo";
+const KWS = "kws-gigaspeech";
 
 /** One built-in model: download it, watch it come in, see if it's loaded, remove it. */
 function ModelRow({ m, whisperId, onRemove }: { m: ModelState; whisperId: string; onRemove: () => void }) {
@@ -280,8 +281,19 @@ function ModelRow({ m, whisperId, onRemove }: { m: ModelState; whisperId: string
   const going = busy(p) || (m.downloading && p?.phase !== "ready" && p?.phase !== "cancelled" && p?.phase !== "error");
   const installed = m.installed || p?.phase === "ready";
   const pct = p && p.total ? Math.min(100, Math.round((p.done / p.total) * 100)) : 0;
-  const role = m.id === "silero-vad" ? "Hears when you're speaking, for voice commands" : m.id === "kokoro" ? "Reads replies aloud" : m.id.endsWith(".en") ? "Types what you say, in English" : "Types what you say, in many languages";
-  const unused = m.id !== "kokoro" && m.id !== "silero-vad" && m.id !== whisperId;
+  const role =
+    m.id === "silero-vad"
+      ? "Hears when you're speaking, for voice commands"
+      : m.id === KWS
+        ? "Listens for your wake words in the sound itself, so waking doesn't depend on how Whisper types them"
+        : m.id === "kokoro"
+          ? "Reads replies aloud"
+          : m.id === TURBO
+            ? "Types what you say on the graphics card, primed with your wake words and app names"
+            : m.id.endsWith(".en")
+              ? "Types what you say, in English"
+              : "Types what you say, in many languages";
+  const unused = m.id !== "kokoro" && m.id !== "silero-vad" && m.id !== KWS && m.id !== whisperId;
   return (
     <div className="grid grid-cols-[1fr_auto] items-center gap-3 rounded-md bg-raised/60 px-2.5 py-2">
       <div className="min-w-0">

@@ -217,19 +217,49 @@ Each needs a one-time download the first time you use it. Press **Download** in 
 | Whisper, many languages | 208 MB | The mic, for `af`, `auto` or any other code |
 | Whisper small, English | 636 MB | Optional: more accurate with accents and short commands, roughly 1 to 2 s per clip |
 | Whisper distil-small, English | 454 MB | Optional: nearly as accurate as small, a little quicker |
+| Whisper large-v3-turbo | 874 MB | Optional, in the graphics-card build only: the most accurate, any language, on an NVIDIA card |
+| Wake-word spotter | 3 MB | Companion mode: hears your wake words in the sound itself |
+| Speech detector | 0.6 MB | Voice commands and companion mode: tells a voice from a noise |
 
-**English speech model** in **Settings > Voice** picks which English model types what you say. Out of the box it's **The best one downloaded**: small if you've downloaded it, then distil-small, then base. Base stays as the fast choice. The larger models help most with accents and with short commands like app names. Whisper can't be trained on your voice, so a larger model is the way to make it hear you better.
+**English speech model** in **Settings > Voice** picks which model types what you say. Out of the box it's **Base**, the fastest (0.2 to 0.5 s a clip). **The best one downloaded** uses turbo if it can run, then small, then distil-small, then base. Small and distil-small are roughly three times slower than base on the processor and, for some voices, mishear the same words base does, so try teaching it your wake words and app names first (see Companion mode). Settings saved before Dec 19 as **The best one downloaded** keep using the larger model until you pick another.
+
+### Whisper turbo on the graphics card
+
+In a build made with the `gpu-whisper` feature (below), **Large-v3-turbo on the graphics card** appears in the list. It runs Whisper large-v3-turbo through whisper.cpp on an NVIDIA card, inside agent-rs like the other models: it loads with the mic and is let go after 15 minutes unused. It's given a prompt before each clip: your wake words, the app names you taught it and the apps in your Start menu, so it tends to type "WhatsApp" rather than "water".
+
+- Without the NVIDIA driver, or if the card fails, it falls back to the base English model, so the mic keeps working. **Settings > Voice** says when that's happening.
+- It downloads from whisper.cpp's own model page on Hugging Face (the 8-bit file, `ggml-large-v3-turbo-q8_0.bin`) and is checked against a fingerprint like the others.
+- A build without the feature doesn't offer it and has nothing of whisper.cpp in it.
 
 - The downloads come from the sherpa-onnx releases on GitHub and are checked against a fingerprint built into agent-rs before they're used, so a changed or broken file is thrown away.
 - They're kept in `%LOCALAPPDATA%\dev.marcel.agent-rs\voice-models` (on a Mac, `~/Library/Application Support/dev.marcel.agent-rs/voice-models`). The bin icon next to a model deletes it.
 - Every build of agent-rs, dev or release, uses that same folder, so a new build doesn't download them again. **Settings > Voice** shows the folder, and under a model that needs downloading it says why (an unfinished download, an incomplete folder, or a different version).
 - Builds before Dec 15 downloaded a smaller int8 Kokoro (132 MB). It keeps working: **Settings > Voice** offers **Get full model** for the clearer full one, and replaces the old one only when that download finishes.
 - Nothing loads until you use it. Kokoro loads with the first sentence it reads (or when a turn starts, if **Read new replies aloud** is on), and Whisper loads while you're still speaking. A model you haven't used for 15 minutes is let go to free the memory. **Settings > Voice** shows **Loaded** while one is in memory.
-- Everything runs on the CPU. Nothing you say or have read leaves your computer.
+- Everything runs on the processor, apart from Whisper turbo on the graphics card. Nothing you say or have read leaves your computer.
 
 ### Building with voice on Windows
 
 Building agent-rs from source needs **LLVM** for the voice engine (`winget install LLVM.LLVM`; set `LIBCLANG_PATH` if it isn't in `C:\Program Files\LLVM`). `npm run tauri dev` and `npm run tauri build` build the voice engine first and put its libraries where the app build and the installer expect them, so a clean build needs no retries. The installed app doesn't need LLVM.
+
+#### The graphics-card build (Whisper turbo)
+
+For Whisper turbo on an NVIDIA card, build with the `gpu-whisper` feature. This needs, once:
+
+1. The **NVIDIA driver** (already there if the card works in games or CUDA apps).
+2. The **CUDA toolkit** 12.x from NVIDIA (`winget install Nvidia.CUDA`, or the installer from NVIDIA's site). It sets `CUDA_PATH`; open a new terminal afterwards. Check with `nvcc --version`.
+3. **CMake** (`winget install Kitware.CMake`) and Visual Studio's C++ build tools, which the Rust toolchain already needs.
+
+Then, in `apps/desktop`:
+
+```
+npm run tauri dev -- --features gpu-whisper
+npm run tauri build -- --features gpu-whisper --config src-tauri/tauri.cuda.conf.json
+```
+
+The first build compiles whisper.cpp with CUDA and takes a while (10 to 30 minutes). To build only for your card, set `CMAKE_CUDA_ARCHITECTURES` first (a Quadro RTX 5000 is `75`: `$env:CMAKE_CUDA_ARCHITECTURES="75"` in PowerShell).
+
+The build copies CUDA's runtime libraries (`cudart64_*`, `cublas64_*`, `cublasLt64_*`, about 500 MB) from the toolkit into the installer, so the installed app doesn't need the toolkit. It does need the NVIDIA driver: this build won't start on a computer without one, so share the normal build with others.
 
 ### Your own servers instead
 
@@ -349,7 +379,18 @@ Set this in **Settings > Companion**.
 - **Wake words** (the default): it only acts on what starts with your wake words, **Hey Claude** unless you change them. "Hey Claude, what's left on the API task?" After it answers, it stays awake for 8 seconds, so you can follow up without the wake words.
 - **Open mic**: it acts on anything you say that sounds like a request. Short noise like "thank you" or a cough is left alone.
 
-The wake words are found in what Whisper writes down, so there's no separate wake-word model to download. A name Whisper often mishears ("Hey Cloud") still counts, and after a greeting so do "code" and "claw" ("Hey code, open WhatsApp"), but not on their own, so "Code the login page" doesn't wake it. A short clip that only sounds like it ("Take Lord", "Make good") also counts: it wakes the orb up and it listens for your request.
+The wake words are heard two ways:
+
+- **The wake-word spotter** (download it in **Settings > Voice**) listens to the sound itself for the wake phrase, whatever Whisper makes of it. When it hears them, the orb says "I'm listening." straight away, and whatever came after in the same breath is taken as the request, even if Whisper typed the wake words as "Take load". It works with any wake phrase you set.
+- **In what Whisper writes down**, as before, with or without the spotter.
+
+**Pick a phrase Whisper hears well.** **Settings > Companion** offers **Hey Claude**, **Hey Computer** and **Okay agent**, or type your own. If it misses your wake words three times in two minutes, the orb suggests teaching it or picking another.
+
+**Teach it your voice.** **Teach the wake words** in **Settings > Companion** records you saying them four times. Whatever Whisper types each time ("take load", "take lord") is kept as your version of the wake words, so it wakes on that from then on. A take that's too short or too common to be safe ("take a") is left out and Settings says so. The versions it learnt show as chips, each with a button to remove it. Changing the wake words sets them aside until you teach the new ones.
+
+**Teach it your app names.** In **Settings > Voice**, under the speech model, type an app's name and say "open" and the name three times. What Whisper types ("water") is kept as that app's name, so "open water" opens WhatsApp. A yes to "Open WhatsApp?" teaches it too. Each learnt name has a button to forget it.
+
+A name Whisper often mishears ("Hey Cloud") still counts, and after a greeting so do "code" and "claw" ("Hey code, open WhatsApp"), but not on their own, so "Code the login page" doesn't wake it. A short clip that only sounds like it ("Take Lord", "Make good") also counts: it wakes the orb up and it listens for your request.
 
 Wake words said on their own are the hardest part, because Whisper hears very little. To help:
 
@@ -357,7 +398,7 @@ Wake words said on their own are the hardest part, because Whisper hears very li
 - It waits for 0.9 seconds of quiet before it treats what you said as finished.
 - If a short clip did nothing and you speak again within a second and a half, the two are joined and Whisper hears them together.
 
-Whisper here can't be given a list of words to expect (the engine has no setting for it), so an app name or wake word it has never heard can still come out wrong. A larger English speech model helps most, and the app names it learns from your yeses help too. `companion.log` shows what it heard each time.
+The processor models (base, small) can't be given a list of words to expect, so an app name or wake word they've never heard can still come out wrong: teaching helps most there. Whisper turbo on the graphics card is given your wake words and app names before each clip. `companion.log` shows what it heard each time, with the model's name.
 
 ### While it's talking
 

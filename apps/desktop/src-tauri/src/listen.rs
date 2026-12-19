@@ -77,6 +77,12 @@ struct Live {
     last_end: Option<i64>,
     /// Counts stretches of speech, for joining.
     seq: u64,
+    /// Hands-free with wake words: the wake-word spotter, when its model is
+    /// downloaded. It hears the wake phrase in the sound, before Whisper.
+    spotter: Option<crate::wake_spot::Spotter>,
+    /// Where the spotter last heard the wake phrase, in samples since
+    /// listening began.
+    spotted_at: Option<i64>,
 }
 
 /// One stretch of speech on its way to Whisper, hands-free.
@@ -85,6 +91,8 @@ struct Piece {
     samples: Vec<f32>,
     /// Seconds of quiet since the stretch before it ended.
     gap: f32,
+    /// The wake-word spotter heard the wake phrase in it (or just before it).
+    spotted: bool,
 }
 
 /// A few lines a minute about the mic while hands-free, so a log shows
@@ -129,6 +137,9 @@ pub struct Said {
     pub secs: f32,
     /// Seconds of quiet since the stretch before it ended.
     pub gap: f32,
+    /// The wake-word spotter heard the wake phrase in it, so it's meant for
+    /// the companion whatever Whisper typed.
+    pub spotted: bool,
 }
 
 const WINDOW: usize = 512;
@@ -180,6 +191,58 @@ pub fn listen_start(
     )
     .map_err(|e| format!("The speech detector didn't start: {e}"))?;
     let id = next_id();
+    // Hands-free with wake words: the spotter listens for them, when its
+    // model is here. Without it, Whisper's text is checked as before.
+    let wake_word = v.wake_word.trim().to_string();
+    let spotter = if hands_free && v.companion_listen != "open" {
+        engine.spotter_dir().and_then(|dir| {
+            let phrase = if wake_word.is_empty() {
+                "Hey Claude"
+            } else {
+                &wake_word
+            };
+            match crate::wake_spot::Spotter::new(&dir, phrase) {
+                Ok(s) => {
+                    crate::companion::log(
+                        &app,
+                        &format!("wake-word spotter listening for {}", s.keyword),
+                    );
+                    Some(s)
+                }
+                Err(e) => {
+                    crate::companion::log(&app, &format!("wake-word spotter didn't start: {e}"));
+                    None
+                }
+            }
+        })
+    } else {
+        None
+    };
+    // Whisper turbo is primed with the wake words, the names you taught and
+    // the Start menu's apps, so it types them the way they're spelt.
+    {
+        let engine = engine.inner().clone();
+        let taught: Vec<String> = core
+            .store
+            .lock()
+            .unwrap()
+            .heard_names()
+            .values()
+            .cloned()
+            .collect();
+        let wake = wake_word.clone();
+        tauri::async_runtime::spawn(async move {
+            let mut names = taught;
+            names.extend(
+                crate::apps::start_apps()
+                    .await
+                    .into_iter()
+                    .map(|a| a.name)
+                    .filter(|n| plain_app_name(n)),
+            );
+            engine.set_hints(crate::gpu_whisper::prompt(&wake, &names));
+        });
+    }
     let stream = hands_free.then(|| {
         listener.recent.lock().unwrap().clear();
         said_worker(
@@ -204,6 +267,8 @@ pub fn listen_start(
         history_start: 0,
         last_end: None,
         seq: 0,
+        spotter,
+        spotted_at: None,
     });
     // Load Whisper while you talk.
     let engine = engine.inner().clone();
@@ -250,7 +315,10 @@ pub fn listen_feed(
         // Stopped or replaced: late pieces are dropped.
         return Ok(false);
     };
-    live.take(&samples, rate);
+    if live.take(&samples, rate) {
+        crate::companion::log(&app, "wake-word spotter: heard the wake words");
+        let _ = app.emit_to("main", "wake-spotted", json!({ "id": id }));
+    }
     let segments_before = live.heard;
     live.collect(engine.inner(), &lang);
     let speaking = live.vad.is_speech();
@@ -349,8 +417,9 @@ pub fn listen_cancel(listener: State<'_, Listener>) {
 }
 
 impl Live {
-    /// Clean the sound and pass it to the detector in whole windows.
-    fn take(&mut self, samples: &[f32], rate: u32) {
+    /// Clean the sound and pass it to the detector in whole windows. Answers
+    /// whether the wake-word spotter just heard the wake words.
+    fn take(&mut self, samples: &[f32], rate: u32) -> bool {
         let at16 = match self.denoise.as_mut() {
             Some(dn) => {
                 self.pending48.extend(resample(samples, rate, 48_000));
@@ -374,6 +443,7 @@ impl Live {
         };
         self.pending16.extend(at16.into_iter().map(limit));
         let whole = self.pending16.len() / WINDOW * WINDOW;
+        let mut spotted = false;
         if whole > 0 {
             let chunk: Vec<f32> = self.pending16.drain(..whole).collect();
             if self.stream.is_some() {
@@ -382,10 +452,17 @@ impl Live {
                 self.history.drain(..over);
                 self.history_start += over as i64;
             }
+            if let Some(sp) = self.spotter.as_mut() {
+                if sp.feed(&chunk) {
+                    spotted = true;
+                    self.spotted_at = Some(self.history_start + self.history.len() as i64);
+                }
+            }
             for w in chunk.chunks_exact(WINDOW) {
                 self.vad.accept_waveform(w.to_vec());
             }
         }
+        spotted
     }
 
     /// Hands-free: the stretch with 0.3 s of the sound before it.
@@ -413,6 +490,14 @@ impl Live {
                     .map(|e| (start - e).max(0) as f32 / 16_000.0)
                     .unwrap_or(999.0);
                 let samples = self.with_lead_in(start, seg.samples);
+                // The spotter fires as the phrase ends, so a hit from just
+                // before this stretch to its end belongs to it.
+                let spotted = self
+                    .spotted_at
+                    .is_some_and(|at| at >= start - PREROLL as i64 && at <= end + WINDOW as i64);
+                if spotted {
+                    self.spotted_at = None;
+                }
                 self.last_end = Some(end);
                 self.seq += 1;
                 if let Some(tx) = &self.stream {
@@ -420,6 +505,7 @@ impl Live {
                         seq: self.seq,
                         samples,
                         gap,
+                        spotted,
                     });
                 }
                 continue;
@@ -444,8 +530,15 @@ fn said_worker(
     lang: String,
 ) -> std::sync::mpsc::Sender<Piece> {
     let (tx, rx) = std::sync::mpsc::channel::<Piece>();
+    let model = crate::voice_engine::whisper_for(&lang).id;
     std::thread::spawn(move || {
-        for Piece { seq, samples, gap } in rx {
+        for Piece {
+            seq,
+            samples,
+            gap,
+            spotted,
+        } in rx
+        {
             let samples = level(samples);
             let secs = samples.len() as f32 / 16_000.0;
             let started = std::time::Instant::now();
@@ -466,7 +559,7 @@ fn said_worker(
                 Err(e) => {
                     crate::companion::log(
                         &app,
-                        &format!("whisper failed on {secs:.1} s of speech: {e}"),
+                        &format!("whisper ({model}) failed on {secs:.1} s of speech: {e}"),
                     );
                     let _ = app.emit_to("main", "heard-error", json!({ "id": id, "error": e }));
                     continue;
@@ -481,12 +574,14 @@ fn said_worker(
             if text.trim().is_empty() {
                 crate::companion::log(
                     &app,
-                    &format!("whisper: {secs:.1} s of speech{after}, no words ({ms} ms)"),
+                    &format!("whisper ({model}): {secs:.1} s of speech{after}, no words ({ms} ms)"),
                 );
             } else {
                 crate::companion::log(
                     &app,
-                    &format!("whisper: {secs:.1} s of speech{after}, \"{text}\" ({ms} ms)"),
+                    &format!(
+                        "whisper ({model}): {secs:.1} s of speech{after}, \"{text}\" ({ms} ms)"
+                    ),
                 );
             }
             let said = Said {
@@ -495,6 +590,7 @@ fn said_worker(
                 seq,
                 secs,
                 gap,
+                spotted,
             };
             if let Err(e) = app.emit_to("main", "heard", said) {
                 crate::companion::log(&app, &format!("couldn't pass it to the main window: {e}"));
@@ -538,6 +634,26 @@ pub async fn listen_join(
         .await
         .map_err(|e| e.to_string())??;
     Ok(crate::voice::tidy(text.trim()))
+}
+
+/// Whether a Start-menu entry is an app worth naming to Whisper, not an
+/// uninstaller or a help page.
+fn plain_app_name(name: &str) -> bool {
+    let n = name.to_lowercase();
+    ![
+        "uninstall",
+        "help",
+        "readme",
+        "documentation",
+        "release notes",
+        "website",
+        "manual",
+        "license",
+        "debug",
+        "safe mode",
+    ]
+    .iter()
+    .any(|w| n.contains(w))
 }
 
 /// `samples` (which began at `start`) with up to `PREROLL` samples of what

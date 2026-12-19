@@ -71,6 +71,11 @@ pub struct VoiceStatus {
     pub models: Vec<ModelState>,
     /// The folder they're kept in, the same for every build.
     pub folder: String,
+    /// Whether this build has Whisper turbo (whisper.cpp) in it.
+    pub turbo_built: bool,
+    /// What Settings says about turbo here: no NVIDIA driver, or no card
+    /// support in this build. None when it can run.
+    pub turbo_note: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -184,6 +189,7 @@ pub async fn voice_status(
     let whisper_model = voice_engine::whisper_for(&voice_engine::speech(&v));
     let models = voice_engine::MODELS
         .iter()
+        .filter(|m| m.runs_here())
         .map(|m| ModelState {
             id: m.id.into(),
             title: m.title.into(),
@@ -195,13 +201,25 @@ pub async fn voice_status(
             } else {
                 engine.whisper_loaded(m)
             },
-            in_use: m.id == voice_engine::KOKORO.id || m.id == whisper_model.id,
+            in_use: m.id == voice_engine::KOKORO.id
+                || m.id == whisper_model.id
+                || (m.id == voice_engine::KWS_EN.id && v.companion_listen != "open"),
             outdated: engine.outdated(m),
             note: engine.note(m),
             available: m.available(),
         })
         .collect();
     let folder = engine.folder().display().to_string();
+    let turbo_built = crate::gpu_whisper::BUILT;
+    let turbo_note = if !turbo_built {
+        None
+    } else if !crate::gpu_whisper::GPU {
+        Some("This build runs turbo on the processor, which takes several seconds a phrase.".into())
+    } else if !voice_engine::nvidia_card() {
+        Some("No NVIDIA driver was found, so the base model is used instead.".into())
+    } else {
+        None
+    };
     if builtin(&v) {
         let state = |m: &voice_engine::Model| ServerState {
             running: engine.installed(m),
@@ -215,6 +233,8 @@ pub async fn voice_status(
             whisper: state(whisper_model),
             models,
             folder,
+            turbo_built,
+            turbo_note,
         });
     }
     let ((kokoro, voices), whisper) =
@@ -226,6 +246,8 @@ pub async fn voice_status(
         whisper,
         models,
         folder,
+        turbo_built,
+        turbo_note,
     })
 }
 

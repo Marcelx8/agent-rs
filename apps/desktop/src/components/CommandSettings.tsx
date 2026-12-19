@@ -4,6 +4,7 @@ import { DEFAULT_MAX_SIDE, tokensFor } from "../compose";
 import { isWindows } from "../platform";
 import { Field, inputClass, Toggle } from "./ui";
 import { Slider } from "./VoiceSettings";
+import { TeachWake, WAKE_PRESETS } from "./Teach";
 
 /** "Ctrl+Alt+V" from a key press, in the form the hotkey wants. */
 function accelerator(e: KeyboardEvent): string | null {
@@ -126,12 +127,32 @@ export function CompanionSection({ voice, onChange }: { voice: VoiceSettings; on
           label="Wake words"
           hint="Say them before a request, or on their own and then the request. For a few seconds after an answer, a follow-up needs no wake words."
         >
-          <input
-            className={`${inputClass} max-w-[220px]`}
-            value={voice.wakeWord}
-            onChange={(e) => set({ wakeWord: e.target.value })}
-            aria-label="Wake words"
-          />
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {WAKE_PRESETS.map((w) => (
+                <button
+                  key={w}
+                  type="button"
+                  aria-pressed={voice.wakeWord.trim().toLowerCase() === w.toLowerCase()}
+                  className="h-7 rounded-md border border-line px-2 text-[13px] aria-pressed:border-accent aria-pressed:text-text text-muted hover:text-text"
+                  onClick={() => set({ wakeWord: w })}
+                >
+                  {w}
+                </button>
+              ))}
+              <input
+                className={`${inputClass} max-w-[180px]`}
+                value={voice.wakeWord}
+                onChange={(e) => set({ wakeWord: e.target.value })}
+                aria-label="Wake words"
+              />
+            </div>
+            <p className="text-[12px] text-muted">
+              Whisper often mishears a short name on its own. A phrase with clear, common words, such as "Hey Computer" or "Okay agent",
+              usually wakes it more reliably.
+            </p>
+            <TeachWake voice={voice} onChange={onChange} />
+          </div>
         </Field>
       ) : (
         <p className="text-[12px] text-muted">

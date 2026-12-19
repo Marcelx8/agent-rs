@@ -39,7 +39,12 @@ fn main() {
         println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
     }
     match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
-        Ok("windows") => gather_libs(&WINDOWS_LIBS),
+        Ok("windows") => {
+            gather_libs(&WINDOWS_LIBS);
+            if std::env::var_os("CARGO_FEATURE_GPU_WHISPER").is_some() {
+                gather_cuda();
+            }
+        }
         Ok("macos") => {
             // Next to the binary while developing, in Contents/Frameworks
             // inside the .app.
@@ -78,6 +83,49 @@ fn gather_libs(names: &[&str]) {
             println!("cargo:rerun-if-changed={}", d.join(name).display());
             println!("cargo:warning={name} isn't built yet; if the build stops, run it again");
         }
+    }
+}
+
+/// Whisper turbo on the graphics card (the `gpu-whisper` feature) needs
+/// CUDA's runtime libraries next to the exe. They come from the CUDA toolkit
+/// (CUDA_PATH): copied to `voice-libs/cuda/` for the installer (see
+/// tauri.cuda.conf.json) and next to the binary for `tauri dev`.
+fn gather_cuda() {
+    println!("cargo:rerun-if-env-changed=CUDA_PATH");
+    let Some(cuda) = std::env::var_os("CUDA_PATH").map(PathBuf::from) else {
+        println!("cargo:warning=CUDA_PATH isn't set: install the CUDA toolkit for the gpu-whisper build (see docs/GUIDE.md)");
+        return;
+    };
+    // CUDA 12 keeps them in bin, CUDA 13 in bin\x64.
+    let wanted = ["cudart64_", "cublas64_", "cublasLt64_"];
+    let out = PathBuf::from("voice-libs").join("cuda");
+    let _ = fs::create_dir_all(&out);
+    let profile_dir = profile_dir();
+    let mut found = 0;
+    for dir in [cuda.join("bin"), cuda.join("bin").join("x64")] {
+        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.ends_with(".dll") || !wanted.iter().any(|w| name.starts_with(w)) {
+                continue;
+            }
+            found += 1;
+            let src = entry.path();
+            for dst in
+                std::iter::once(out.join(&name)).chain(profile_dir.iter().map(|d| d.join(&name)))
+            {
+                if fs::metadata(&src).map(|m| m.len()).ok()
+                    != fs::metadata(&dst).map(|m| m.len()).ok()
+                {
+                    let _ = fs::copy(&src, &dst);
+                }
+            }
+        }
+    }
+    if found < wanted.len() {
+        println!(
+            "cargo:warning=CUDA's runtime libraries weren't all found in {}",
+            cuda.display()
+        );
     }
 }
 

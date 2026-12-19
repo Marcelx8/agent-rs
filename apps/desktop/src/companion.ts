@@ -18,7 +18,7 @@ import { ASK_MS, getPill, onPill, openMic, prepareQuick, run, setPttHandler, sho
 import { getState } from "./state";
 import * as voice from "./voice";
 import { needModel } from "./voiceModels";
-import { meant, stopWords, wakeLoose, wakeSplit } from "./wake";
+import { meant, stopWords, wakeLoose, wakeSplit, words } from "./wake";
 
 /** What the orb shows. */
 export interface OrbState {
@@ -70,7 +70,36 @@ export function useCompanionOn(): boolean {
 
 function settings() {
   const v = getState().settings?.voice;
-  return { mode: v?.companionListen ?? "wake", wakeWord: v?.wakeWord?.trim() || "Hey Claude" };
+  const wakeWord = v?.wakeWord?.trim() || "Hey Claude";
+  // What it heard when you taught it the wake words, if they're still these.
+  const taught = v && v.wakeHeardFor.trim().toLowerCase() === wakeWord.toLowerCase() ? v.wakeHeard : [];
+  return { mode: v?.companionListen ?? "wake", wakeWord, taught };
+}
+
+/** Recent stretches of speech that didn't wake it, for the hint below. */
+let misses: number[] = [];
+let hinted = false;
+/** Misses within this long, with no wake between them, suggest the wake
+ *  words aren't being heard in this voice. */
+const MISS_WINDOW_MS = 2 * 60_000;
+const MISSES_FOR_HINT = 3;
+
+/** Count a stretch that had words but didn't wake it; after a few, say how to fix it. */
+function missedWake(text: string) {
+  if (hinted || words(text).length > 6) return;
+  const now = Date.now();
+  misses = misses.filter((t) => now - t < MISS_WINDOW_MS);
+  misses.push(now);
+  if (misses.length < MISSES_FOR_HINT) return;
+  hinted = true;
+  const s = settings();
+  clog(`hinted: ${misses.length} misses in two minutes`);
+  say(
+    s.taught.length
+      ? `I keep missing "${s.wakeWord}". Teach it again in Settings, or pick another wake phrase there.`
+      : `I keep missing "${s.wakeWord}". Teach it your voice in Settings, or pick another wake phrase there.`,
+    12000,
+  );
 }
 
 /** One line in companion.log, so a run on Windows shows where things stop. */
@@ -125,6 +154,15 @@ export async function startCompanion() {
       if (payload.id !== listenId) return clog(`heard "${payload.text}" from an old mic (${payload.id}, now ${listenId}), dropped`);
       chain = chain.then(() => onHeard(payload)).catch((e) => clog(`hearing failed: ${e}`));
     }),
+    await listen<{ id: number }>("wake-spotted", ({ payload }) => {
+      if (payload.id !== listenId || !on || paused || settings().mode !== "wake") return;
+      clog("the wake-word spotter heard the wake words: awake");
+      if (voice.getPlayer().phase !== "idle") voice.stop();
+      awakeUntil = Date.now() + AWAKE_MS;
+      spottedAt = Date.now();
+      misses = [];
+      say("I'm listening.", 3000);
+    }),
     await listen<{ id: number }>("mic-clipping", ({ payload }) => {
       if (payload.id !== listenId || toldClipping) return;
       toldClipping = true;
@@ -163,6 +201,7 @@ export async function startCompanion() {
   setPttHandler(() => {
     voice.stop();
     awakeUntil = Date.now() + AWAKE_MS;
+    misses = [];
     say("I'm listening.", 3000);
   });
   try {
@@ -223,6 +262,8 @@ async function openTheMic() {
   }
   listenId = id;
   owed = 0;
+  misses = [];
+  hinted = false;
   lastClip = null;
   toldClipping = false;
   clog(`mic opened (listening ${id}, ${settings().mode === "open" ? "open mic" : `wake words "${settings().wakeWord}"`})`);
@@ -290,6 +331,8 @@ interface Heard {
   secs: number;
   /** Seconds of quiet since the stretch before it ended. */
   gap: number;
+  /** The wake-word spotter heard the wake words in it. */
+  spotted?: boolean;
 }
 
 /** A stretch this short, said on its own, is usually just the wake words. */
@@ -306,23 +349,42 @@ async function onHeard(p: Heard) {
   // "Hey Claude" ... "open WhatsApp": a short stretch that did nothing, and
   // this one right after it. Typed out again together, Whisper has the
   // context to hear the wake words.
-  if (s.mode === "wake" && prev && !prev.acted && prev.secs < SHORT_SECS && p.gap <= JOIN_GAP && !wakeSplit(text, s.wakeWord).woke) {
+  if (s.mode === "wake" && !p.spotted && prev && !prev.acted && prev.secs < SHORT_SECS && p.gap <= JOIN_GAP && !wakeSplit(text, s.wakeWord, s.taught).woke) {
     try {
       const joined = await api.listenJoin(p.id, prev.seq, p.seq);
-      const found = wakeSplit(joined, s.wakeWord).woke;
+      const found = wakeSplit(joined, s.wakeWord, s.taught).woke;
       clog(`joined with the short stretch before: "${joined}"${found ? ", wake words found" : ", still no wake words"}`);
       if (found) text = joined;
     } catch (e) {
       clog(`couldn't join it with the stretch before: ${e}`);
     }
   }
-  clip.acted = hear(text, p.secs);
+  clip.acted = hear(text, p.secs, !!p.spotted);
+}
+
+/** When the spotter last heard the wake words, so "I'm listening." isn't said twice. */
+let spottedAt = 0;
+
+/** Words a request starts with, so what comes before them in a clip the
+ *  spotter woke on is taken as the wake words, however Whisper typed them. */
+const LEADS = new Set(["open", "start", "launch", "close", "what", "whats", "how", "read", "stop", "pause", "switch", "go", "show", "play", "continue", "find", "search", "tell", "send", "run", "check"]);
+
+/** The request in a clip the spotter heard the wake words in: what follows
+ *  the misheard wake words ("Take load, open water" gives "open water"). */
+export function afterWake(text: string, wakeWord: string): string {
+  const parts = text.trim().split(/\s+/).filter(Boolean);
+  const bare = (w: string) => w.toLowerCase().replace(/[^a-z]/g, "");
+  for (let i = 0; i < Math.min(parts.length, 5); i++) {
+    if (LEADS.has(bare(parts[i]))) return parts.slice(i).join(" ");
+  }
+  const n = Math.max(1, wakeWord.trim().split(/\s+/).length);
+  return parts.length <= n + 1 ? "" : parts.slice(n).join(" ");
 }
 
 /** One stretch of speech, typed out. Answers whether it did anything (woke,
  *  stopped reading, or started a request), so a short one that didn't can
  *  be joined with the next. */
-function hear(text: string, secs: number): boolean {
+function hear(text: string, secs: number, spotted = false): boolean {
   const fromAwake = owed > 0;
   if (owed > 0) owed--;
   if (!on || paused) {
@@ -331,12 +393,18 @@ function hear(text: string, secs: number): boolean {
   }
   if (!text.trim()) return false;
   const s = settings();
-  const { woke, rest } = s.mode === "wake" ? wakeSplit(text, s.wakeWord) : { woke: false, rest: text };
+  let { woke, rest } = s.mode === "wake" ? wakeSplit(text, s.wakeWord, s.taught) : { woke: false, rest: text };
+  if (spotted && !woke && s.mode === "wake") {
+    woke = true;
+    rest = afterWake(text, s.wakeWord);
+    clog(`the spotter heard the wake words in "${text}", so the request is "${rest}"`);
+  }
   const reading = voice.getPlayer().phase !== "idle";
   // A short stretch on its own that only sounds like the wake words.
-  if (!woke && !reading && s.mode === "wake" && secs < SHORT_SECS && wakeLoose(text, s.wakeWord)) {
+  if (!woke && !reading && s.mode === "wake" && secs < SHORT_SECS && wakeLoose(text, s.wakeWord, s.taught)) {
     clog(`heard "${text}" (${secs.toFixed(1)} s), sounds like the wake words: awake`);
     awakeUntil = Date.now() + AWAKE_MS;
+    misses = [];
     say("I'm listening.", 3000);
     return true;
   }
@@ -357,6 +425,7 @@ function hear(text: string, secs: number): boolean {
       clog("wake words alone: stopped reading, listening");
       voice.stop();
       awakeUntil = Date.now() + AWAKE_MS;
+      misses = [];
       say("I'm listening.", 3000);
       return true;
     }
@@ -391,7 +460,8 @@ function hear(text: string, secs: number): boolean {
     if (!rest) {
       clog("wake words alone: awake");
       awakeUntil = Date.now() + AWAKE_MS;
-      say("I'm listening.", 3000);
+      misses = [];
+      if (Date.now() - spottedAt > 4000) say("I'm listening.", 3000);
       return true;
     }
     request = rest;
@@ -406,10 +476,12 @@ function hear(text: string, secs: number): boolean {
     request = text;
   } else {
     clog(`ignored: no wake words ("${s.wakeWord}") and not awake`);
+    missedWake(text);
     return false;
   }
 
   awakeUntil = 0;
+  misses = [];
   working++;
   say(`"${request}"`, 8000);
   push();

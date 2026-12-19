@@ -8,6 +8,7 @@ mod chat;
 mod claude;
 mod companion;
 mod conn;
+mod gpu_whisper;
 mod listen;
 mod local;
 mod mcp;
@@ -17,6 +18,7 @@ mod router;
 mod style;
 mod voice;
 mod voice_engine;
+mod wake_spot;
 
 use agent_cc::{Agent, AgentStatus, Backend, Mode, ModelOption, ProgramPaths};
 use agent_core::{Gate, Level};
@@ -851,6 +853,8 @@ pub fn run() {
             router::route_command,
             router::remember_heard_app,
             router::forget_heard_apps,
+            router::heard_apps,
+            router::forget_heard_app,
             conn::connections,
             pty::pty_open,
             pty::pty_write,
