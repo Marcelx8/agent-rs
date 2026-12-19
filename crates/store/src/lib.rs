@@ -198,6 +198,38 @@ pub struct Settings {
     /// Reading replies aloud (Kokoro) and typing what you say (Whisper).
     #[serde(default)]
     pub voice: VoiceSettings,
+    /// Pasted and captured pictures: how they're shrunk and what goes with them.
+    #[serde(default)]
+    pub images: ImageSettings,
+}
+
+/// How pictures are prepared before they go to a session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ImageSettings {
+    /// The longest side a picture is sent at, in pixels. Bigger ones are
+    /// scaled down (the original can still be sent, per picture).
+    pub max_side: u32,
+    /// Read the text in a picture on this computer (Windows' own OCR, and the
+    /// window's own text for a captured window) and send it along.
+    pub read_text: bool,
+    /// Send only the text, not the picture, when the picture is mostly text
+    /// and the text was read cleanly.
+    pub text_when_enough: bool,
+    /// Draw numbered marks on a captured window's buttons and fields, with a
+    /// key, so a reply can say "press 4".
+    pub marks: bool,
+}
+
+impl Default for ImageSettings {
+    fn default() -> Self {
+        ImageSettings {
+            max_side: 1280,
+            read_text: true,
+            text_when_enough: false,
+            marks: false,
+        }
+    }
 }
 
 /// One voice in the blend, with its share.
@@ -232,6 +264,20 @@ pub struct VoiceSettings {
     pub whisper_url: String,
     /// A language code such as "en", or "auto".
     pub whisper_language: String,
+    /// Voice commands: hold the hotkey anywhere, speak, let go.
+    pub commands: bool,
+    /// The push-to-talk key, as Tauri writes shortcuts ("Ctrl+Alt+Space").
+    pub hotkey: String,
+    /// Clean background noise out of the mic before anything listens to it.
+    pub denoise: bool,
+    /// How sure the speech detector must be that it's a voice, 0.3 to 0.9.
+    pub vad_threshold: f32,
+    /// Speech shorter than this is ignored as a noise, in ms.
+    pub min_speech_ms: u32,
+    /// Read the reply to a spoken request aloud as it arrives.
+    pub speak_replies: bool,
+    /// The model quick questions go to ("haiku").
+    pub quick_model: String,
 }
 
 impl Default for VoiceSettings {
@@ -248,6 +294,13 @@ impl Default for VoiceSettings {
             auto_read: false,
             whisper_url: "http://127.0.0.1:8081".into(),
             whisper_language: "en".into(),
+            commands: true,
+            hotkey: "Ctrl+Alt+Space".into(),
+            denoise: true,
+            vad_threshold: 0.6,
+            min_speech_ms: 300,
+            speak_replies: true,
+            quick_model: "haiku".into(),
         }
     }
 }
@@ -304,6 +357,7 @@ impl Default for Settings {
             pushback: true,
             learned: Vec::new(),
             voice: VoiceSettings::default(),
+            images: ImageSettings::default(),
         }
     }
 }

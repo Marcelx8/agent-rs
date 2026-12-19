@@ -2,13 +2,16 @@
 //! Codex, Gemini CLI), each in its own folder, with Claude's permission asks
 //! answered in one place.
 
+mod capture;
 mod chat;
 mod claude;
 mod conn;
+mod listen;
 mod local;
 mod mcp;
 mod preview;
 mod pty;
+mod router;
 mod style;
 mod voice;
 mod voice_engine;
@@ -423,6 +426,8 @@ fn save_settings(app: AppHandle, core: CoreState<'_>, settings: Settings) -> Res
     agent_cc::env::set_login_only(settings.use_login_only);
     let before = style::prompt(&core.settings());
     let after = style::prompt(&settings);
+    let key = |s: &Settings| (s.voice.commands, s.voice.hotkey.clone());
+    let new_key = key(&settings) != key(&core.settings());
     core.store
         .lock()
         .unwrap()
@@ -432,6 +437,10 @@ fn save_settings(app: AppHandle, core: CoreState<'_>, settings: Settings) -> Res
         // Sessions read the style when they start: restart the idle ones so
         // the next message uses it, on the same conversation.
         chat::restart_idle(&app, &core);
+    }
+    if new_key {
+        // The page asks again with set_voice_hotkey to show any problem.
+        let _ = listen::register_hotkey(&app);
     }
     Ok(())
 }
@@ -725,7 +734,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(nav_guard())
+        .plugin(listen::plugin())
         .manage(preview::Previews::default())
+        .manage(listen::Listener::default())
         .register_uri_scheme_protocol(preview::SCHEME, |ctx, req| {
             ctx.app_handle().state::<preview::Previews>().serve(&req)
         })
@@ -763,6 +774,9 @@ pub fn run() {
                 // Use the saved /login once, so a stale token shows up as
                 // "Sign in again" before the first task fails on it.
                 claude::recheck(app.handle());
+            }
+            if let Err(e) = listen::register_hotkey(app.handle()) {
+                eprintln!("{e}");
             }
             eprintln!("agent-rs desktop, build {BUILD}");
             Ok(())
@@ -815,6 +829,15 @@ pub fn run() {
             voice::voice_cancel_download,
             voice::voice_remove,
             voice::voice_warm,
+            capture::list_windows,
+            capture::capture_window,
+            capture::read_image_text,
+            listen::listen_start,
+            listen::listen_feed,
+            listen::listen_finish,
+            listen::listen_cancel,
+            listen::set_voice_hotkey,
+            router::route_command,
             conn::connections,
             pty::pty_open,
             pty::pty_write,

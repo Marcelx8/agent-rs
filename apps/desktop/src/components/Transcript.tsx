@@ -32,7 +32,7 @@ import { CodeBlock, Md } from "./Rich";
 import { splitCode } from "../compose";
 import { StreamMd } from "./StreamMd";
 import { VoiceButtons } from "./VoiceButtons";
-import { play } from "../voice";
+import { isFollowing, play } from "../voice";
 import { Button } from "./ui";
 
 type Block = Record<string, any>;
@@ -339,7 +339,7 @@ export function Transcript({
     wasActive.current = active;
     // A reply is on its way and will be read: load Kokoro now, not after it.
     if (started && autoRead) void api.voiceWarm("kokoro").catch(() => {});
-    if (!ended || !autoRead) return;
+    if (!ended || !autoRead || isFollowing(task.id)) return;
     const last = [...items].reverse().find((it) => it.type === "text");
     if (last?.type !== "text") return;
     const ts = entries[last.i]?.ts;

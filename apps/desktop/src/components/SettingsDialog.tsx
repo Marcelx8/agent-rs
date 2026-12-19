@@ -7,6 +7,7 @@ import { setSettings, useApp } from "../state";
 import { selectTask } from "../state";
 import { Button, Dialog, Field, IconButton, inputClass, Toggle } from "./ui";
 import { VoiceSection } from "./VoiceSettings";
+import { CommandsSection, PicturesSection } from "./CommandSettings";
 import { shortcut } from "../platform";
 
 const STYLES = [
@@ -28,6 +29,7 @@ export function SettingsDialog({ onClose, onAgents }: { onClose: () => void; onA
   const [s, setS] = useState<Settings | null>(current);
   const [wsl, setWsl] = useState(false);
   const [info, setInfo] = useState<{ build: string; dataDir: string } | null>(null);
+  const [keyError, setKeyError] = useState<string | null>(null);
 
   useEffect(() => {
     api.wslAvailable().then(setWsl).catch(() => {});
@@ -39,6 +41,15 @@ export function SettingsDialog({ onClose, onAgents }: { onClose: () => void; onA
     const switched = current && current.localOnly !== s.localOnly;
     await api.saveSettings(s);
     setSettings(s);
+    // The voice command key may be taken by another app: say so and stay open.
+    if (s.voice.commands && (current?.voice.hotkey !== s.voice.hotkey || !current?.voice.commands)) {
+      const err = await api.setVoiceHotkey().then(
+        () => null,
+        (e) => String(e),
+      );
+      setKeyError(err);
+      if (err) return;
+    }
     onClose();
     // The main session follows "Run everything locally", so reopen it on the right agent.
     if (switched) {
@@ -131,6 +142,8 @@ export function SettingsDialog({ onClose, onAgents }: { onClose: () => void; onA
       </fieldset>
 
       <VoiceSection voice={s.voice} onChange={(voice) => setS({ ...s, voice })} />
+      <CommandsSection voice={s.voice} onChange={(voice) => setS({ ...s, voice })} keyError={keyError} />
+      <PicturesSection images={s.images} onChange={(images) => setS({ ...s, images })} />
 
       <div className="grid grid-cols-2 gap-3">
         <Field label="Agent for new sessions">

@@ -136,7 +136,7 @@ agent-rs shows what Claude Code does as it does it, not as raw data.
 - **Compaction.** When a long conversation is compacted to make room, a divider marks the spot and how big it was. **What the summary kept** shows the summary Claude carries forward.
 - **Slash commands and skills.** Type **/** at the start of a message to see the commands and skills in that folder. Their output shows in the conversation.
 - **Code in a message.** Wrap words in single backticks for `inline code`, or select text and type **`** to wrap it (several lines become a block). Type **```** (optionally with a language, like ```ts) and press Enter to open a code block: the closing ``` is added for you, Enter adds lines, Tab indents, and Ctrl+Enter (⌘Enter on a Mac) sends. Your message shows the code formatted.
-- **Images.** Paste an image (or drop one) into the message box to send it to Claude with your message. Thumbnails show above the box; hover one and click × to remove it. You can send images with no text. Big images are scaled down to fit; Codex, Gemini and local sessions don't take images.
+- **Images.** Paste an image (or drop one) into the message box to send it to Claude with your message. Each one is made smaller before it's sent, and on Windows its text is read on your computer and goes with it. **Pictures and captures** below has the details. Codex, Gemini and local sessions don't take images.
 - **Hooks, skills and CLAUDE.md** work as they do in your terminal, because every session runs the real `claude` program in its folder.
 
 ## Panels
@@ -251,6 +251,66 @@ whisper-server -m models/ggml-base.en.bin --host 127.0.0.1 --port 8081
 - Whisper works on 30 seconds at a time, so a longer recording is cut at the quietest moment before each 30 seconds and typed out in one go.
 - The first time, Windows may ask whether agent-rs can use the mic. If it's blocked, allow it in **Settings > Privacy & security > Microphone** and try again.
 - On a Mac, macOS asks once whether agent-rs can use the microphone. If you said no, turn agent-rs on in **System Settings > Privacy & Security > Microphone** and restart the app.
+
+## Pictures and captures
+
+Pictures cost tokens by their size: about width × height ÷ 750. Claude scales anything bigger than about 1.15 megapixels down anyway, so a full 4K screenshot and a 2560 × 1440 one cost the same, about 1,530 tokens. agent-rs makes each picture smaller before it goes, and on Windows reads its text on your computer, so Claude can often work from the words.
+
+### Pasting and dropping
+
+- Paste or drop a picture into the message box. It's scaled so its longest side is **1280 px** (change it in **Settings > Pictures**). PNGs stay PNG when that's small enough; photos become JPEG.
+- Under each thumbnail is what it will cost, such as **≈ 790, was 2,750**. Click the thumbnail for its menu:
+  - **Crop**: drag a box over the part that matters. Cropping is the biggest saving, since a window is usually a small part of the screen.
+  - **Send original size**: skip the scaling for this one, for small print you need read exactly.
+  - **Send only its text**: leave the picture out and send what Windows read in it. Shown as **Text only** under the thumbnail.
+  - **Show the text**: what was read, so you can check it before sending.
+  - **Remove**.
+- With **Send only the text when that's enough** on in Settings, a picture that's mostly words (an error dialog, a page of text) starts as text only. You can switch the picture back on from its menu.
+
+### Capturing a window (Windows)
+
+- The **window** button next to the mic lists the windows that are open. Pick one and it's added to the message box like a pasted picture: just that window, without the rest of the screen, even if it's behind other windows.
+- Its text comes from the app itself where the app shares it (Windows' accessibility tree), and from Windows' own text recognition otherwise, whichever found more.
+- **Number its buttons and fields** draws a numbered box on each button, field, link and tab, and adds a key under your message (`4: button "Save"`), so you and Claude can talk about "4" instead of describing where it is.
+- A minimised window can't be captured; bring it back first. A few apps that draw with protected video come out black; use **Win+Shift+S** and paste for those.
+- Capturing only looks. agent-rs doesn't click or type in other apps.
+
+## Voice commands
+
+Hold a key, say something, let go. It works from any app, not just agent-rs.
+
+- The key is **Ctrl+Alt+Space** unless you change it in **Settings > Voice commands** (click the box and press the keys together). The first time, agent-rs downloads the 1 MB speech detector.
+- While you hold it, a bar at the top shows what it hears. The bars turn green only when it's sure it's hearing speech.
+- Pressing the key always stops anything being read aloud, so you can talk over a reply.
+
+### What you can say
+
+| Say | What happens |
+|---|---|
+| "stop", "quiet", "stop reading" | Stops reading aloud. Never stops work. |
+| "pause", "carry on", "say that again" | Pauses, resumes or rereads the last reply |
+| "cancel", "cancel the task", "cancel the landing page" | Stops the session's current turn. Only these exact words cancel; nothing else does. |
+| "switch to the API task", "go to main" | Opens that session |
+| "new session", "new session called voice tests" | Starts a session in the folder you used last |
+| "capture Slack", "take a screenshot of Notepad" | Captures that window into the message box, for you to check and send |
+| "quick question, what's 12% of 340?" | Asks a session called **Quick questions** on Haiku, kept ready so it answers fast |
+| Anything else | Sent as a message to the session you're looking at |
+
+With **Read the answer as it's written** on, the reply to a spoken message is read a sentence at a time while it's still coming in.
+
+### How it decides
+
+1. **Fixed phrasings** first, with the names filled in from what's open right now: your sessions and the windows on screen.
+2. **Close matches** for short commands said a bit differently ("please stop reading it").
+3. **Your local model**, if llama-server is running, for short commands neither of those caught. It has 1.5 seconds and can't cancel anything.
+4. Everything else goes to Claude.
+
+### Noise
+
+- The mic's own echo cancellation keeps a reply that's being read aloud from being heard as you, and its noise filter runs first.
+- **Filter out background noise** then removes fans, typing and room noise (RNNoise) before the speech detector listens.
+- **How strict it listens** sets how sure the speech detector must be that it's a voice; **Shortest speech it listens to** drops anything shorter, such as a cough or a click. Raise either if noise still gets through.
+- Everything runs on your computer.
 
 ## Reactions and feedback
 

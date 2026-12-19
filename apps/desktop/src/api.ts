@@ -135,6 +135,18 @@ export interface Settings {
   pushback: boolean;
   learned: Learned[];
   voice: VoiceSettings;
+  images: ImageSettings;
+}
+
+export interface ImageSettings {
+  /** Longest side a picture is sent at, px. */
+  maxSide: number;
+  /** Read a picture's text on this computer and send it along. */
+  readText: boolean;
+  /** Send only the text when the picture is mostly text. */
+  textWhenEnough: boolean;
+  /** Numbered marks on a captured window's controls. */
+  marks: boolean;
 }
 
 export interface VoicePart {
@@ -152,6 +164,14 @@ export interface VoiceSettings {
   autoRead: boolean;
   whisperUrl: string;
   whisperLanguage: string;
+  /** Voice commands with a push-to-talk key held anywhere. */
+  commands: boolean;
+  hotkey: string;
+  denoise: boolean;
+  vadThreshold: number;
+  minSpeechMs: number;
+  speakReplies: boolean;
+  quickModel: string;
 }
 
 export interface ServerState {
@@ -222,6 +242,37 @@ export type LogEntry = { kind: string; ts: number } & Record<string, any>;
 /** An image pasted into the message box: the full image for Claude, a small preview for the log. */
 export type PastedImage = { mediaType: string; data: string; thumb: string };
 
+/** What a spoken command means, worked out on this computer. */
+export type Intent =
+  | { kind: "stopVoice" }
+  | { kind: "pauseVoice" }
+  | { kind: "resumeVoice" }
+  | { kind: "repeat" }
+  | { kind: "cancelTask"; taskId: string; name: string }
+  | { kind: "newSession"; name: string | null }
+  | { kind: "switchTo"; taskId: string; name: string }
+  | { kind: "capture"; windowId: number; title: string; app: string }
+  | { kind: "quick"; text: string }
+  | { kind: "prompt"; text: string }
+  | { kind: "unclear"; reason: string };
+export type Routed = { intent: Intent; tier: "grammar" | "match" | "local" | "claude"; confidence: number };
+
+/** A window that can be captured (Windows). */
+export type WindowInfo = { id: number; title: string; app: string };
+
+/** Text read from a picture on this computer. */
+export type PictureText = { body: string; source: "ocr" | "window"; coverage: number; words: number };
+
+/** A captured window: the picture (PNG), its text and its controls. */
+export type WindowCapture = {
+  mediaType: string;
+  data: string;
+  title: string;
+  app: string;
+  text: PictureText | null;
+  marks: { n: number; role: string; name: string; rect: { x: number; y: number; w: number; h: number } }[];
+};
+
 export type Decision = "allow" | "always" | "deny" | "deny_and_stop";
 
 export const api = {
@@ -233,6 +284,21 @@ export const api = {
   ttsSpeak: (text: string, voice?: VoiceSettings) => invoke<ArrayBuffer>("tts_speak", { text, voice: voice ?? null }),
   /** A WAV recording, typed out. */
   sttTranscribe: (wav: Uint8Array) => invoke<string>("stt_transcribe", wav),
+  /** Voice commands: start listening, feed sound (f32 little-endian), finish. */
+  listenStart: () => invoke<number>("listen_start"),
+  listenFeed: (id: number, samples: Float32Array, rate: number) =>
+    invoke<boolean>("listen_feed", new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength), {
+      headers: { "x-rate": String(rate), "x-listen": String(id) },
+    }),
+  listenFinish: (id: number) => invoke<{ text: string; heard: boolean }>("listen_finish", { id }),
+  listenCancel: () => invoke<void>("listen_cancel"),
+  setVoiceHotkey: () => invoke<void>("set_voice_hotkey"),
+  routeCommand: (text: string, current: string | null) => invoke<Routed>("route_command", { text, current }),
+  listWindows: () => invoke<WindowInfo[]>("list_windows"),
+  captureWindow: (id: number, readText: boolean, marks: boolean) => invoke<WindowCapture>("capture_window", { id, readText, marks }),
+  /** Windows' OCR on RGBA pixels; null where it isn't available. */
+  readImageText: (rgba: Uint8Array, w: number, h: number) =>
+    invoke<PictureText | null>("read_image_text", rgba, { headers: { "x-width": String(w), "x-height": String(h) } }),
   /** Fetch a built-in voice model; progress comes as `voice-download` events. */
   voiceDownload: (id: string) => invoke<void>("voice_download", { id }),
   voiceCancelDownload: (id: string) => invoke<void>("voice_cancel_download", { id }),

@@ -5,6 +5,8 @@ import { TaskView } from "./components/TaskView";
 import { NewTask } from "./components/NewTask";
 import { AgentMark } from "./components/AgentMark";
 import { ContextPanel } from "./components/ContextPanel";
+import { CommandPill } from "./components/CommandPill";
+import { startVoiceCommands } from "./commands";
 import { Button, Dialog } from "./components/ui";
 import { AGENTS, api } from "./api";
 import { AGENT_INFO, statusLine } from "./agents";
@@ -66,7 +68,9 @@ export default function App() {
   }, [signIn]);
 
   useEffect(() => {
-    boot().catch((e) => setBootError(String(e)));
+    boot()
+      .then(startVoiceCommands)
+      .catch((e) => setBootError(String(e)));
     // A damaged settings or session file was set aside on start: say so once.
     api
       .appInfo()
@@ -223,6 +227,7 @@ export default function App() {
           </div>
         </main>
       )}
+      <CommandPill />
       {dialog === "new" && <NewTask onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} />}
       <Suspense fallback={null}>
         {dialog === "settings" && <SettingsDialog onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} />}

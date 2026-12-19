@@ -1,0 +1,743 @@
+//! What a spoken command means, worked out on this computer before anything
+//! goes to Claude.
+//!
+//! Three tiers, cheapest first, each one only when the one before it isn't
+//! sure:
+//! 1. **Grammar:** fixed phrasings ("stop", "switch to the API task",
+//!    "capture Slack"), with the names filled in from what's open right now
+//!    (your sessions and the windows on screen).
+//! 2. **Close match:** short commands said a little differently ("please stop
+//!    reading", "say it again"), matched word by word against known phrasings.
+//! 3. **Local model:** when llama-server is running, a short utterance goes to
+//!    it for a one-line JSON answer, under a tight time limit. Its answer is
+//!    checked against what's open, like the grammar's.
+//!
+//! Anything else is a prompt for Claude. Cancelling a task comes only from
+//! the grammar tier, from an explicit "cancel": noise and near-misses never
+//! cancel work.
+
+use crate::capture::WindowInfo;
+use crate::Core;
+use agent_store::Task;
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::sync::Arc;
+use std::time::Duration;
+use tauri::State;
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Intent {
+    /// Stop reading aloud. Never stops work.
+    StopVoice,
+    PauseVoice,
+    ResumeVoice,
+    /// Read the last reply again.
+    Repeat,
+    #[serde(rename_all = "camelCase")]
+    CancelTask {
+        task_id: String,
+        name: String,
+    },
+    NewSession {
+        name: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    SwitchTo {
+        task_id: String,
+        name: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    Capture {
+        window_id: i64,
+        title: String,
+        app: String,
+    },
+    /// A short question for the quick (Haiku) session.
+    Quick {
+        text: String,
+    },
+    /// Send to the session in view.
+    Prompt {
+        text: String,
+    },
+    /// A command that named something that isn't open.
+    Unclear {
+        reason: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Routed {
+    pub intent: Intent,
+    /// "grammar", "match", "local" or "claude".
+    pub tier: &'static str,
+    pub confidence: f32,
+}
+
+#[tauri::command]
+pub async fn route_command(
+    text: String,
+    current: Option<String>,
+    core: State<'_, Arc<Core>>,
+) -> Result<Routed, String> {
+    let tasks: Vec<Task> = core
+        .store
+        .lock()
+        .unwrap()
+        .tasks()
+        .into_iter()
+        .filter(|t| !t.archived)
+        .collect();
+    // Windows are listed only when a command needs them.
+    let said = normalize(&text);
+    let windows = if needs_windows(&said) {
+        crate::capture::list_windows().await.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    {
+        let live = Live {
+            tasks: &tasks,
+            windows: &windows,
+            current: current.as_deref(),
+        };
+        if let Some(r) = grammar(&text, &live) {
+            return Ok(r);
+        }
+    }
+    if let Some(r) = close_match(&said) {
+        return Ok(r);
+    }
+    let url = crate::local::base_url(&core);
+    if !url.is_empty() && word_count(&said) <= 12 {
+        let windows = if windows.is_empty() {
+            crate::capture::list_windows().await.unwrap_or_default()
+        } else {
+            windows
+        };
+        let live = Live {
+            tasks: &tasks,
+            windows: &windows,
+            current: current.as_deref(),
+        };
+        if let Some(r) = local_model(&url, &text, &live).await {
+            return Ok(r);
+        }
+    }
+    Ok(Routed {
+        intent: Intent::Prompt {
+            text: text.trim().to_string(),
+        },
+        tier: "claude",
+        confidence: 1.0,
+    })
+}
+
+struct Live<'a> {
+    tasks: &'a [Task],
+    windows: &'a [WindowInfo],
+    current: Option<&'a str>,
+}
+
+fn routed(intent: Intent, tier: &'static str, confidence: f32) -> Routed {
+    Routed {
+        intent,
+        tier,
+        confidence,
+    }
+}
+
+/// Lower case, plain words, no wake words or "please".
+pub fn normalize(text: &str) -> String {
+    let lower = text.to_lowercase();
+    let cleaned: String = lower
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '\'' || c == '-' {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    let mut words: Vec<&str> = cleaned.split_whitespace().collect();
+    const LEAD: &[&str] = &["hey", "ok", "okay", "claude", "please", "um", "uh", "so"];
+    while words.first().is_some_and(|w| LEAD.contains(w)) {
+        words.remove(0);
+    }
+    while words.last().is_some_and(|w| *w == "please" || *w == "now") {
+        words.pop();
+    }
+    words.join(" ")
+}
+
+fn word_count(s: &str) -> usize {
+    s.split_whitespace().count()
+}
+
+fn needs_windows(said: &str) -> bool {
+    CAPTURE_LEADS.iter().any(|l| said.starts_with(l))
+}
+
+const STOP: &[&str] = &[
+    "stop",
+    "quiet",
+    "be quiet",
+    "shut up",
+    "stop talking",
+    "stop reading",
+    "stop it",
+    "enough",
+    "silence",
+    "hush",
+    "that's enough",
+    "mute",
+];
+const PAUSE: &[&str] = &["pause", "pause that", "pause it", "hold on", "wait"];
+const RESUME: &[&str] = &[
+    "resume",
+    "continue reading",
+    "carry on",
+    "go on",
+    "keep going",
+    "keep reading",
+    "unpause",
+];
+const REPEAT: &[&str] = &[
+    "repeat",
+    "repeat that",
+    "say that again",
+    "say it again",
+    "read that again",
+    "read it again",
+    "again",
+    "what did you say",
+];
+const CANCEL: &[&str] = &[
+    "cancel",
+    "cancel that",
+    "cancel it",
+    "cancel the task",
+    "cancel this task",
+    "stop the task",
+    "stop this task",
+    "stop working",
+    "abort",
+    "abort the task",
+];
+const NEW: &[&str] = &[
+    "new session",
+    "new task",
+    "start a new session",
+    "start a new task",
+    "open a new session",
+    "create a new session",
+];
+const SWITCH_LEADS: &[&str] = &[
+    "switch to ",
+    "go to ",
+    "show me ",
+    "show ",
+    "open the ",
+    "open ",
+];
+const CAPTURE_LEADS: &[&str] = &[
+    "take a screenshot of ",
+    "take a picture of ",
+    "screenshot ",
+    "capture ",
+    "grab ",
+    "snap ",
+];
+const QUICK_LEADS: &[&str] = &["quick question ", "quickly ", "quick "];
+
+fn grammar(text: &str, live: &Live) -> Option<Routed> {
+    let said = normalize(text);
+    if said.is_empty() {
+        return None;
+    }
+    let is = |list: &[&str]| list.contains(&said.as_str());
+    if is(STOP) {
+        return Some(routed(Intent::StopVoice, "grammar", 0.95));
+    }
+    if is(PAUSE) {
+        return Some(routed(Intent::PauseVoice, "grammar", 0.95));
+    }
+    if is(RESUME) {
+        return Some(routed(Intent::ResumeVoice, "grammar", 0.95));
+    }
+    if is(REPEAT) {
+        return Some(routed(Intent::Repeat, "grammar", 0.95));
+    }
+    if is(CANCEL) {
+        return Some(
+            match live
+                .current
+                .and_then(|id| live.tasks.iter().find(|t| t.id == id))
+            {
+                Some(t) => routed(
+                    Intent::CancelTask {
+                        task_id: t.id.clone(),
+                        name: t.name.clone(),
+                    },
+                    "grammar",
+                    0.9,
+                ),
+                None => routed(
+                    Intent::Unclear {
+                        reason: "There's no session in view to cancel.".into(),
+                    },
+                    "grammar",
+                    0.9,
+                ),
+            },
+        );
+    }
+    // "cancel the API task": only a close name match cancels.
+    for lead in ["cancel ", "abort "] {
+        if let Some(rest) = said.strip_prefix(lead) {
+            let name = strip_filler(rest, &["the", "task", "session"]);
+            if let Some((t, score)) = best_task(&name, live.tasks) {
+                if score >= 0.8 {
+                    return Some(routed(
+                        Intent::CancelTask {
+                            task_id: t.id.clone(),
+                            name: t.name.clone(),
+                        },
+                        "grammar",
+                        0.85,
+                    ));
+                }
+            }
+            return Some(routed(
+                Intent::Unclear {
+                    reason: format!("I didn't find a session called {name} to cancel."),
+                },
+                "grammar",
+                0.8,
+            ));
+        }
+    }
+    if is(NEW) {
+        return Some(routed(Intent::NewSession { name: None }, "grammar", 0.95));
+    }
+    for lead in NEW {
+        for joiner in [" called ", " named ", " for "] {
+            if let Some(rest) = said.strip_prefix(&format!("{lead}{joiner}")) {
+                return Some(routed(
+                    Intent::NewSession {
+                        name: Some(title_case(rest)),
+                    },
+                    "grammar",
+                    0.9,
+                ));
+            }
+        }
+    }
+    for lead in CAPTURE_LEADS {
+        if let Some(rest) = said.strip_prefix(lead) {
+            let name = strip_filler(rest, &["the", "my", "window", "app", "screen"]);
+            return Some(match best_window(&name, live.windows) {
+                Some((w, score)) if score >= 0.6 => routed(
+                    Intent::Capture {
+                        window_id: w.id,
+                        title: w.title.clone(),
+                        app: w.app.clone(),
+                    },
+                    "grammar",
+                    score,
+                ),
+                _ => routed(
+                    Intent::Unclear {
+                        reason: format!("I can't see a {name} window open."),
+                    },
+                    "grammar",
+                    0.8,
+                ),
+            });
+        }
+    }
+    for lead in SWITCH_LEADS {
+        if let Some(rest) = said.strip_prefix(lead) {
+            let name = strip_filler(rest, &["the", "task", "session", "tab"]);
+            if name == "main" || name == "main one" || name == "coordinator" {
+                if let Some(t) = live
+                    .tasks
+                    .iter()
+                    .find(|t| t.role.as_deref() == Some("main"))
+                {
+                    return Some(switch(t, 0.95));
+                }
+            }
+            if let Some((t, score)) = best_task(&name, live.tasks) {
+                if score >= 0.6 {
+                    return Some(switch(t, score));
+                }
+            }
+            // "open the README" is more likely a prompt: let it fall through.
+            return None;
+        }
+    }
+    for lead in QUICK_LEADS {
+        if said.starts_with(lead) {
+            // Keep the original wording after the lead's last word.
+            let last = lead.split_whitespace().last().unwrap_or(lead.trim());
+            let lower = text.to_lowercase();
+            let Some(at) = lower.find(last) else { continue };
+            let q = text[at + last.len()..]
+                .trim_start_matches([',', ':', ';', '-', ' ', '.'])
+                .trim();
+            if !q.is_empty() {
+                return Some(routed(
+                    Intent::Quick {
+                        text: q.to_string(),
+                    },
+                    "grammar",
+                    0.9,
+                ));
+            }
+        }
+    }
+    None
+}
+
+fn switch(t: &Task, confidence: f32) -> Routed {
+    routed(
+        Intent::SwitchTo {
+            task_id: t.id.clone(),
+            name: t.name.clone(),
+        },
+        "grammar",
+        confidence,
+    )
+}
+
+/// Short commands said a little differently. Never a cancel.
+fn close_match(said: &str) -> Option<Routed> {
+    if word_count(said) > 5 {
+        return None;
+    }
+    let sets: [(&[&str], Intent); 4] = [
+        (STOP, Intent::StopVoice),
+        (PAUSE, Intent::PauseVoice),
+        (RESUME, Intent::ResumeVoice),
+        (REPEAT, Intent::Repeat),
+    ];
+    let mut best: Option<(f32, Intent)> = None;
+    for (phrases, intent) in sets {
+        for p in phrases {
+            let s = similarity(said, p);
+            if best.as_ref().is_none_or(|(b, _)| s > *b) {
+                best = Some((s, intent.clone()));
+            }
+        }
+    }
+    best.filter(|(s, _)| *s >= 0.75)
+        .map(|(s, intent)| routed(intent, "match", s))
+}
+
+/// Word-level similarity, 0-1: shared words over the longer phrase, with
+/// near-spellings ("repete") counted as shared.
+pub fn similarity(a: &str, b: &str) -> f32 {
+    let aw: Vec<&str> = a
+        .split_whitespace()
+        .filter(|w| !FILLER.contains(w))
+        .collect();
+    let bw: Vec<&str> = b
+        .split_whitespace()
+        .filter(|w| !FILLER.contains(w))
+        .collect();
+    if aw.is_empty() || bw.is_empty() {
+        return 0.0;
+    }
+    let shared = aw
+        .iter()
+        .filter(|w| bw.iter().any(|v| close_word(w, v)))
+        .count();
+    shared as f32 / aw.len().max(bw.len()) as f32
+}
+
+const FILLER: &[&str] = &[
+    "the", "a", "an", "it", "that", "this", "me", "you", "just", "now",
+];
+
+fn close_word(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    if a.len() < 4 || b.len() < 4 {
+        return false;
+    }
+    edit_distance(a, b) <= 1 + (a.len().max(b.len()) / 6)
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut cur = vec![i; b.len() + 1];
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+fn strip_filler(s: &str, drop: &[&str]) -> String {
+    s.split_whitespace()
+        .filter(|w| !drop.contains(w))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn title_case(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
+/// How well a spoken name fits a label, 0-1.
+pub fn name_score(said: &str, label: &str) -> f32 {
+    let label = normalize(label);
+    if said.is_empty() || label.is_empty() {
+        return 0.0;
+    }
+    if label == said {
+        return 1.0;
+    }
+    let sw: Vec<&str> = said.split_whitespace().collect();
+    let lw: Vec<&str> = label.split_whitespace().collect();
+    let hits = sw
+        .iter()
+        .filter(|w| {
+            lw.iter()
+                .any(|l| close_word(w, l) || (w.len() >= 3 && l.starts_with(*w)))
+        })
+        .count();
+    let cover = hits as f32 / sw.len() as f32;
+    // Every word said is in the label: strong, a little less for long labels.
+    let fit = cover * (0.75 + 0.25 * (sw.len() as f32 / lw.len() as f32).min(1.0));
+    if label.contains(said) {
+        fit.max(0.85)
+    } else {
+        fit
+    }
+}
+
+fn best_task<'a>(said: &str, tasks: &'a [Task]) -> Option<(&'a Task, f32)> {
+    tasks
+        .iter()
+        .map(|t| (t, name_score(said, &t.name)))
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+}
+
+fn best_window<'a>(said: &str, windows: &'a [WindowInfo]) -> Option<(&'a WindowInfo, f32)> {
+    windows
+        .iter()
+        .map(|w| {
+            let s = name_score(said, &w.app).max(name_score(said, &w.title) * 0.95);
+            (w, s)
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+}
+
+/// Ask the local model, briefly. Only these answers are taken, and never a
+/// cancel: anything else falls through to Claude.
+async fn local_model(url: &str, text: &str, live: &Live<'_>) -> Option<Routed> {
+    let sessions: Vec<&str> = live
+        .tasks
+        .iter()
+        .map(|t| t.name.as_str())
+        .take(30)
+        .collect();
+    let windows: Vec<&str> = live
+        .windows
+        .iter()
+        .map(|w| w.app.as_str())
+        .take(30)
+        .collect();
+    let system = "You sort a spoken command for a desktop app. Answer with one JSON object and nothing else: \
+{\"intent\": one of \"stop_voice\", \"pause_voice\", \"resume_voice\", \"repeat\", \"switch\", \"capture\", \"new_session\", \"none\", \"target\": a name from the lists or null}. \
+Use \"none\" when the words are a request for the assistant rather than a command for the app.";
+    let user = format!(
+        "Sessions: {}\nOpen apps: {}\nCommand: {}",
+        serde_json::to_string(&sessions).ok()?,
+        serde_json::to_string(&windows).ok()?,
+        text.trim()
+    );
+    let body = json!({
+        "messages": [{"role":"system","content":system},{"role":"user","content":user}],
+        "temperature": 0,
+        "max_tokens": 60,
+        "response_format": {"type": "json_object"},
+    });
+    let c = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_millis(1500))
+        .build()
+        .ok()?;
+    let r = c
+        .post(format!("{url}/v1/chat/completions"))
+        .header("content-type", "application/json")
+        .body(body.to_string())
+        .send()
+        .await
+        .ok()?;
+    let v: Value = serde_json::from_slice(&r.bytes().await.ok()?).ok()?;
+    let content = v["choices"][0]["message"]["content"].as_str()?;
+    let start = content.find('{')?;
+    let end = content.rfind('}')?;
+    let ans: Value = serde_json::from_str(&content[start..=end]).ok()?;
+    let target = ans["target"].as_str().map(normalize).unwrap_or_default();
+    let intent = match ans["intent"].as_str()? {
+        "stop_voice" => Intent::StopVoice,
+        "pause_voice" => Intent::PauseVoice,
+        "resume_voice" => Intent::ResumeVoice,
+        "repeat" => Intent::Repeat,
+        "new_session" => Intent::NewSession { name: None },
+        "switch" => {
+            let (t, s) = best_task(&target, live.tasks)?;
+            if s < 0.6 {
+                return None;
+            }
+            Intent::SwitchTo {
+                task_id: t.id.clone(),
+                name: t.name.clone(),
+            }
+        }
+        "capture" => {
+            let (w, s) = best_window(&target, live.windows)?;
+            if s < 0.6 {
+                return None;
+            }
+            Intent::Capture {
+                window_id: w.id,
+                title: w.title.clone(),
+                app: w.app.clone(),
+            }
+        }
+        _ => return None,
+    };
+    Some(routed(intent, "local", 0.7))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn task(id: &str, name: &str) -> Task {
+        serde_json::from_value(json!({
+            "id": id, "name": name, "cwd": "/tmp", "mode": "chat", "level": "ask",
+            "createdAt": 0, "updatedAt": 0
+        }))
+        .unwrap_or_else(|e| panic!("task fixture: {e}"))
+    }
+
+    fn win(id: i64, title: &str, app: &str) -> WindowInfo {
+        WindowInfo {
+            id,
+            title: title.into(),
+            app: app.into(),
+        }
+    }
+
+    fn route(text: &str, current: Option<&str>) -> Option<Intent> {
+        let tasks = vec![task("a", "API refactor"), task("b", "Landing page")];
+        let windows = vec![
+            win(1, "General | Slack", "slack"),
+            win(2, "notes.txt - Notepad", "notepad"),
+        ];
+        let live = Live {
+            tasks: &tasks,
+            windows: &windows,
+            current,
+        };
+        grammar(text, &live)
+            .or_else(|| close_match(&normalize(text)))
+            .map(|r| r.intent)
+    }
+
+    #[test]
+    fn stop_only_stops_the_voice() {
+        assert_eq!(route("Stop.", Some("a")), Some(Intent::StopVoice));
+        assert_eq!(
+            route("hey Claude, stop talking please", None),
+            Some(Intent::StopVoice)
+        );
+        assert_eq!(
+            route("please stop reading it", None),
+            Some(Intent::StopVoice)
+        );
+    }
+
+    #[test]
+    fn cancel_needs_the_word() {
+        assert_eq!(
+            route("cancel the task", Some("a")),
+            Some(Intent::CancelTask {
+                task_id: "a".into(),
+                name: "API refactor".into()
+            })
+        );
+        assert!(matches!(
+            route("cancel", None),
+            Some(Intent::Unclear { .. })
+        ));
+        assert!(matches!(
+            route("cancel the landing page", None),
+            Some(Intent::CancelTask { .. })
+        ));
+        // Close-match never cancels.
+        assert!(close_match("cancel the tusk").is_none());
+    }
+
+    #[test]
+    fn switch_and_capture_fill_from_whats_open() {
+        assert_eq!(
+            route("switch to the landing page", None),
+            Some(Intent::SwitchTo {
+                task_id: "b".into(),
+                name: "Landing page".into()
+            })
+        );
+        assert!(matches!(
+            route("capture Slack", None),
+            Some(Intent::Capture { window_id: 1, .. })
+        ));
+        assert!(matches!(
+            route("take a screenshot of the notepad window", None),
+            Some(Intent::Capture { window_id: 2, .. })
+        ));
+        assert!(matches!(
+            route("capture Figma", None),
+            Some(Intent::Unclear { .. })
+        ));
+        // Not a session: a prompt.
+        assert_eq!(route("open the readme and fix the typo", None), None);
+    }
+
+    #[test]
+    fn quick_and_repeat() {
+        assert_eq!(
+            route("Quick question: what's 12% of 340?", None),
+            Some(Intent::Quick {
+                text: "what's 12% of 340?".into()
+            })
+        );
+        assert_eq!(route("say that again", None), Some(Intent::Repeat));
+        assert_eq!(route("repete that", None), Some(Intent::Repeat));
+        assert_eq!(
+            route("new session called voice tests", None),
+            Some(Intent::NewSession {
+                name: Some("Voice tests".into())
+            })
+        );
+        assert_eq!(route("write a function that adds two numbers", None), None);
+    }
+}

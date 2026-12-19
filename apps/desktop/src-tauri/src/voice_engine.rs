@@ -73,7 +73,19 @@ pub const WHISPER_MULTI: Model = Model {
     skip: &["test_wavs/", "base-encoder.onnx", "base-decoder.onnx"],
 };
 
-pub const MODELS: [&Model; 3] = [&KOKORO, &WHISPER_EN, &WHISPER_MULTI];
+/// Silero's speech detector, for voice commands: it tells a voice from a
+/// noise, so a cough or the TV doesn't become a command. One small file.
+pub const SILERO: Model = Model {
+    id: "silero-vad",
+    title: "Speech detector",
+    url: "asr-models/silero_vad.onnx",
+    sha256: "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+    bytes: 643_854,
+    top: "",
+    skip: &[],
+};
+
+pub const MODELS: [&Model; 4] = [&KOKORO, &WHISPER_EN, &WHISPER_MULTI, &SILERO];
 
 pub fn model(id: &str) -> Option<&'static Model> {
     MODELS.iter().copied().find(|m| m.id == id)
@@ -194,7 +206,7 @@ pub fn need(m: &Model) -> String {
         "need-model:{}:{} needs a one-time {} MB download.",
         m.id,
         m.title,
-        m.bytes / 1_000_000
+        m.bytes.div_ceil(1_000_000)
     )
 }
 
@@ -490,9 +502,21 @@ impl Engine {
 
     /// A WAV recording typed out. Blocking: run it off the async runtime.
     pub fn transcribe(&self, wav_bytes: &[u8], language: &str) -> Result<String, String> {
-        let m = whisper_for(language);
         let (rate, samples) = read_wav(wav_bytes)?;
-        let samples = to_16k(&samples, rate);
+        self.transcribe_pcm(&to_16k(&samples, rate), language)
+    }
+
+    /// The speech detector's model file, once downloaded.
+    pub fn vad_model(&self) -> Result<PathBuf, String> {
+        if !self.installed(&SILERO) {
+            return Err(need(&SILERO));
+        }
+        Ok(self.model_dir(&SILERO).join("silero_vad.onnx"))
+    }
+
+    /// 16 kHz mono samples typed out. Blocking.
+    pub fn transcribe_pcm(&self, samples: &[f32], language: &str) -> Result<String, String> {
+        let m = whisper_for(language);
         self.warm_whisper(m, language)?;
         let mut slot = self
             .whisper
@@ -503,7 +527,7 @@ impl Engine {
         let mut text = Vec::new();
         // Whisper hears up to 30 seconds at a time, so longer recordings are
         // cut at their quietest moments.
-        for piece in pieces(&samples, 16_000) {
+        for piece in pieces(samples, 16_000) {
             let r = l.inner.transcribe(16_000, piece);
             let t = r.text.trim().to_string();
             if !t.is_empty() {
@@ -632,7 +656,13 @@ impl Engine {
         let target = self.model_dir(m);
         let staging = self.dir.join(format!("{}.unpacking", m.id));
         let _ = fs::remove_dir_all(&staging);
-        let unpacked = unpack(&part, m, &staging, cancel);
+        // A single model file is kept as it is; archives are unpacked.
+        let unpacked = match m.url.rsplit('/').next().filter(|f| f.ends_with(".onnx")) {
+            Some(file) => fs::create_dir_all(&staging)
+                .and_then(|_| fs::copy(&part, staging.join(file)).map(|_| ()))
+                .map_err(|e| e.to_string()),
+            None => unpack(&part, m, &staging, cancel),
+        };
         let _ = fs::remove_file(&part);
         if let Err(e) = unpacked {
             let _ = fs::remove_dir_all(&staging);

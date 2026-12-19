@@ -256,6 +256,14 @@ Asked for on 2026-12-13: a Rust app that runs several Claude Code tasks side by 
   - Shortcuts: `platform.ts`; on a Mac only Cmd triggers them (Ctrl stays for text editing) and hints show ⌘. A custom Mac menu drops Window > Minimize so ⌘M reaches the app.
   - CI: `.github/workflows/desktop.yml` builds the unsigned `.app` and `.dmg` on macos-14, checks the bundle's libraries, rpath and mic text, starts the app for 15 s, and runs tests and clippy on macOS and Windows.
 - Next: Marcel's first run on his work Mac (sign-in, a session, the mic, read aloud).
+- **Round 9, pictures, voice commands and a local router (2026-12-19), Windows first.** Marcel (Dec 17): an optimised image or capture sent rather than a full one, for pasting or "capture <app name>", with "certain hooks or logic" handled first before Claude; voice commands that don't pick up background noise and interrupt work ("Apps like zoom etc has good noise canceling"); Haiku for quick actions; built for his Windows machine first. Built on his paste commit 7650cc2.
+  - Pictures (`src/compose.ts`, `components/Pictures.tsx`): scaled to `images.maxSide` (1280) before sending; cost shown as tokens ≈ w×h/750 after the API's own fit (1568 px, 1.15 MP); per-picture crop, original size, text only, marks; OCR text attached as a labelled text block; `textWhenEnough` rule (≥ 15 words and ≥ 12 % window-text or ≥ 20 % OCR coverage).
+  - Capture (`src-tauri/src/capture.rs`, Windows only): EnumWindows list (visible, titled, unowned, not tool or cloaked, not ours); `PrintWindow` with full-content rendering, cropped to the DWM frame; text from UI Automation (control view, 800 elements, 1.5 s) or `Windows.Media.Ocr`, whichever found more; up to 60 marks on enabled interactive controls. Read-only.
+  - Voice commands (`src-tauri/src/listen.rs`, `src/commands.ts`): global push-to-talk (`tauri-plugin-global-shortcut`, `voice.hotkey`); WebView2 mic with echo cancellation and noise suppression, streamed as f32 pieces; RNNoise (`nnnoiseless`) at 48 kHz, Silero VAD (sherpa-onnx, `vadThreshold` 0.6, `minSpeechMs` 300); each speech segment goes to Whisper as it ends. Key press stops playback; only the grammar tier's "cancel" stops a turn.
+  - Router (`src-tauri/src/router.rs`): grammar with slots from live tasks and windows, word-level close match for slotless intents, llama-server JSON (1.5 s, never cancel), then Claude. Unit tests cover stop vs cancel, slots and fall-through.
+  - Speed: `voice.follow` reads the reply sentence by sentence while it streams (cut at sentence ends outside code fences); "Quick questions" session on `voice.quickModel` (Haiku), warmed at start; warm sessions as before.
+  - Not built: desktop control (a UI Automation "hands" tool with an approval gate). Next, if this round holds up.
+- Next: Marcel's Windows run of capture, OCR, the hotkey and listening with noise.
 - **Metric:** Marcel runs his daily agent work from it instead of Warp for a week.
 
 ## Testing

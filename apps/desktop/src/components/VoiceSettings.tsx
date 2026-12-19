@@ -46,7 +46,7 @@ export function VoiceSection({ voice, onChange }: { voice: VoiceSettings; onChan
       : KNOWN_VOICES;
   // The Whisper model the language set here would use: English only is smaller and quicker.
   const whisperId = !voice.whisperLanguage.trim() || voice.whisperLanguage.trim().toLowerCase() === "en" ? "whisper-base.en" : "whisper-base";
-  const shown = (status?.models ?? []).filter((m) => m.id === "kokoro" || m.id === whisperId || m.installed);
+  const shown = (status?.models ?? []).filter((m) => m.id === "kokoro" || m.id === whisperId || (m.id === "silero-vad" && voice.commands) || m.installed);
   const removeModel = (id: string) => {
     remove(id)
       .then(check)
@@ -228,8 +228,8 @@ function ModelRow({ m, whisperId, onRemove }: { m: ModelState; whisperId: string
   const going = busy(p) || (m.downloading && p?.phase !== "ready" && p?.phase !== "cancelled" && p?.phase !== "error");
   const installed = m.installed || p?.phase === "ready";
   const pct = p && p.total ? Math.min(100, Math.round((p.done / p.total) * 100)) : 0;
-  const role = m.id === "kokoro" ? "Reads replies aloud" : m.id === "whisper-base.en" ? "Types what you say, in English" : "Types what you say, in many languages";
-  const unused = m.id !== "kokoro" && m.id !== whisperId;
+  const role = m.id === "silero-vad" ? "Hears when you're speaking, for voice commands" : m.id === "kokoro" ? "Reads replies aloud" : m.id === "whisper-base.en" ? "Types what you say, in English" : "Types what you say, in many languages";
+  const unused = m.id !== "kokoro" && m.id !== "silero-vad" && m.id !== whisperId;
   return (
     <div className="grid grid-cols-[1fr_auto] items-center gap-3 rounded-md bg-raised/60 px-2.5 py-2">
       <div className="min-w-0">
@@ -290,7 +290,7 @@ function Running({ label, ok }: { label: string; ok: boolean | undefined }) {
   );
 }
 
-function Slider({
+export function Slider({
   label,
   value,
   min,

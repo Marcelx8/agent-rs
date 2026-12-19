@@ -1,0 +1,338 @@
+// Voice commands: hold the push-to-talk key, say something, let go.
+//
+// While the key is down the mic streams to the backend, which filters noise,
+// keeps only real speech (the speech detector) and types it out as you go.
+// When you let go, what you said is sorted on this computer first (stop,
+// switch to a session, capture a window...) and only what isn't a command
+// goes to Claude. Pressing the key always stops a reply being read aloud;
+// work is only cancelled when you say "cancel".
+
+import { listen } from "@tauri-apps/api/event";
+import { useSyncExternalStore } from "react";
+import { api, type Intent, type Task } from "./api";
+import { getState, selectTask } from "./state";
+import { parseReply } from "./session";
+import * as voice from "./voice";
+import { needModel } from "./voiceModels";
+
+// ---- Attaching a window to the message box (used by the "capture" command) ----
+
+type AttachWindow = (taskId: string, windowId: number) => void;
+const attachSubs = new Set<AttachWindow>();
+
+/** The message box listens here for "capture <app>" pictures. */
+export function onAttachWindow(cb: AttachWindow): () => void {
+  attachSubs.add(cb);
+  return () => attachSubs.delete(cb);
+}
+
+export function attachWindow(taskId: string, windowId: number) {
+  attachSubs.forEach((cb) => cb(taskId, windowId));
+}
+
+// ---- The listening pill ----
+
+export interface Pill {
+  phase: "idle" | "listening" | "thinking" | "done" | "error";
+  /** What was heard, or what happened. */
+  text: string;
+  /** 0-1, while listening. */
+  level: number;
+  /** Speech is being heard right now (the detector's view). */
+  speech: boolean;
+  /** A model to download before this works. */
+  need: string | null;
+  /** Open this task when the pill is clicked. */
+  open: string | null;
+}
+
+let pill: Pill = { phase: "idle", text: "", level: 0, speech: false, need: null, open: null };
+const subs = new Set<() => void>();
+const setPill = (p: Partial<Pill>) => {
+  pill = { ...pill, ...p };
+  subs.forEach((f) => f());
+};
+let hideTimer = 0;
+function settle(p: Partial<Pill>, ms = 3500) {
+  setPill(p);
+  window.clearTimeout(hideTimer);
+  hideTimer = window.setTimeout(() => setPill({ phase: "idle", text: "", need: null, open: null }), ms);
+}
+export function dismissPill() {
+  window.clearTimeout(hideTimer);
+  setPill({ phase: "idle", text: "", need: null, open: null });
+}
+
+export function usePill(): Pill {
+  return useSyncExternalStore(
+    (f) => (subs.add(f), () => subs.delete(f)),
+    () => pill,
+  );
+}
+
+// ---- Listening ----
+
+interface Session {
+  id: number;
+  stop: () => void;
+  /** Resolves once every piece sent so far has been taken. */
+  feeding: () => Promise<unknown>;
+}
+let session: Session | null = null;
+/** Bumped on each key press, so a slow start that was let go of cleans up. */
+let press = 0;
+
+async function startListening() {
+  const mine = ++press;
+  window.clearTimeout(hideTimer);
+  // Barge-in: the key always stops a reply being read.
+  voice.stop();
+  setPill({ phase: "listening", text: "", level: 0, speech: false, need: null, open: null });
+  let id: number;
+  try {
+    id = await api.listenStart();
+  } catch (e) {
+    const need = needModel(String(e));
+    settle({ phase: "error", text: need ? need.message : String(e), need: need?.id ?? null }, need ? 20000 : 5000);
+    return;
+  }
+  let stream: MediaStream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      // The browser engine's echo cancellation keeps a reply being read
+      // aloud from being heard as you; its noise filter runs before ours.
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+  } catch (e) {
+    void api.listenCancel();
+    const name = (e as DOMException)?.name;
+    settle({ phase: "error", text: name === "NotAllowedError" ? "The mic is blocked for agent-rs. Allow it in Windows' privacy settings." : `The mic couldn't start: ${String(e)}` }, 6000);
+    return;
+  }
+  const ctx = new AudioContext();
+  // Started from a key press in another app, not a click here: make sure it runs.
+  if (ctx.state === "suspended") await ctx.resume().catch(() => {});
+  const src = ctx.createMediaStreamSource(stream);
+  const proc = ctx.createScriptProcessor(2048, 1, 1);
+  let feeding: Promise<unknown> = Promise.resolve();
+  let last = 0;
+  proc.onaudioprocess = (ev) => {
+    const data = new Float32Array(ev.inputBuffer.getChannelData(0));
+    // Pieces go in order, one after another.
+    feeding = feeding.then(() =>
+      api
+        .listenFeed(id, data, ctx.sampleRate)
+        .then((speech) => {
+          if (speech !== pill.speech) setPill({ speech });
+        })
+        .catch(() => {}),
+    );
+    const now = performance.now();
+    if (now - last > 66) {
+      last = now;
+      let sum = 0;
+      for (let i = 0; i < data.length; i += 4) sum += data[i] * data[i];
+      setPill({ level: Math.min(1, Math.sqrt(sum / (data.length / 4)) * 4) });
+    }
+  };
+  src.connect(proc);
+  proc.connect(ctx.destination);
+  const stop = () => {
+    proc.onaudioprocess = null;
+    src.disconnect();
+    proc.disconnect();
+    stream.getTracks().forEach((t) => t.stop());
+    void ctx.close();
+  };
+  session = { id, stop, feeding: () => feeding };
+  // Let go before the mic was ready: finish now.
+  if (mine !== press) await stopListening();
+}
+
+async function stopListening() {
+  const s = session;
+  session = null;
+  if (!s) {
+    // The key went up before listening started; startListening finishes it.
+    press++;
+    return;
+  }
+  s.stop();
+  setPill({ phase: "thinking", level: 0, speech: false, text: "" });
+  try {
+    await s.feeding();
+    const { text, heard } = await api.listenFinish(s.id);
+    if (!heard || !text.trim()) {
+      settle({ phase: "done", text: "I didn't hear any speech." }, 2000);
+      return;
+    }
+    setPill({ text });
+    await run(text);
+  } catch (e) {
+    settle({ phase: "error", text: String(e) }, 6000);
+  }
+}
+
+// ---- Doing what was said ----
+
+async function run(text: string) {
+  const st = getState();
+  const current = st.selected;
+  const r = await api.routeCommand(text, current);
+  const how = r.tier === "claude" ? "" : r.tier === "local" ? " (local model)" : "";
+  await act(r.intent, text, current, r.tier, r.confidence, how);
+}
+
+async function act(intent: Intent, heard: string, current: string | null, tier: string, confidence: number, how: string) {
+  switch (intent.kind) {
+    case "stopVoice":
+      voice.stop();
+      return settle({ phase: "done", text: `Stopped reading${how}.` }, 1500);
+    case "pauseVoice":
+      await voice.pause();
+      return settle({ phase: "done", text: `Paused${how}.` }, 1500);
+    case "resumeVoice":
+      await voice.resume();
+      return settle({ phase: "done", text: `Carrying on${how}.` }, 1500);
+    case "repeat": {
+      const last = current ? lastReply(current) : null;
+      if (!last) return settle({ phase: "done", text: "There's no reply here to read again." });
+      void voice.play(last.key, last.body);
+      return settle({ phase: "done", text: "Reading it again." }, 1500);
+    }
+    case "cancelTask":
+      // Only an explicit "cancel", from the fixed phrasings, stops work.
+      if (tier !== "grammar" || confidence < 0.85) return settle({ phase: "done", text: `Heard "${heard}", but I'm not sure enough to cancel anything.` });
+      await api.interrupt(intent.taskId);
+      return settle({ phase: "done", text: `Stopped ${intent.name}.` });
+    case "switchTo":
+      await selectTask(intent.taskId);
+      return settle({ phase: "done", text: `Opened ${intent.name}${how}.` }, 1800);
+    case "newSession": {
+      const t = await newSession(intent.name);
+      if (!t) return settle({ phase: "error", text: "Start one session from the + button first, so I know which folder to use." }, 6000);
+      await selectTask(t.id);
+      return settle({ phase: "done", text: `Started ${t.name}.` }, 1800);
+    }
+    case "capture": {
+      const target = current ?? (await api.openMainSession()).id;
+      if (target !== current) await selectTask(target);
+      attachWindow(target, intent.windowId);
+      return settle({ phase: "done", text: `Capturing ${intent.app || intent.title}${how}. It's in the message box to check before you send.` }, 4000);
+    }
+    case "quick": {
+      const t = await quickSession();
+      if (!t) return settle({ phase: "error", text: "Start one session from the + button first, so I know which folder to use." }, 6000);
+      await api.send(t.id, intent.text);
+      if (getState().settings?.voice.speakReplies) void voice.follow(t.id);
+      return settle({ phase: "done", text: `Asked in ${t.name}.`, open: t.id }, 6000);
+    }
+    case "prompt": {
+      const target = current ?? (await api.openMainSession()).id;
+      if (target !== current) await selectTask(target);
+      const task = getState().tasks[target];
+      if (task?.mode !== "chat") return settle({ phase: "done", text: `"${heard}" wasn't a command, and this session is a terminal, so nothing was sent.` }, 6000);
+      await api.send(target, intent.text);
+      if (getState().settings?.voice.speakReplies) void voice.follow(target);
+      return settle({ phase: "done", text: `Sent: "${intent.text}"` }, 3000);
+    }
+    case "unclear":
+      return settle({ phase: "done", text: intent.reason }, 4000);
+  }
+}
+
+function lastReply(taskId: string): { key: string; body: string } | null {
+  const log = getState().logs[taskId] ?? [];
+  for (let i = log.length - 1; i >= 0; i--) {
+    const e = log[i];
+    if (e.kind !== "assistant" || e.parent) continue;
+    const text = ((e.message?.content ?? []) as { type: string; text?: string }[])
+      .filter((b) => b.type === "text" && b.text)
+      .map((b) => b.text)
+      .join("\n\n");
+    const { body } = parseReply(text);
+    if (body) return { key: `${taskId}:${e.ts}`, body };
+  }
+  return null;
+}
+
+/** Where a new session goes: the folder and setup of the newest one. */
+function template(): Task | null {
+  const st = getState();
+  return (
+    Object.values(st.tasks)
+      .filter((t) => !t.archived && t.role !== "main" && t.mode === "chat")
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? null
+  );
+}
+
+async function newSession(name: string | null): Promise<Task | null> {
+  const st = getState();
+  const like = template();
+  if (!like || !st.settings) return null;
+  const agent = st.settings.localOnly ? "local" : "claude";
+  return api.createTask({
+    name: name ?? "",
+    cwd: like.cwd,
+    agent,
+    mode: "chat",
+    backend: like.backend,
+    model: st.settings.agents[agent]?.defaultModel ?? null,
+    level: st.settings.defaultLevel,
+  });
+}
+
+const QUICK_NAME = "Quick questions";
+
+/** The one session for quick questions, on the quick model (Haiku). Kept warm. */
+async function quickSession(): Promise<Task | null> {
+  const st = getState();
+  const found = Object.values(st.tasks).find((t) => !t.archived && t.name === QUICK_NAME && t.agent === "claude");
+  const model = st.settings?.voice.quickModel || "haiku";
+  if (found) {
+    if (found.model !== model) await api.setModel(found.id, model).catch(() => {});
+    return found;
+  }
+  const like = template();
+  if (!like || !st.settings || st.settings.localOnly) return null;
+  return api.createTask({
+    name: QUICK_NAME,
+    cwd: like.cwd,
+    agent: "claude",
+    mode: "chat",
+    backend: like.backend,
+    model,
+    level: "ask",
+  });
+}
+
+/** Warm the quick session so its first answer doesn't wait for Claude Code to start. */
+export function warmQuick() {
+  const t = Object.values(getState().tasks).find((t) => !t.archived && t.name === QUICK_NAME);
+  if (t) void api.warmSession(t.id).catch(() => {});
+}
+
+// ---- The hotkey ----
+
+let started = false;
+/** The key is down: Windows repeats the press while it's held. */
+let held = false;
+
+/** Listen for the push-to-talk key. Called once at start. */
+export function startVoiceCommands() {
+  if (started) return;
+  started = true;
+  void listen<{ down: boolean }>("ptt", ({ payload }) => {
+    if (!getState().settings?.voice.commands) return;
+    if (payload.down) {
+      if (held) return;
+      held = true;
+      void startListening();
+    } else if (held) {
+      held = false;
+      void stopListening();
+    }
+  });
+  // The quick session starts warm, ready for the first quick question.
+  setTimeout(warmQuick, 4000);
+}

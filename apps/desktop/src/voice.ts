@@ -5,7 +5,7 @@
 // and the set pause follows each full stop. One reply plays at a time.
 
 import { useSyncExternalStore } from "react";
-import { api, type Sentence, type VoiceSettings } from "./api";
+import { api, type LogEntry, type Sentence, type VoiceSettings } from "./api";
 import { getState } from "./state";
 
 export interface Player {
@@ -223,4 +223,135 @@ export const KNOWN_VOICES = [
 export function voiceName(id: string): string {
   const n = id.replace(/^[a-z]{2}_/, "");
   return n.charAt(0).toUpperCase() + n.slice(1);
+}
+
+// ---- Reading a reply while it's still being written ----
+
+/** Tasks whose reply is being read as it arrives, so it isn't read again at the end. */
+const followed = new Set<string>();
+export const isFollowing = (taskId: string) => followed.has(taskId);
+
+const ENDS = /[.!?…](?=\s)|\n\n/g;
+
+/** The last place after `from` where `seg` can be cut: after a sentence, outside code. */
+function lastCut(seg: string, from: number): number {
+  let cut = -1;
+  ENDS.lastIndex = from;
+  for (let m = ENDS.exec(seg); m; m = ENDS.exec(seg)) {
+    const at = m.index + m[0].length;
+    const fences = (seg.slice(0, at).match(/^\s*```/gm) ?? []).length;
+    if (fences % 2 === 0) cut = at;
+  }
+  return cut;
+}
+
+/** The reply's own marker lines (a reaction first, a learned note last) aren't read. */
+function speakable(chunk: string): string {
+  return chunk
+    .split("\n")
+    .filter((l) => !/^\s*(react|learn):/.test(l))
+    .join("\n");
+}
+
+function replyText(e: LogEntry): string {
+  return ((e.message?.content ?? []) as { type: string; text?: string }[])
+    .filter((b) => b.type === "text" && b.text)
+    .map((b) => b.text)
+    .join("\n\n");
+}
+
+/**
+ * Read `taskId`'s reply aloud as it's written: each finished sentence is made
+ * into audio while the next is still arriving. Code is skipped as in `play`.
+ * Ends with the turn, or when anything else plays or `stop()` is called.
+ */
+export async function follow(taskId: string) {
+  const mine = ++run;
+  stopSource();
+  ctx ??= new AudioContext();
+  if (ctx.state === "suspended") await ctx.resume();
+  const key = `follow:${taskId}`;
+  followed.add(taskId);
+  set({ key, phase: "loading", at: 0, count: 0, error: null });
+  const queue: { audio: Promise<AudioBuffer | null>; stop: boolean }[] = [];
+  let producing = true;
+  let handed = "";
+  let seen = getState().logs[taskId]?.length ?? 0;
+  const startedAt = Date.now();
+  // Sentences are prepared in order, one batch at a time.
+  let prep: Promise<void> = Promise.resolve();
+  const take = (chunk: string) => {
+    const text = speakable(chunk).trim();
+    if (!text) return;
+    prep = prep.then(async () => {
+      try {
+        const sentences = await api.ttsPrepare(text);
+        for (const s of sentences) {
+          const audio = api
+            .ttsSpeak(s.text)
+            .then((b) => ctx!.decodeAudioData(b))
+            .catch(() => null);
+          queue.push({ audio, stop: s.stop });
+        }
+      } catch {
+        // A batch that can't be prepared is skipped.
+      }
+    });
+  };
+
+  const produce = async () => {
+    while (mine === run) {
+      const s = getState();
+      // Finished messages: say what's left of each.
+      const log = s.logs[taskId] ?? [];
+      for (; seen < log.length; seen++) {
+        const e = log[seen];
+        if (e.kind !== "assistant" || e.parent) continue;
+        const full = replyText(e);
+        take(full.startsWith(handed) ? full.slice(handed.length) : handed ? "" : full);
+        handed = "";
+      }
+      // The message being written: hand over whole sentences.
+      const seg = s.streaming[taskId] ?? "";
+      if (seg.length > handed.length && seg.startsWith(handed)) {
+        const cut = lastCut(seg, handed.length);
+        if (cut > handed.length) {
+          take(seg.slice(handed.length, cut));
+          handed = seg.slice(0, cut);
+        }
+      }
+      const state = s.live[taskId]?.state;
+      const busy = state === "running" || state === "starting";
+      if (!busy && !seg && Date.now() - startedAt > 1500) break;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    await prep;
+    producing = false;
+  };
+  void produce();
+
+  try {
+    let i = 0;
+    while (mine === run) {
+      if (i >= queue.length) {
+        if (!producing) break;
+        await new Promise((r) => setTimeout(r, 80));
+        continue;
+      }
+      if (player.phase !== "playing") set({ phase: player.phase === "paused" ? "paused" : "loading" });
+      const buf = await queue[i].audio;
+      if (mine !== run) return;
+      await waitWhilePaused(mine);
+      if (mine !== run) return;
+      set({ at: i, count: queue.length, phase: "playing" });
+      if (buf) await playBuffer(buf);
+      if (mine !== run) return;
+      const gap = queue[i].stop ? (getState().settings?.voice?.pauseMs ?? 350) : 150;
+      i++;
+      await sleepUnpaused(gap, mine);
+    }
+    if (mine === run) set({ key: null, phase: "idle", at: 0 });
+  } finally {
+    followed.delete(taskId);
+  }
 }

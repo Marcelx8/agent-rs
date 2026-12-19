@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CircleStop, Code2, Hand, ImagePlus, SendHorizontal, Slash, X } from "lucide-react";
+import { AppWindow, CircleStop, Code2, Hand, ImagePlus, SendHorizontal, Slash } from "lucide-react";
 import { api, type LiveState, type SlashCommand } from "../api";
 import { AGENT_INFO } from "../agents";
 import { loadCommands, requestSignIn, useApp } from "../state";
@@ -8,8 +8,26 @@ import { MicButton } from "./MicButton";
 import { ModelOffer } from "./ModelOffer";
 import { needModel } from "../voiceModels";
 import { flushDraft, getDraft, setDraft } from "../drafts";
-import { MOD } from "../platform";
-import { codeEnter, codeTab, getImages, inFence, readImage, setImages, wrapInCode, type Attachment, type Edit } from "../compose";
+import { MOD, isWindows } from "../platform";
+import {
+  DEFAULT_MAX_SIDE,
+  codeEnter,
+  codeTab,
+  fromCapture,
+  getImages,
+  inFence,
+  readImage,
+  readText,
+  render,
+  setImages,
+  textIsEnough,
+  withPictureText,
+  wrapInCode,
+  type Attachment,
+  type Edit,
+} from "../compose";
+import { CapturePicker, CropDialog, PictureChip } from "./Pictures";
+import { onAttachWindow } from "../commands";
 
 /** Commands agent-rs handles itself; Claude's own versions only work in its terminal screen. */
 const LOCAL: (SlashCommand & { local: true })[] = [
@@ -52,6 +70,11 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
   const live = busy || state === "idle";
   const takesImages = useApp((s) => (s.tasks[taskId]?.agent ?? "claude") === "claude");
   const coding = inFence(text, caret);
+  const pics = useApp((s) => s.settings?.images);
+  const maxSide = pics?.maxSide ?? DEFAULT_MAX_SIDE;
+  const [cropping, setCropping] = useState<Attachment | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [reading, setReading] = useState<Set<string>>(new Set());
 
   /** Apply an edit from the code helpers and put the caret where it belongs. */
   const apply = (edit: Edit) => {
@@ -68,13 +91,77 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
     }
     const id = taskId;
     try {
-      const read = await Promise.all(files.map(readImage));
+      const read = await Promise.all(files.map((f) => readImage(f, maxSide)));
       setImagesFor(id, [...getImages(id), ...read]);
       setError(null);
+      if (isWindows && (pics?.readText ?? true)) read.forEach((a) => void readItsText(id, a));
     } catch (e) {
       setError(`Couldn't read that image: ${e instanceof Error ? e.message : String(e)}`);
     }
   };
+
+  /** Swap one picture in a session's list for a newer copy of it. */
+  const replace = (id: string, next: Attachment) =>
+    setImagesFor(
+      id,
+      getImages(id).map((x) => (x.id === next.id ? next : x)),
+    );
+
+  /** OCR in the background; the chip shows it's reading. */
+  const readItsText = async (id: string, a: Attachment) => {
+    setReading((r) => new Set(r).add(a.id));
+    try {
+      const text = await readText(a);
+      const now = getImages(id).find((x) => x.id === a.id);
+      if (text && now) {
+        const textOnly = (pics?.textWhenEnough ?? false) && textIsEnough(text);
+        replace(id, { ...now, text, textOnly });
+      }
+    } catch {
+      // No text is fine: the picture still goes.
+    } finally {
+      setReading((r) => {
+        const n = new Set(r);
+        n.delete(a.id);
+        return n;
+      });
+    }
+  };
+
+  /** Change a picture; crops, size and marks need it made again. */
+  const changePicture = async (id: string, a: Attachment, patch: Partial<Attachment>) => {
+    const next = { ...a, ...patch };
+    const redraw = "crop" in patch || "useOriginal" in patch || "showMarks" in patch;
+    try {
+      replace(id, redraw ? await render(next, maxSide) : next);
+      // A new crop changes what the text should be.
+      if ("crop" in patch && next.text?.source === "ocr" && isWindows) void readItsText(id, next);
+    } catch (e) {
+      setError(`Couldn't change that picture: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  /** Picture a window and add it, with its text and marks. */
+  const captureWindow = async (id: string, windowId: number) => {
+    if (!takesImages) {
+      setError(`${agentLabel} sessions can't take images. Capture into a Claude session.`);
+      return;
+    }
+    setNotice("Capturing the window…");
+    try {
+      const cap = await api.captureWindow(windowId, pics?.readText ?? true, true);
+      const a = await fromCapture(cap, maxSide, { textWhenEnough: pics?.textWhenEnough ?? false, marks: pics?.marks ?? false });
+      setImagesFor(id, [...getImages(id), a]);
+      setNotice(null);
+      setError(null);
+    } catch (e) {
+      setNotice(null);
+      setError(String(e));
+    }
+  };
+
+  // "Capture <app>" said aloud lands here.
+  useEffect(() => onAttachWindow((target, windowId) => target === shown.current && void captureWindow(target, windowId)));
 
   useEffect(() => {
     // Each session keeps its own unsent text, with the cursor at its end.
@@ -175,7 +262,12 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
       if (images.length || !(await runLocal(text))) {
         const id = taskId;
         const sentImages = images;
-        await api.send(id, text, sentImages.map(({ mediaType, data, thumb }) => ({ mediaType, data, thumb })));
+        const pictures = sentImages.filter((a) => !a.textOnly);
+        await api.send(
+          id,
+          withPictureText(text, sentImages),
+          pictures.map(({ mediaType, data, thumb }) => ({ mediaType, data, thumb })),
+        );
         clearSent(id);
         // Keep any pasted while this one was going.
         setImagesFor(id, getImages(id).filter((a) => !sentImages.includes(a)));
@@ -231,27 +323,38 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
           </div>
         )}
         {images.length > 0 && (
-          <ul className="flex flex-wrap gap-2 mb-2" aria-label="Images to send">
+          <ul className="flex flex-wrap gap-2 mb-2" aria-label="Pictures to send">
             {images.map((a) => (
-              <li key={a.id} className="relative group/thumb">
-                <img
-                  src={a.thumb}
-                  alt={a.name}
-                  title={a.name}
-                  className="h-16 max-w-[120px] object-cover rounded-md border border-line bg-base"
-                />
-                <button
-                  type="button"
-                  aria-label={`Remove ${a.name}`}
-                  title="Remove"
-                  onClick={() => setImagesFor(taskId, images.filter((x) => x !== a))}
-                  className="absolute -top-1.5 -right-1.5 grid place-items-center size-5 rounded-full bg-panel border border-line text-muted hover:text-text opacity-0 group-hover/thumb:opacity-100 focus:opacity-100 [&_svg]:size-3"
-                >
-                  <X />
-                </button>
-              </li>
+              <PictureChip
+                key={a.id}
+                a={a}
+                reading={reading.has(a.id)}
+                onChange={(patch) => void changePicture(taskId, a, patch)}
+                onRemove={() => setImagesFor(taskId, images.filter((x) => x !== a))}
+                onCrop={() => setCropping(a)}
+              />
             ))}
           </ul>
+        )}
+        {cropping && (
+          <CropDialog
+            a={cropping}
+            onClose={() => setCropping(null)}
+            onDone={(crop) => {
+              const a = getImages(taskId).find((x) => x.id === cropping.id);
+              setCropping(null);
+              if (a) void changePicture(taskId, a, { crop });
+            }}
+          />
+        )}
+        {picking && (
+          <CapturePicker
+            onClose={() => setPicking(false)}
+            onPick={(w) => {
+              setPicking(false);
+              void captureWindow(taskId, w.id);
+            }}
+          />
         )}
         <textarea
           ref={ref}
@@ -348,6 +451,12 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
             Send
           </Button>
           <MicButton onText={insertSpoken} onError={setError} />
+          {isWindows && takesImages && (
+            <Button tone="quiet" small onClick={() => setPicking(true)} title="Picture another app's window and send it">
+              <AppWindow />
+              Capture
+            </Button>
+          )}
           <span className="text-[12px] text-muted flex items-center gap-1">
             {coding ? (
               <>

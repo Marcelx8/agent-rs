@@ -753,7 +753,7 @@ fn transcript(v: &Value) -> String {
     tidy(v["text"].as_str().unwrap_or_default())
 }
 
-fn tidy(text: &str) -> String {
+pub(crate) fn tidy(text: &str) -> String {
     let mut out = String::new();
     let mut depth = 0;
     for c in text.chars() {
