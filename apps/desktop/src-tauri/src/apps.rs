@@ -105,16 +105,52 @@ pub fn launch(app_id: &str) -> Result<(), String> {
 
 /// Open an app (from the Start menu) or bring an open window to the front.
 #[tauri::command]
-pub async fn open_app(app_id: Option<String>, window_id: Option<i64>) -> Result<(), String> {
-    if let Some(id) = window_id {
-        if crate::capture::focus_window(id).await.is_ok() {
-            return Ok(());
+pub async fn open_app(
+    app_id: Option<String>,
+    window_id: Option<i64>,
+    name: Option<String>,
+) -> Result<(), String> {
+    let opened = 'open: {
+        if let Some(id) = window_id {
+            if crate::capture::focus_window(id).await.is_ok() {
+                break 'open Ok(());
+            }
         }
+        match app_id {
+            Some(a) => launch(&a),
+            None => Err("That window has closed.".into()),
+        }
+    };
+    if let (Ok(()), Some(n)) = (&opened, name) {
+        note_opened(&n);
     }
-    match app_id {
-        Some(a) => launch(&a),
-        None => Err("That window has closed.".into()),
-    }
+    opened
+}
+
+/// Apps opened by voice, newest last, so a name that could be two apps
+/// offers the one you've been opening first.
+static RECENT: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+/// How long an app counts as recently opened.
+const RECENT_FOR: Duration = Duration::from_secs(30 * 60);
+
+fn note_opened(name: &str) {
+    let mut list = RECENT.lock().unwrap();
+    list.retain(|(_, at)| at.elapsed() < RECENT_FOR);
+    list.push((name.to_string(), Instant::now()));
+    let extra = list.len().saturating_sub(20);
+    list.drain(..extra);
+}
+
+/// The apps opened by voice in the last half hour, oldest first, once per
+/// opening.
+pub fn recently_opened() -> Vec<String> {
+    RECENT
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, at)| at.elapsed() < RECENT_FOR)
+        .map(|(n, _)| n.clone())
+        .collect()
 }
 
 /// A rough sound of a word or name: the first sound, then its consonants in

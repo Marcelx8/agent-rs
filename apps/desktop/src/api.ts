@@ -265,6 +265,9 @@ export type LogEntry = { kind: string; ts: number } & Record<string, any>;
 export type PastedImage = { mediaType: string; data: string; thumb: string };
 
 /** What a spoken command means, worked out on this computer. */
+/** One of the apps "Weather or WhatsApp?" offers. */
+export type AppOption = { name: string; appId: string | null; windowId: number | null };
+
 export type Intent =
   | { kind: "stopVoice" }
   | { kind: "pauseVoice" }
@@ -275,6 +278,7 @@ export type Intent =
   | { kind: "switchTo"; taskId: string; name: string }
   | { kind: "capture"; windowId: number; title: string; app: string }
   | { kind: "openApp"; name: string; appId: string | null; windowId: number | null; heardAs: string | null; confirm: boolean }
+  | { kind: "chooseApp"; heardAs: string; options: AppOption[] }
   | { kind: "openWhat" }
   | { kind: "quick"; text: string }
   | { kind: "prompt"; text: string }
@@ -319,7 +323,8 @@ export const api = {
   /** Hands-free: type out two stretches of speech together (a short one and the next). */
   listenJoin: (id: number, first: number, second: number) => invoke<string>("listen_join", { id, first, second }),
   /** Open a Start menu app, or bring an open window forward (Windows). */
-  openApp: (appId: string | null, windowId: number | null) => invoke<void>("open_app", { appId, windowId }),
+  /** `name` is kept for a while so a name that could be two apps offers this one first. */
+  openApp: (appId: string | null, windowId: number | null, name?: string) => invoke<void>("open_app", { appId, windowId, name: name ?? null }),
   setVoiceHotkey: () => invoke<void>("set_voice_hotkey"),
   /** Companion mode: the floating orb. */
   companionShow: () => invoke<void>("companion_show"),

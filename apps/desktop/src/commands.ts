@@ -9,11 +9,12 @@
 
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
-import { api, type Intent, type Task } from "./api";
+import { api, type AppOption, type Intent, type Task } from "./api";
 import { getState, selectTask } from "./state";
 import { parseReply } from "./session";
 import * as voice from "./voice";
 import { needModel } from "./voiceModels";
+import { soundKey } from "./wake";
 
 // ---- Attaching a window to the message box (used by the "capture" command) ----
 
@@ -263,6 +264,20 @@ export async function run(text: string, opts: { speak?: boolean; companion?: boo
       if (ask.intent.heardAs) void api.rememberHeardApp(ask.intent.heardAs, ask.intent.name).catch(() => {});
       return act({ ...ask.intent, confirm: false }, text, current, "grammar", 1, "", opts.speak ?? false, opts);
     }
+    if (ask.kind === "choose") {
+      const pick = picked(said, ask.intent.options);
+      if (pick) {
+        opts.log?.(`picked ${pick.name} for "${ask.intent.heardAs}"`);
+        void api.rememberHeardApp(ask.intent.heardAs, pick.name).catch(() => {});
+        const open: Intent = { kind: "openApp", ...pick, heardAs: null, confirm: false };
+        return act(open, text, current, "grammar", 1, "", opts.speak ?? false, opts);
+      }
+      if (!NO.test(said) && said.split(/\s+/).length <= 3) {
+        // "Yes", or a word that names neither: ask again rather than send it on.
+        opts.log?.(`"${said}" didn't pick one; asking again`);
+        return act(ask.intent, text, current, "grammar", 1, "", opts.speak ?? false, opts);
+      }
+    }
     if (NO.test(said)) {
       opts.log?.("no to the question");
       if (opts.companion) void voice.play(`ask:${Date.now()}`, "OK.");
@@ -283,7 +298,10 @@ export async function run(text: string, opts: { speak?: boolean; companion?: boo
 
 /** How long a question waits for its answer. */
 export const ASK_MS = 10000;
-type Ask = { kind: "confirm"; intent: Extract<Intent, { kind: "openApp" }>; until: number } | { kind: "what"; until: number };
+type Ask =
+  | { kind: "confirm"; intent: Extract<Intent, { kind: "openApp" }>; until: number }
+  | { kind: "choose"; intent: Extract<Intent, { kind: "chooseApp" }>; until: number }
+  | { kind: "what"; until: number };
 let asked: Ask | null = null;
 /** Whether "Open WhatsApp?" or "Open what?" is waiting for an answer. */
 export const waitingAnswer = () => asked !== null && Date.now() < asked.until;
@@ -296,6 +314,30 @@ const plain = (text: string) =>
     .replace(/[^a-z0-9' ]+/g, " ")
     .replace(/^\s*(hey|ok|okay)?\s*(claude|code|cod)?\s+/, "")
     .trim();
+
+const ORDINALS = [/\b(first|1st)\b/, /\b(second|2nd)\b/, /\b(third|3rd)\b/];
+
+/** Which app an answer to "Weather or WhatsApp?" names: by its name, the
+ *  start of it or how it sounds, or "the first one". Null if it's not clear. */
+export function picked(said: string, options: AppOption[]): AppOption | null {
+  const words = said.split(/\s+/).filter(Boolean);
+  const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const hits = options.filter((o) => {
+    const name = squash(o.name);
+    const first = o.name.toLowerCase().split(/\s+/)[0];
+    if (squash(said).includes(name)) return true;
+    return words.some((w) => {
+      const sq = squash(w);
+      if (sq.length >= 3 && name.startsWith(sq)) return true;
+      const a = soundKey(w);
+      return a.length >= 2 && a === soundKey(first);
+    });
+  });
+  if (hits.length === 1) return hits[0];
+  if (hits.length > 1) return null;
+  const n = ORDINALS.findIndex((re) => re.test(said));
+  return n >= 0 && n < options.length ? options[n] : null;
+}
 
 /** Read a session's reply aloud, and say so out loud when it stops for your
  *  OK instead (the companion has no screen to show it on). */
@@ -361,7 +403,7 @@ async function act(intent: Intent, heard: string, current: string | null, tier: 
         return settle({ phase: "done", text: `${q}${heardAs} Say yes or no.` }, ASK_MS);
       }
       try {
-        await api.openApp(intent.appId, intent.windowId);
+        await api.openApp(intent.appId, intent.windowId, intent.name);
       } catch (e) {
         return settle({ phase: "error", text: `${intent.name} didn't open: ${String(e)}` }, 6000);
       }
@@ -388,6 +430,14 @@ async function act(intent: Intent, heard: string, current: string | null, tier: 
       await api.send(target, intent.text);
       if (speak || getState().settings?.voice.speakReplies) followAloud(task, opts);
       return settle({ phase: "done", text: `Sent: "${intent.text}"` }, 3000);
+    }
+    case "chooseApp": {
+      // Could be either: ask which, and open none until told.
+      asked = { kind: "choose", intent, until: Date.now() + ASK_MS };
+      const names = intent.options.map((o) => o.name);
+      const q = `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}?`;
+      if (opts.companion) void voice.play(`ask:${Date.now()}`, q);
+      return settle({ phase: "done", text: `${q} I heard "${intent.heardAs}". Say the one you meant, or no.` }, ASK_MS);
     }
     case "openWhat":
       asked = { kind: "what", until: Date.now() + ASK_MS };

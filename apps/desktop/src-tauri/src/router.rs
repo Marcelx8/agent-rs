@@ -68,6 +68,13 @@ pub enum Intent {
         /// Only a guess: ask "Open WhatsApp?" first, and open on a yes.
         confirm: bool,
     },
+    /// A name that could be more than one app ("water": Weather or
+    /// WhatsApp): ask which, best first, and open none until told.
+    #[serde(rename_all = "camelCase")]
+    ChooseApp {
+        heard_as: String,
+        options: Vec<AppOption>,
+    },
     /// "Open" with nothing after it: ask "Open what?" and listen for the name.
     OpenWhat,
     /// A short question for the quick (Haiku) session.
@@ -82,6 +89,15 @@ pub enum Intent {
     Unclear {
         reason: String,
     },
+}
+
+/// One of the apps a "Which one?" question offers.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppOption {
+    pub name: String,
+    pub app_id: Option<String>,
+    pub window_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -120,12 +136,14 @@ pub async fn route_command(
     } else {
         Vec::new()
     };
+    let recent = crate::apps::recently_opened();
     {
         let live = Live {
             tasks: &tasks,
             windows: &windows,
             apps: &apps,
             heard: &heard,
+            recent: &recent,
             current: current.as_deref(),
         };
         if let Some(r) = grammar(&text, &live) {
@@ -154,6 +172,7 @@ pub async fn route_command(
             windows: &windows,
             apps: &apps,
             heard: &heard,
+            recent: &recent,
             current: current.as_deref(),
         };
         if let Some(r) = local_model(&url, &text, &live).await {
@@ -216,6 +235,8 @@ struct Live<'a> {
     apps: &'a [StartApp],
     /// Names Whisper heard for apps before, and the app each one was.
     heard: &'a BTreeMap<String, String>,
+    /// Apps opened by voice lately, oldest first, once per opening.
+    recent: &'a [String],
     current: Option<&'a str>,
 }
 
@@ -612,6 +633,115 @@ fn find_app(name: &str, live: &Live) -> Result<Intent, Option<String>> {
     })
 }
 
+/// How close a name's words must be to open it without asking: "whatsup"
+/// for WhatsApp (0.88) opens, "water" for Weather (0.71) asks.
+const WORD_SURE: f32 = 0.85;
+
+/// How closely each spoken word matches a word of the label, letter by
+/// letter, for the worst-matched word: 1.0 when every word is in the label
+/// (or starts one), less for a word that's only near one. 0-1.
+fn word_fit(said: &str, label: &str) -> f32 {
+    let label = normalize(label);
+    if label == said || label.contains(said) {
+        return 1.0;
+    }
+    let squash = |s: &str| -> String { s.chars().filter(|c| c.is_alphanumeric()).collect() };
+    let whole = squash(&label);
+    said.split_whitespace()
+        .map(|w| {
+            let w = squash(w);
+            label
+                .split_whitespace()
+                .map(squash)
+                .chain(std::iter::once(whole.clone()))
+                .map(|l| {
+                    if l == w || (w.len() >= 3 && l.starts_with(&w)) {
+                        1.0
+                    } else {
+                        let longest = w.chars().count().max(l.chars().count()).max(1);
+                        1.0 - edit_distance(&w, &l) as f32 / longest as f32
+                    }
+                })
+                .fold(0.0, f32::max)
+        })
+        .fold(1.0, f32::min)
+}
+
+fn option_of(intent: &Intent) -> Option<AppOption> {
+    match intent {
+        Intent::OpenApp {
+            name,
+            app_id,
+            window_id,
+            ..
+        } => Some(AppOption {
+            name: name.clone(),
+            app_id: app_id.clone(),
+            window_id: *window_id,
+        }),
+        _ => None,
+    }
+}
+
+/// An app found for a spoken name, before it's opened: open it when the
+/// words fit; ask "Weather or WhatsApp?" when the name is only near a word
+/// and also sounds like another app; ask "Open Weather?" when it's only near.
+/// Apps opened by voice lately come first.
+fn settle_open(intent: Intent, said: &str, live: &Live) -> Routed {
+    let Some(first) = option_of(&intent) else {
+        return routed(intent, "grammar", 0.85);
+    };
+    let fit = word_fit(said, &first.name);
+    if fit >= 1.0 {
+        return routed(intent, "grammar", 0.85);
+    }
+    let same = |a: &str, b: &str| normalize(a) == normalize(b);
+    let mut options = vec![first];
+    for (a, _) in near_apps(said, live) {
+        if options.iter().any(|o| same(&o.name, &a.name)) {
+            continue;
+        }
+        if let Some(o) = find_app(&a.name, live).ok().as_ref().and_then(option_of) {
+            if !options.iter().any(|x| same(&x.name, &o.name)) {
+                options.push(o);
+            }
+        }
+    }
+    let opened = |name: &str| live.recent.iter().filter(|r| same(r, name)).count();
+    options.sort_by_key(|o| std::cmp::Reverse(opened(&o.name)));
+    options.truncate(3);
+    if options.len() > 1 {
+        return routed(
+            Intent::ChooseApp {
+                heard_as: said.to_string(),
+                options,
+            },
+            "grammar",
+            0.6,
+        );
+    }
+    match intent {
+        Intent::OpenApp {
+            name,
+            app_id,
+            window_id,
+            heard_as: None,
+            ..
+        } if fit < WORD_SURE => routed(
+            Intent::OpenApp {
+                name,
+                app_id,
+                window_id,
+                heard_as: Some(said.to_string()),
+                confirm: true,
+            },
+            "grammar",
+            0.6,
+        ),
+        other => routed(other, "grammar", 0.85),
+    }
+}
+
 /// The app a name was heard as before ("water" -> WhatsApp), if the user said
 /// yes to it once.
 fn learnt_app(name: &str, live: &Live) -> Option<Intent> {
@@ -759,7 +889,7 @@ fn grammar(text: &str, live: &Live) -> Option<Routed> {
             let mut closest = None;
             for t in &ask.tries {
                 match find_app(t, live) {
-                    Ok(intent) => return Some(routed(intent, "grammar", 0.85)),
+                    Ok(intent) => return Some(settle_open(intent, t, live)),
                     Err(c) => closest = closest.or(c),
                 }
             }
@@ -1135,6 +1265,7 @@ mod tests {
             windows: &windows,
             apps: &apps,
             heard: &heard,
+            recent: &[],
             current,
         };
         grammar(text, &live)
@@ -1277,6 +1408,106 @@ mod tests {
         assert_eq!(route("open notes in VS Code", None), None);
         assert_eq!(route("open notes for the meeting tomorrow", None), None);
         assert_eq!(route("open my holiday photos folder", None), None);
+    }
+
+    /// "Hey Claude, open water." with Weather installed: Weather is only near
+    /// the word, and WhatsApp sounds like it, so ask which.
+    fn with_weather(text: &str, heard: &[(&str, &str)], recent: &[&str]) -> Option<Intent> {
+        let apps = vec![
+            StartApp {
+                name: "WhatsApp".into(),
+                app_id: "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App".into(),
+            },
+            StartApp {
+                name: "Weather".into(),
+                app_id: "Microsoft.BingWeather_8wekyb3d8bbwe!App".into(),
+            },
+            StartApp {
+                name: "Spotify".into(),
+                app_id: "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify".into(),
+            },
+        ];
+        let heard: BTreeMap<String, String> = heard
+            .iter()
+            .map(|(h, a)| (h.to_string(), a.to_string()))
+            .collect();
+        let recent: Vec<String> = recent.iter().map(|r| r.to_string()).collect();
+        let live = Live {
+            tasks: &[],
+            windows: &[],
+            apps: &apps,
+            heard: &heard,
+            recent: &recent,
+            current: None,
+        };
+        grammar(text, &live).map(|r| r.intent)
+    }
+
+    fn choices(intent: Option<Intent>) -> Vec<String> {
+        match intent {
+            Some(Intent::ChooseApp { heard_as, options }) => {
+                assert_eq!(heard_as, "water");
+                options.into_iter().map(|o| o.name).collect()
+            }
+            other => panic!("expected a question, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_name_near_two_apps_asks_which() {
+        assert_eq!(
+            choices(with_weather("Hey Claude, open water.", &[], &[])),
+            ["Weather", "WhatsApp"]
+        );
+        // The app you've been opening by voice comes first.
+        assert_eq!(
+            choices(with_weather(
+                "Hey Claude, open water.",
+                &[],
+                &["WhatsApp", "WhatsApp", "WhatsApp"]
+            )),
+            ["WhatsApp", "Weather"]
+        );
+        // A name you taught (or said yes to) opens straight away.
+        assert!(matches!(
+            with_weather("open water", &[("water", "WhatsApp")], &[]),
+            Some(Intent::OpenApp { confirm: false, ref name, .. }) if name == "WhatsApp"
+        ));
+        // The right word opens without a question.
+        assert!(matches!(
+            with_weather("open weather", &[], &[]),
+            Some(Intent::OpenApp { confirm: false, heard_as: None, ref name, .. }) if name == "Weather"
+        ));
+        assert!(matches!(
+            with_weather("open whatsapp", &[], &["Weather"]),
+            Some(Intent::OpenApp { confirm: false, ref name, .. }) if name == "WhatsApp"
+        ));
+        // Only near one word, and like nothing else: ask about that one.
+        let spatofy = with_weather("open spatofy", &[], &[]);
+        assert!(
+            matches!(&spatofy, Some(Intent::OpenApp { confirm: true, name, heard_as: Some(h), .. })
+                if name == "Spotify" && h == "spatofy"),
+            "{spatofy:?}"
+        );
+        // One letter out on a long name still opens.
+        assert!(matches!(
+            with_weather("open wether", &[], &[]),
+            Some(Intent::OpenApp { confirm: false, ref name, .. }) if name == "Weather"
+        ));
+        assert!(matches!(
+            with_weather("open spottify", &[], &[]),
+            Some(Intent::OpenApp { confirm: false, ref name, .. }) if name == "Spotify"
+        ));
+    }
+
+    #[test]
+    fn word_fit_is_letter_by_letter() {
+        assert_eq!(word_fit("weather", "Weather"), 1.0);
+        assert_eq!(word_fit("whats", "WhatsApp"), 1.0);
+        assert!(word_fit("water", "Weather") < WORD_SURE);
+        // Two letters out of eight: asked once, then learnt on the yes.
+        assert!(word_fit("whatsup", "WhatsApp") < WORD_SURE);
+        assert!(word_fit("spottify", "Spotify") >= WORD_SURE);
     }
 
     #[test]
