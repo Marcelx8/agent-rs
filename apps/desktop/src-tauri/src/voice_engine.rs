@@ -136,8 +136,7 @@ pub const WHISPER_TURBO: Model = Model {
 
 /// The wake-word spotter's model (sherpa-onnx's 3.3 MB English keyword
 /// spotter). It listens for the wake phrase in the sound itself, so waking
-/// doesn't depend on how Whisper types it. Its fingerprint is filled in once
-/// the archive has been hashed; until then it isn't offered.
+/// doesn't depend on how Whisper types it.
 pub const KWS_EN: Model = Model {
     id: "kws-gigaspeech",
     title: "Wake-word spotter",
@@ -157,9 +156,9 @@ pub const KWS_EN: Model = Model {
     ],
 };
 
-/// The spotter archive's fingerprint and size: empty until it's been hashed.
-const KWS_SHA256: &str = "";
-const KWS_BYTES: u64 = 0;
+/// The spotter archive's fingerprint and size (SHA-256 of the release file).
+const KWS_SHA256: &str = "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a";
+const KWS_BYTES: u64 = 17_626_723;
 
 /// The int8 Kokoro that builds before Dec 15 downloaded. Still a working
 /// voice, so it's used until the full model is downloaded, not thrown away.
