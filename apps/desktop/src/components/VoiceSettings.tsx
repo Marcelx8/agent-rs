@@ -104,6 +104,9 @@ export function VoiceSection({ voice, onChange }: { voice: VoiceSettings; onChan
             <ModelRow key={m.id} m={m} whisperId={whisperId} onRemove={() => removeModel(m.id)} />
           ))}
           {!status && <p className="text-[12px] text-muted">Checking what's downloaded…</p>}
+          {status?.folder && (
+            <p className="text-[12px] text-muted break-all">Kept in {status.folder}, which every build of agent-rs uses, so a new build doesn't download them again.</p>
+          )}
         </div>
       ) : (
         <>
@@ -251,6 +254,7 @@ function ModelRow({ m, whisperId, onRemove }: { m: ModelState; whisperId: string
             </span>
           </div>
         )}
+        {m.note && !going && p?.phase !== "ready" && <p className="mt-0.5 text-[12px] text-muted">{m.note}</p>}
         {p?.phase === "error" && <p className="mt-1 text-[12px] text-err">The download failed: {p.error}</p>}
       </div>
       <div className="flex items-center gap-1.5">
@@ -261,6 +265,12 @@ function ModelRow({ m, whisperId, onRemove }: { m: ModelState; whisperId: string
           </Button>
         ) : installed ? (
           <>
+            {m.outdated && p?.phase !== "ready" && (
+              <Button small onClick={() => download(m.id)} title="Replaces the older model once the download finishes">
+                <Download />
+                Get full model
+              </Button>
+            )}
             <span className="inline-flex items-center gap-1 text-[12px] text-run" title={m.loaded ? "In memory now. Let go after 15 minutes without use." : "Downloaded. Loads the first time you use it."}>
               {m.loaded ? <Zap className="size-3.5" /> : <Check className="size-3.5" />}
               {m.loaded ? "Loaded" : "Ready"}

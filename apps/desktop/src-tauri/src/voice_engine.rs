@@ -85,6 +85,10 @@ pub const SILERO: Model = Model {
     skip: &[],
 };
 
+/// The int8 Kokoro that builds before Dec 15 downloaded. Still a working
+/// voice, so it's used until the full model is downloaded, not thrown away.
+const KOKORO_INT8_SHA256: &str = "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653";
+
 pub const MODELS: [&Model; 4] = [&KOKORO, &WHISPER_EN, &WHISPER_MULTI, &SILERO];
 
 pub fn model(id: &str) -> Option<&'static Model> {
@@ -251,11 +255,69 @@ impl Engine {
         self.dir.join(m.id)
     }
 
-    pub fn installed(&self, m: &Model) -> bool {
-        // `.complete` holds the fingerprint of what was unpacked, so a model
-        // that has since moved to a different download counts as missing.
+    /// The fingerprint `.complete` holds: what was unpacked into the folder.
+    fn fingerprint(&self, m: &Model) -> Option<String> {
         fs::read_to_string(self.model_dir(m).join(".complete"))
-            .is_ok_and(|sum| sum.trim() == m.sha256)
+            .ok()
+            .map(|s| s.trim().to_string())
+    }
+
+    /// Ready to use: the current download, or the older int8 Kokoro, which
+    /// still works and is kept until the full model replaces it.
+    pub fn installed(&self, m: &Model) -> bool {
+        match self.fingerprint(m) {
+            Some(sum) if sum == m.sha256 => true,
+            Some(sum) => {
+                m.id == KOKORO.id
+                    && sum == KOKORO_INT8_SHA256
+                    && self.model_dir(m).join("model.int8.onnx").exists()
+            }
+            None => false,
+        }
+    }
+
+    /// Installed, but an older download than the current one.
+    pub fn outdated(&self, m: &Model) -> bool {
+        self.installed(m) && self.fingerprint(m).as_deref() != Some(m.sha256)
+    }
+
+    /// What Settings says under a model: why it needs a download, or that a
+    /// better one is waiting. None when there's nothing to say.
+    pub fn note(&self, m: &Model) -> Option<String> {
+        let dir = self.model_dir(m);
+        if self.outdated(m) {
+            return Some("You have the older, smaller Kokoro, which can sound gritty. It keeps working; download the full model for clearer voices.".into());
+        }
+        if self.installed(m) || self.downloading(m) {
+            return None;
+        }
+        if self.dir.join(format!("{}.unpacking", m.id)).exists()
+            || self.dir.join(format!("{}.tar.bz2.part", m.id)).exists()
+        {
+            return Some("An earlier download didn't finish.".into());
+        }
+        match self.fingerprint(m) {
+            Some(_) => Some("A different version is in its folder, so this one is needed.".into()),
+            None if dir.exists() => {
+                Some("Its folder is here but incomplete, so it needs downloading again.".into())
+            }
+            None => None,
+        }
+    }
+
+    /// Where the models live, for Settings.
+    pub fn folder(&self) -> &Path {
+        &self.dir
+    }
+
+    /// The Kokoro model file in the folder: the full one, or the older int8.
+    fn kokoro_file(dir: &Path) -> PathBuf {
+        let full = dir.join("model.onnx");
+        if full.exists() {
+            full
+        } else {
+            dir.join("model.int8.onnx")
+        }
     }
 
     pub fn downloading(&self, m: &Model) -> bool {
@@ -314,8 +376,9 @@ impl Engine {
         let dir = self.model_dir(&KOKORO);
         // sherpa-onnx ends the whole process on a missing file, so check first.
         let data = dir.join("espeak-ng-data");
+        let model_file = Self::kokoro_file(&dir);
         for f in [
-            dir.join("model.onnx"),
+            model_file.clone(),
             dir.join("voices.bin"),
             dir.join("tokens.txt"),
             dir.join("lexicon-us-en.txt"),
@@ -352,7 +415,7 @@ impl Engine {
         };
         let s = |p: PathBuf| p.to_string_lossy().into_owned();
         let tts = KokoroTts::new(KokoroTtsConfig {
-            model: s(dir.join("model.onnx")),
+            model: s(model_file),
             voices: s(voices),
             tokens: s(dir.join("tokens.txt")),
             data_dir: s(data),
@@ -669,6 +732,10 @@ impl Engine {
             return Err(e);
         }
         fs::write(staging.join(".complete"), m.sha256).map_err(|e| e.to_string())?;
+        // Windows won't delete files a loaded model still has open.
+        if m.id == KOKORO.id {
+            *self.kokoro.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
         let _ = fs::remove_dir_all(&target);
         fs::rename(&staging, &target).map_err(|e| e.to_string())?;
         Ok(())
@@ -944,6 +1011,33 @@ fn pieces(samples: &[f32], rate: usize) -> Vec<&[f32]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn older_kokoro_keeps_working_and_offers_the_full_one() {
+        let root = std::env::temp_dir().join(format!("agentrs-models-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let e = Engine::new(root.clone());
+        assert!(!e.installed(&KOKORO) && e.note(&KOKORO).is_none());
+        let dir = root.join("kokoro");
+        fs::create_dir_all(&dir).unwrap();
+        assert!(e.note(&KOKORO).unwrap().contains("incomplete"));
+        fs::write(dir.join(".complete"), KOKORO_INT8_SHA256).unwrap();
+        // The int8 fingerprint alone isn't enough: its model file must be there.
+        assert!(!e.installed(&KOKORO));
+        fs::write(dir.join("model.int8.onnx"), b"x").unwrap();
+        assert!(e.installed(&KOKORO) && e.outdated(&KOKORO));
+        assert_eq!(Engine::kokoro_file(&dir), dir.join("model.int8.onnx"));
+        assert!(e.note(&KOKORO).unwrap().contains("older"));
+        fs::write(dir.join(".complete"), KOKORO.sha256).unwrap();
+        fs::write(dir.join("model.onnx"), b"x").unwrap();
+        assert!(e.installed(&KOKORO) && !e.outdated(&KOKORO) && e.note(&KOKORO).is_none());
+        assert_eq!(Engine::kokoro_file(&dir), dir.join("model.onnx"));
+        // Another model's old fingerprint doesn't count.
+        fs::create_dir_all(root.join("whisper-base.en")).unwrap();
+        fs::write(root.join("whisper-base.en/.complete"), KOKORO_INT8_SHA256).unwrap();
+        assert!(!e.installed(&WHISPER_EN));
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn archive_paths_stay_inside_the_model_folder() {

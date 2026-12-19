@@ -266,7 +266,7 @@ pub struct VoiceSettings {
     pub whisper_language: String,
     /// Voice commands: hold the hotkey anywhere, speak, let go.
     pub commands: bool,
-    /// The push-to-talk key, as Tauri writes shortcuts ("Ctrl+Alt+Space").
+    /// The push-to-talk key, as Tauri writes shortcuts ("Ctrl+Alt+V").
     pub hotkey: String,
     /// Clean background noise out of the mic before anything listens to it.
     pub denoise: bool,
@@ -279,6 +279,10 @@ pub struct VoiceSettings {
     /// The model quick questions go to ("haiku").
     pub quick_model: String,
 }
+
+/// The push-to-talk key out of the box. Ctrl+Alt+Space was the first
+/// default, but the Claude desktop app holds it on Windows.
+pub const DEFAULT_HOTKEY: &str = "Ctrl+Alt+V";
 
 impl Default for VoiceSettings {
     fn default() -> Self {
@@ -295,7 +299,7 @@ impl Default for VoiceSettings {
             whisper_url: "http://127.0.0.1:8081".into(),
             whisper_language: "en".into(),
             commands: true,
-            hotkey: "Ctrl+Alt+Space".into(),
+            hotkey: DEFAULT_HOTKEY.into(),
             denoise: true,
             vad_threshold: 0.6,
             min_speech_ms: 300,
@@ -373,6 +377,11 @@ impl Settings {
         }
         self.paths = ClaudePaths::default();
         self.default_model = None;
+        // The first default key clashed with the Claude app; a key picked
+        // on purpose stays.
+        if self.voice.hotkey == "Ctrl+Alt+Space" {
+            self.voice.hotkey = DEFAULT_HOTKEY.into();
+        }
         self
     }
 
@@ -946,6 +955,23 @@ mod tests {
         n.agent = Agent::Codex;
         let t = s.create(n).unwrap();
         assert_eq!((t.agent, t.mode), (Agent::Codex, Mode::Terminal));
+    }
+
+    #[test]
+    fn clashing_first_hotkey_moves_to_the_new_default() {
+        for (saved, now) in [
+            ("Ctrl+Alt+Space", DEFAULT_HOTKEY),
+            ("Ctrl+Shift+F9", "Ctrl+Shift+F9"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(
+                dir.path().join("settings.json"),
+                format!(r#"{{"voice":{{"hotkey":"{saved}"}}}}"#),
+            )
+            .unwrap();
+            let s = Store::open(dir.path()).unwrap();
+            assert_eq!(s.settings().voice.hotkey, now);
+        }
     }
 
     #[test]

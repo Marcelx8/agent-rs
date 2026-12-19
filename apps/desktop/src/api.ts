@@ -188,6 +188,10 @@ export interface ModelState {
   downloading: boolean;
   loaded: boolean;
   inUse: boolean;
+  /** Installed, but a newer download is available. */
+  outdated: boolean;
+  /** Why it needs a download, or that a better one is waiting. */
+  note: string | null;
 }
 
 export interface VoiceStatus {
@@ -196,6 +200,8 @@ export interface VoiceStatus {
   voices: string[];
   whisper: ServerState;
   models: ModelState[];
+  /** Where the models are kept, the same for every build. */
+  folder: string;
 }
 
 export interface VoiceDownload {

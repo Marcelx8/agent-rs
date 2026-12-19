@@ -264,6 +264,8 @@ Asked for on 2026-12-13: a Rust app that runs several Claude Code tasks side by 
   - Speed: `voice.follow` reads the reply sentence by sentence while it streams (cut at sentence ends outside code fences); "Quick questions" session on `voice.quickModel` (Haiku), warmed at start; warm sessions as before.
   - Not built: desktop control (a UI Automation "hands" tool with an approval gate). Next, if this round holds up.
 - Next: Marcel's Windows run of capture, OCR, the hotkey and listening with noise.
+- Dec 19 follow-up: Ctrl+Alt+Space clashed with the Claude desktop app on Windows. Default is now **Ctrl+Alt+V** (saved Ctrl+Alt+Space moves over in `Settings::migrate`; a picked key stays). A key another app holds now shows at start-up in the command pill with a Change key button, and in Settings on save, in plain words.
+- Dec 19 follow-up: Kokoro asked to download again after his local build. The models folder was already per user and the same for every build (`app_local_data_dir()/voice-models`, identifier unchanged); the likely cause is an int8 Kokoro from before 516476c, whose fingerprint no longer matched, so `installed()` said missing. Now the int8 install counts as installed (it loads `model.int8.onnx`), Settings marks it outdated with **Get full model**, the loaded voice is let go before the folder is swapped (Windows locks open files), and each model row says why it needs a download. Settings shows the folder.
 - **Metric:** Marcel runs his daily agent work from it instead of Warp for a week.
 
 ## Testing

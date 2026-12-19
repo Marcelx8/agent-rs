@@ -69,6 +69,8 @@ pub struct VoiceStatus {
     pub whisper: ServerState,
     /// The built-in models, downloaded or not.
     pub models: Vec<ModelState>,
+    /// The folder they're kept in, the same for every build.
+    pub folder: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -83,6 +85,10 @@ pub struct ModelState {
     pub loaded: bool,
     /// The one the current settings use.
     pub in_use: bool,
+    /// Installed, but a newer download is available.
+    pub outdated: bool,
+    /// Why it needs a download, or that a better one is waiting.
+    pub note: Option<String>,
 }
 
 async fn kokoro_state(url: &str) -> (ServerState, Vec<String>) {
@@ -188,8 +194,11 @@ pub async fn voice_status(
                 engine.whisper_loaded(m)
             },
             in_use: m.id == voice_engine::KOKORO.id || m.id == whisper_model.id,
+            outdated: engine.outdated(m),
+            note: engine.note(m),
         })
         .collect();
+    let folder = engine.folder().display().to_string();
     if builtin(&v) {
         let state = |m: &voice_engine::Model| ServerState {
             running: engine.installed(m),
@@ -202,6 +211,7 @@ pub async fn voice_status(
             voices: voice_engine::english_voices(),
             whisper: state(whisper_model),
             models,
+            folder,
         });
     }
     let ((kokoro, voices), whisper) =
@@ -212,6 +222,7 @@ pub async fn voice_status(
         voices,
         whisper,
         models,
+        folder,
     })
 }
 
@@ -219,7 +230,7 @@ pub async fn voice_status(
 #[tauri::command]
 pub fn voice_download(app: AppHandle, engine: EngineState<'_>, id: String) -> Result<(), String> {
     let m = voice_engine::model(&id).ok_or("There's no such voice model.")?;
-    if engine.installed(m) || engine.downloading(m) {
+    if (engine.installed(m) && !engine.outdated(m)) || engine.downloading(m) {
         return Ok(());
     }
     let engine = engine.inner().clone();

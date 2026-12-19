@@ -5,7 +5,7 @@ import { isWindows } from "../platform";
 import { Field, inputClass, Toggle } from "./ui";
 import { Slider } from "./VoiceSettings";
 
-/** "Ctrl+Alt+Space" from a key press, in the form the hotkey wants. */
+/** "Ctrl+Alt+V" from a key press, in the form the hotkey wants. */
 function accelerator(e: KeyboardEvent): string | null {
   const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Super"].filter(Boolean) as string[];
   const c = e.code;
@@ -42,7 +42,7 @@ export function CommandsSection({
       />
       {voice.commands && (
         <>
-          <Field label="Key to hold" hint={keyError ? <span className="text-err">{keyError}</span> : "Click the box, then press the keys together."}>
+          <Field label="Key to hold" hint={keyError ? <span className="text-err">{keyError}</span> : "Click the box, then press the keys together. The key out of the box is Ctrl+Alt+V. If another app already uses a key, agent-rs says so when you save."}>
             <input
               className={`${inputClass} max-w-[220px]`}
               value={voice.hotkey}

@@ -227,7 +227,7 @@ export default function App() {
           </div>
         </main>
       )}
-      <CommandPill />
+      <CommandPill onSettings={() => setDialog("settings")} />
       {dialog === "new" && <NewTask onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} />}
       <Suspense fallback={null}>
         {dialog === "settings" && <SettingsDialog onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} />}

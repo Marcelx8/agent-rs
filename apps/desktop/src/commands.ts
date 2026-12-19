@@ -44,6 +44,8 @@ export interface Pill {
   need: string | null;
   /** Open this task when the pill is clicked. */
   open: string | null;
+  /** Offer a way into Settings (the key couldn't be set). */
+  settings?: boolean;
 }
 
 let pill: Pill = { phase: "idle", text: "", level: 0, speech: false, need: null, open: null };
@@ -56,11 +58,11 @@ let hideTimer = 0;
 function settle(p: Partial<Pill>, ms = 3500) {
   setPill(p);
   window.clearTimeout(hideTimer);
-  hideTimer = window.setTimeout(() => setPill({ phase: "idle", text: "", need: null, open: null }), ms);
+  hideTimer = window.setTimeout(() => setPill({ phase: "idle", text: "", need: null, open: null, settings: false }), ms);
 }
 export function dismissPill() {
   window.clearTimeout(hideTimer);
-  setPill({ phase: "idle", text: "", need: null, open: null });
+  setPill({ phase: "idle", text: "", need: null, open: null, settings: false });
 }
 
 export function usePill(): Pill {
@@ -333,6 +335,10 @@ export function startVoiceCommands() {
       void stopListening();
     }
   });
+  // Set the key now the page is listening, so a key another app holds shows up here.
+  if (getState().settings?.voice.commands) {
+    api.setVoiceHotkey().catch((e) => settle({ phase: "error", text: String(e), settings: true }, 20000));
+  }
   // The quick session starts warm, ready for the first quick question.
   setTimeout(warmQuick, 4000);
 }

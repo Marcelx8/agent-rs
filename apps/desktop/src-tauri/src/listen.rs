@@ -278,8 +278,24 @@ pub fn register_hotkey(app: &AppHandle) -> Result<(), String> {
     if !v.commands || v.hotkey.trim().is_empty() {
         return Ok(());
     }
-    gs.register(v.hotkey.trim())
-        .map_err(|e| format!("The voice command key {} couldn't be set: {e}", v.hotkey))
+    let key = v.hotkey.trim();
+    gs.register(key)
+        .map_err(|e| hotkey_problem(key, &e.to_string()))
+}
+
+/// Why a key couldn't be set, in words. Windows refuses a key another app
+/// already holds, which is by far the usual reason.
+fn hotkey_problem(key: &str, err: &str) -> String {
+    let e = err.to_ascii_lowercase();
+    if e.contains("parse")
+        || e.contains("unrecognized")
+        || e.contains("invalid")
+        || e.contains("unsupported")
+    {
+        format!("{key} isn't a key combination agent-rs can use. Pick another in Settings > Voice commands.")
+    } else {
+        format!("Another app is already using {key}, so holding it won't start voice commands. Pick another key in Settings > Voice commands, or free it in the other app.")
+    }
 }
 
 /// The plugin, with its handler: the key going down and up reaches the page.
@@ -302,6 +318,17 @@ pub fn set_voice_hotkey(app: AppHandle) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::resample;
+
+    #[test]
+    fn hotkey_problems_read_plainly() {
+        assert!(
+            super::hotkey_problem("Ctrl+Alt+V", "FailedToRegister(\"x\")")
+                .starts_with("Another app")
+        );
+        assert!(
+            super::hotkey_problem("Ctrl+Q+Q", "HotKeyParseError(\"x\")").contains("isn't a key")
+        );
+    }
 
     #[test]
     fn resample_steps_down_and_up() {

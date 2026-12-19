@@ -218,6 +218,8 @@ Each needs a one-time download the first time you use it. Press **Download** in 
 
 - The downloads come from the sherpa-onnx releases on GitHub and are checked against a fingerprint built into agent-rs before they're used, so a changed or broken file is thrown away.
 - They're kept in `%LOCALAPPDATA%\dev.marcel.agent-rs\voice-models` (on a Mac, `~/Library/Application Support/dev.marcel.agent-rs/voice-models`). The bin icon next to a model deletes it.
+- Every build of agent-rs, dev or release, uses that same folder, so a new build doesn't download them again. **Settings > Voice** shows the folder, and under a model that needs downloading it says why (an unfinished download, an incomplete folder, or a different version).
+- Builds before Dec 15 downloaded a smaller int8 Kokoro (132 MB). It keeps working: **Settings > Voice** offers **Get full model** for the clearer full one, and replaces the old one only when that download finishes.
 - Nothing loads until you use it. Kokoro loads with the first sentence it reads (or when a turn starts, if **Read new replies aloud** is on), and Whisper loads while you're still speaking. A model you haven't used for 15 minutes is let go to free the memory. **Settings > Voice** shows **Loaded** while one is in memory.
 - Everything runs on the CPU. Nothing you say or have read leaves your computer.
 
@@ -279,7 +281,8 @@ Pictures cost tokens by their size: about width × height ÷ 750. Claude scales 
 
 Hold a key, say something, let go. It works from any app, not just agent-rs.
 
-- The key is **Ctrl+Alt+Space** unless you change it in **Settings > Voice commands** (click the box and press the keys together). The first time, agent-rs downloads the 1 MB speech detector.
+- The key is **Ctrl+Alt+V** unless you change it in **Settings > Voice commands** (click the box and press the keys together). The first time, agent-rs downloads the 1 MB speech detector.
+- If another app already holds the key (the Claude desktop app holds Ctrl+Alt+Space, the first default), agent-rs says so at start-up and when you save, with a button to pick another. Copies that still had Ctrl+Alt+Space move to Ctrl+Alt+V on their own; a key you picked yourself stays.
 - While you hold it, a bar at the top shows what it hears. The bars turn green only when it's sure it's hearing speech.
 - Pressing the key always stops anything being read aloud, so you can talk over a reply.
 

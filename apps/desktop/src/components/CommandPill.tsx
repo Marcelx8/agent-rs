@@ -8,14 +8,14 @@ import { ModelOffer } from "./ModelOffer";
  * the speech detector hears a voice), working it out, then what happened.
  * Sits near the top middle of the window, clear of the message box.
  */
-export function CommandPill() {
+export function CommandPill({ onSettings }: { onSettings: () => void }) {
   const p = usePill();
   if (p.phase === "idle") return null;
   const listening = p.phase === "listening";
   return (
     <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 pointer-events-none" role="status" aria-live="polite">
       <div
-        className={`pointer-events-auto flex items-center gap-2.5 max-w-[min(560px,90vw)] rounded-full border px-3.5 py-2 bg-panel shadow-[var(--c-shadow)] text-[13px] ${
+        className={`pointer-events-auto flex items-center gap-2.5 max-w-[min(560px,90vw)] ${p.settings ? "rounded-2xl" : "rounded-full"} border px-3.5 py-2 bg-panel shadow-[var(--c-shadow)] text-[13px] ${
           p.phase === "error" ? "border-err/50" : listening && p.speech ? "border-run/60" : "border-line"
         }`}
       >
@@ -46,6 +46,19 @@ export function CommandPill() {
               <button className="truncate hover:underline text-left" onClick={() => void selectTask(p.open!)}>
                 {p.text}
               </button>
+            ) : p.settings ? (
+              <>
+                <span className="text-err leading-snug">{p.text}</span>
+                <button
+                  className="shrink-0 rounded-full border border-line px-2.5 py-0.5 hover:bg-raised"
+                  onClick={() => {
+                    dismissPill();
+                    onSettings();
+                  }}
+                >
+                  Change key
+                </button>
+              </>
             ) : (
               <span className={`truncate ${p.phase === "error" ? "text-err" : ""}`}>{p.text}</span>
             )}
