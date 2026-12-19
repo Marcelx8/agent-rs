@@ -330,7 +330,11 @@ A small round agent that floats over every other app and listens without a key, 
 - Hover over the orb for the **pause** button, which closes the mic until you click it again.
 - Your push-to-talk key still works. In companion mode it wakes the orb instead of opening the bar at the top.
 - If the orb doesn't appear within 10 seconds, agent-rs closes it, comes back and says why. What happened is written to `companion.log` in `%LOCALAPPDATA%\dev.marcel.agent-rs\logs`: the mic's loudness every 15 seconds, when it hears speech, what Whisper typed out, whether the wake words were found, where the request went and what came back.
-- In companion mode, a question that isn't a command goes to the **Quick questions** session (Haiku), not to the session you had open, so the answer comes fast.
+- In companion mode, a question that isn't a command goes to the **Quick questions** session (Haiku), not to the session you had open, so the answer comes fast. Quick questions runs in its own empty folder (`quick` in the app's data folder) with no tools, so it answers in a sentence or three and never stops to ask for permission. Ask a coding session for anything that needs files or commands.
+- **"Open WhatsApp"** (or "launch", "start up") opens the app straight away from your Start menu, or brings its window forward if it's already open, without asking Claude. It also catches some mishearings ("open what's up"). If no app sounds close enough, the orb says so and names the closest one instead of sending it to Claude.
+- When a session it asked something stops to wait for your OK, the orb says "It needs your OK in ..." and shows it, with a link to open that session.
+- The Kokoro voice is loaded as soon as companion mode starts and kept loaded while it's on, so the first answer isn't slow.
+- If your mic is so loud that it clips, the orb tells you once. Clipped sound is what makes Whisper mishear most often: turn the mic's level down in Windows' **Sound settings > Input** until it stops. agent-rs also softens the loudest peaks and evens out each stretch of speech before Whisper hears it. Windows' own automatic gain is off in companion mode, because it kept turning quiet rooms up into noise.
 
 ### When it listens
 
@@ -339,7 +343,15 @@ Set this in **Settings > Companion**.
 - **Wake words** (the default): it only acts on what starts with your wake words, **Hey Claude** unless you change them. "Hey Claude, what's left on the API task?" After it answers, it stays awake for 8 seconds, so you can follow up without the wake words.
 - **Open mic**: it acts on anything you say that sounds like a request. Short noise like "thank you" or a cough is left alone.
 
-The wake words are found in what Whisper writes down, so there's no separate wake-word model to download. A name Whisper often mishears ("Hey Cloud") still counts.
+The wake words are found in what Whisper writes down, so there's no separate wake-word model to download. A name Whisper often mishears ("Hey Cloud") still counts, and so does a short clip that only sounds like it ("Take Lord", "Make good"): that wakes the orb up and it listens for your request.
+
+Wake words said on their own are the hardest part, because Whisper hears very little. To help:
+
+- Each stretch of speech includes the 0.3 seconds before it, so the start of "Hey" isn't cut off.
+- It waits for 0.9 seconds of quiet before it treats what you said as finished.
+- If a short clip did nothing and you speak again within a second and a half, the two are joined and Whisper hears them together.
+
+Whisper here can't be given a list of words to expect (the engine has no setting for it), so an app name or wake word it has never heard can still come out wrong. `companion.log` shows what it heard each time.
 
 ### While it's talking
 

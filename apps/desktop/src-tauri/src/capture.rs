@@ -68,6 +68,13 @@ pub async fn list_windows() -> Result<Vec<WindowInfo>, String> {
         .map_err(|e| e.to_string())?
 }
 
+/// Bring an open window to the front.
+pub async fn focus_window(id: i64) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || imp::focus(id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// One window as a picture, with its text and marks if asked for.
 #[tauri::command]
 pub async fn capture_window(id: i64, read_text: bool, marks: bool) -> Result<Capture, String> {
@@ -141,6 +148,9 @@ mod imp {
     pub fn list_windows() -> Result<Vec<WindowInfo>, String> {
         Err(ONLY.into())
     }
+    pub fn focus(_: i64) -> Result<(), String> {
+        Err(ONLY.into())
+    }
     pub fn capture(_: i64, _: bool, _: bool) -> Result<Capture, String> {
         Err(ONLY.into())
     }
@@ -177,9 +187,27 @@ mod imp {
     use windows::Win32::UI::Accessibility::*;
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
-        GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, GWL_EXSTYLE,
-        GW_OWNER, WS_EX_TOOLWINDOW,
+        GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
+        SetForegroundWindow, ShowWindow, GWL_EXSTYLE, GW_OWNER, SW_RESTORE, WS_EX_TOOLWINDOW,
     };
+
+    /// Bring a window to the front, restoring it if it's minimised.
+    pub fn focus(id: i64) -> Result<(), String> {
+        let h = HWND(id as isize as *mut _);
+        unsafe {
+            if !IsWindow(Some(h)).as_bool() {
+                return Err("That window has closed.".into());
+            }
+            if IsIconic(h).as_bool() {
+                let _ = ShowWindow(h, SW_RESTORE);
+            }
+            if SetForegroundWindow(h).as_bool() {
+                Ok(())
+            } else {
+                Err("Windows didn't let agent-rs bring that window to the front.".into())
+            }
+        }
+    }
 
     /// PW_RENDERFULLCONTENT: draw GPU and DirectComposition content too.
     const FULL_CONTENT: PRINT_WINDOW_FLAGS = PRINT_WINDOW_FLAGS(2);

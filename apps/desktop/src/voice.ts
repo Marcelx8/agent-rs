@@ -274,8 +274,13 @@ function replyText(e: LogEntry): string {
  * into audio while the next is still arriving. Code is skipped as in `play`.
  * Ends with the turn, or when anything else plays or `stop()` is called.
  */
-export async function follow(taskId: string) {
+/** How following a session's reply ended: it read something, the session
+ *  stopped to ask for your OK, nothing came, or another reading took over. */
+export type Followed = "spoke" | "waiting" | "nothing" | "replaced";
+
+export async function follow(taskId: string): Promise<Followed> {
   const mine = ++run;
+  let spoke = false;
   stopSource();
   ctx ??= new AudioContext();
   if (ctx.state === "suspended") await ctx.resume();
@@ -349,17 +354,23 @@ export async function follow(taskId: string) {
       }
       if (player.phase !== "playing") set({ phase: player.phase === "paused" ? "paused" : "loading" });
       const buf = await queue[i].audio;
-      if (mine !== run) return;
+      if (mine !== run) return "replaced";
       await waitWhilePaused(mine);
-      if (mine !== run) return;
+      if (mine !== run) return "replaced";
       set({ at: i, count: queue.length, phase: "playing", line: queue[i].text });
-      if (buf) await playBuffer(buf);
-      if (mine !== run) return;
+      if (buf) {
+        spoke = true;
+        await playBuffer(buf);
+      }
+      if (mine !== run) return "replaced";
       const gap = queue[i].stop ? (getState().settings?.voice?.pauseMs ?? 350) : 150;
       i++;
       await sleepUnpaused(gap, mine);
     }
-    if (mine === run) set({ key: null, phase: "idle", at: 0 });
+    if (mine !== run) return "replaced";
+    set({ key: null, phase: "idle", at: 0 });
+    if (getState().live[taskId]?.state === "waiting") return "waiting";
+    return spoke ? "spoke" : "nothing";
   } finally {
     followed.delete(taskId);
   }

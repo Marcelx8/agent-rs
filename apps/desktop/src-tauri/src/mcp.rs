@@ -683,6 +683,96 @@ pub fn open_main_session(app: AppHandle, core: CoreState<'_>) -> Result<Task, St
     Ok(t)
 }
 
+/// The name of the session that answers the companion's plain questions.
+pub const QUICK_NAME: &str = "Quick questions";
+
+/// What the quick session is told on top of the app's style: its answers are
+/// read aloud, and it has no tools.
+pub const QUICK_PROMPT: &str = "You answer quick spoken questions from the agent-rs companion. \
+Your answer is read aloud, so answer in one to three short sentences of plain speech: no lists, \
+code, tables, links or markdown. You have no tools and can't see files, the web or this computer. \
+If a question needs them, say so in one sentence and suggest asking in a work session.";
+
+/// The session for the companion's quick questions: its own empty folder in
+/// the app's data, no tools, on the quick model. An older one that ran in a
+/// project folder is moved here and starts a fresh conversation.
+#[tauri::command]
+pub fn open_quick_session(
+    app: AppHandle,
+    core: CoreState<'_>,
+    model: String,
+) -> Result<Task, String> {
+    if core.settings().local_only {
+        return Err("Local-only mode is on, and quick questions go to Claude. Turn it off in Settings to use them.".into());
+    }
+    let dir = core.store.lock().unwrap().dir().join("quick");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let model = Some(model.trim().to_string()).filter(|m| !m.is_empty());
+    let found = core.store.lock().unwrap().tasks().into_iter().find(|t| {
+        !t.archived
+            && t.agent == Agent::Claude
+            && (t.role.as_deref() == Some("quick") || t.name == QUICK_NAME)
+    });
+    if let Some(t) = found {
+        let moved = t.role.as_deref() != Some("quick")
+            || t.cwd != dir
+            || !matches!(t.backend, Backend::Native);
+        if moved {
+            if let Some(run) = core.chats.lock().unwrap().remove(&t.id) {
+                let s = run.session.clone();
+                tauri::async_runtime::spawn(async move { s.kill().await });
+            }
+        }
+        // A model change on a running session is the page's (it switches live).
+        if !moved {
+            return Ok(t);
+        }
+        let t = core
+            .update_task(&app, &t.id, false, |x| {
+                x.role = Some("quick".into());
+                x.cwd = dir.clone();
+                x.backend = Backend::Native;
+                x.session_id = None;
+                x.level = agent_core::Level::Ask;
+                if model.is_some() {
+                    x.model = model.clone();
+                }
+            })
+            .ok_or("Couldn't set up the quick questions session.")?;
+        {
+            core.record(
+                &app,
+                &t.id,
+                json!({ "kind": "notice", "text": "Quick questions now runs in its own empty folder with no tools, so answers come fast and nothing here can change your files. It starts a fresh conversation.", "reset": true }),
+            );
+            core.set_live(&app, &t.id, |l| {
+                l.state = "idle".into();
+                l.error = None;
+            });
+        }
+        return Ok(t);
+    }
+    let mut store = core.store.lock().unwrap();
+    let t = store
+        .create(NewTask {
+            name: QUICK_NAME.into(),
+            cwd: dir,
+            agent: Agent::Claude,
+            mode: Mode::Chat,
+            backend: Backend::Native,
+            model,
+            level: agent_core::Level::Ask,
+            parent: None,
+        })
+        .map_err(|e| e.to_string())?;
+    let t = store
+        .update(&t.id, true, |t| t.role = Some("quick".into()))
+        .map_err(|e| e.to_string())?;
+    drop(store);
+    let _ = app.emit("task-updated", &t);
+    Ok(t)
+}
+
 fn notify_main(app: &AppHandle, core: &Arc<Core>, child: &Task, text: String) {
     let Some(parent) = child.parent.as_deref() else {
         return;

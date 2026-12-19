@@ -522,6 +522,10 @@ impl Engine {
                 key,
                 last_used: Instant::now(),
             });
+        } else if let Some(l) = slot.as_mut() {
+            // Warming a loaded voice keeps it loaded (the companion does this
+            // while it's on, so an answer never waits for the voice to load).
+            l.last_used = Instant::now();
         }
         Ok(())
     }

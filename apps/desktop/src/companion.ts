@@ -14,11 +14,11 @@
 import { emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
 import { api } from "./api";
-import { getPill, onPill, openMic, run, setPttHandler, showPill, type Mic } from "./commands";
+import { getPill, onPill, openMic, prepareQuick, run, setPttHandler, showPill, type Mic } from "./commands";
 import { getState } from "./state";
 import * as voice from "./voice";
 import { needModel } from "./voiceModels";
-import { meant, stopWords, wakeSplit } from "./wake";
+import { meant, stopWords, wakeLoose, wakeSplit } from "./wake";
 
 /** What the orb shows. */
 export interface OrbState {
@@ -51,6 +51,12 @@ let failed = "";
 /** Stretches of speech that began while it was awake, still being typed out.
  *  They count as said while awake, however long Whisper takes. */
 let owed = 0;
+/** The stretch of speech before this one, for joining a short one with the next. */
+let lastClip: { seq: number; secs: number; acted: boolean } | null = null;
+/** Stretches are handled one at a time, in the order they were said. */
+let chain: Promise<void> = Promise.resolve();
+/** Whether the orb has said the mic is too loud (once per run). */
+let toldClipping = false;
 const unlisten: UnlistenFn[] = [];
 const subs = new Set<() => void>();
 const changed = () => subs.forEach((f) => f());
@@ -115,9 +121,15 @@ export async function startCompanion() {
   failed = "";
   changed();
   unlisten.push(
-    await listen<{ id: number; text: string }>("heard", ({ payload }) => {
+    await listen<Heard>("heard", ({ payload }) => {
       if (payload.id !== listenId) return clog(`heard "${payload.text}" from an old mic (${payload.id}, now ${listenId}), dropped`);
-      void hear(payload.text).catch((e) => clog(`hearing failed: ${e}`));
+      chain = chain.then(() => onHeard(payload)).catch((e) => clog(`hearing failed: ${e}`));
+    }),
+    await listen<{ id: number }>("mic-clipping", ({ payload }) => {
+      if (payload.id !== listenId || toldClipping) return;
+      toldClipping = true;
+      clog("told you the mic is too loud");
+      say("Your mic is too loud and clipping, so I may mishear you. Turn its level down in Windows' sound settings.", 12000);
     }),
     await listen<{ id: number; error: string }>("heard-error", ({ payload }) => {
       clog(`typing out failed: ${payload.error}`);
@@ -160,7 +172,25 @@ export async function startCompanion() {
     await stopCompanion();
     return;
   }
+  warmUp();
   await openTheMic();
+}
+
+/** Load the voice and get the quick session going while you're still
+ *  getting ready to speak, so the first answer isn't slow. */
+let keepWarm = 0;
+function warmUp() {
+  window.clearInterval(keepWarm);
+  // The voice unloads after a quiet while; keep it loaded while the orb is up.
+  keepWarm = window.setInterval(() => void api.voiceWarm("kokoro").catch(() => {}), 5 * 60_000);
+  const t0 = Date.now();
+  void api
+    .voiceWarm("kokoro")
+    .then(() => clog(`voice loaded (${Date.now() - t0} ms)`))
+    .catch((e) => clog(`voice didn't load: ${e}`));
+  void prepareQuick()
+    .then((name) => name && clog(`${name} ready`))
+    .catch((e) => clog(`quick questions didn't start: ${e}`));
 }
 
 /** Turn it off: the mic closes. The orb window closes itself first, or here. */
@@ -171,6 +201,7 @@ export async function stopCompanion() {
   setPttHandler(null);
   unlisten.splice(0).forEach((f) => f());
   window.clearInterval(awakeTick);
+  window.clearInterval(keepWarm);
   changed();
   await api.companionHide().catch(() => {});
 }
@@ -192,9 +223,12 @@ async function openTheMic() {
   }
   listenId = id;
   owed = 0;
+  lastClip = null;
+  toldClipping = false;
   clog(`mic opened (listening ${id}, ${settings().mode === "open" ? "open mic" : `wake words "${settings().wakeWord}"`})`);
   try {
     mic = await openMic(id, {
+      handsFree: true,
       onLevel: (l) => {
         level = l;
         push();
@@ -246,14 +280,66 @@ async function resumeMic() {
 
 const CONTINUE = /^(continue|resume|carry on|go on)\b/i;
 
-/** One stretch of speech, typed out. */
-async function hear(text: string) {
+/** One stretch of speech, typed out, as the listener sends it. */
+interface Heard {
+  id: number;
+  text: string;
+  /** Which stretch since listening began. */
+  seq: number;
+  /** How long it was, in seconds. */
+  secs: number;
+  /** Seconds of quiet since the stretch before it ended. */
+  gap: number;
+}
+
+/** A stretch this short, said on its own, is usually just the wake words. */
+const SHORT_SECS = 1.2;
+/** The longest breath between the wake words and the request. */
+const JOIN_GAP = 1.5;
+
+async function onHeard(p: Heard) {
+  const s = settings();
+  const prev = lastClip;
+  const clip = { seq: p.seq, secs: p.secs, acted: false };
+  lastClip = clip;
+  let text = p.text;
+  // "Hey Claude" ... "open WhatsApp": a short stretch that did nothing, and
+  // this one right after it. Typed out again together, Whisper has the
+  // context to hear the wake words.
+  if (s.mode === "wake" && prev && !prev.acted && prev.secs < SHORT_SECS && p.gap <= JOIN_GAP && !wakeSplit(text, s.wakeWord).woke) {
+    try {
+      const joined = await api.listenJoin(p.id, prev.seq, p.seq);
+      const found = wakeSplit(joined, s.wakeWord).woke;
+      clog(`joined with the short stretch before: "${joined}"${found ? ", wake words found" : ", still no wake words"}`);
+      if (found) text = joined;
+    } catch (e) {
+      clog(`couldn't join it with the stretch before: ${e}`);
+    }
+  }
+  clip.acted = hear(text, p.secs);
+}
+
+/** One stretch of speech, typed out. Answers whether it did anything (woke,
+ *  stopped reading, or started a request), so a short one that didn't can
+ *  be joined with the next. */
+function hear(text: string, secs: number): boolean {
   const fromAwake = owed > 0;
   if (owed > 0) owed--;
-  if (!on || paused) return clog(`heard "${text}" while ${paused ? "paused" : "off"}, ignored`);
+  if (!on || paused) {
+    clog(`heard "${text}" while ${paused ? "paused" : "off"}, ignored`);
+    return false;
+  }
+  if (!text.trim()) return false;
   const s = settings();
   const { woke, rest } = s.mode === "wake" ? wakeSplit(text, s.wakeWord) : { woke: false, rest: text };
   const reading = voice.getPlayer().phase !== "idle";
+  // A short stretch on its own that only sounds like the wake words.
+  if (!woke && !reading && s.mode === "wake" && secs < SHORT_SECS && wakeLoose(text, s.wakeWord)) {
+    clog(`heard "${text}" (${secs.toFixed(1)} s), sounds like the wake words: awake`);
+    awakeUntil = Date.now() + AWAKE_MS;
+    say("I'm listening.", 3000);
+    return true;
+  }
   clog(`heard "${text}"${woke ? `, wake words found, rest "${rest}"` : ""}${reading ? ", while reading" : ""}${fromAwake ? ", begun while awake" : ""}`);
 
   // While a reply is being read, only the wake words or a stop word count.
@@ -262,9 +348,9 @@ async function hear(text: string) {
     const said = (woke ? rest : text).trim();
     if (voice.getPlayer().phase === "paused" && CONTINUE.test(said)) {
       clog("carrying on reading");
-      await voice.resume();
+      void voice.resume();
       say("Carrying on.", 2000);
-      return;
+      return true;
     }
     const stop = stopWords(woke ? rest || "stop" : text);
     if (woke && !rest) {
@@ -272,61 +358,75 @@ async function hear(text: string) {
       voice.stop();
       awakeUntil = Date.now() + AWAKE_MS;
       say("I'm listening.", 3000);
-      return;
+      return true;
     }
     if (stop === "pause") {
       clog("paused reading");
-      await voice.pause();
+      void voice.pause();
       say("Paused. Say continue to carry on.", 4000);
-      return;
+      return true;
     }
     if (stop === "stop") {
       clog("stopped reading");
       voice.stop();
       say("Stopped.", 2000);
-      return;
+      return true;
     }
-    if (!woke) return clog("ignored: no wake words while reading (could be its own voice)");
+    if (!woke) {
+      clog("ignored: no wake words while reading (could be its own voice)");
+      return false;
+    }
     // The wake words with a request: stop reading and do it.
     voice.stop();
   }
 
   let request: string;
   if (s.mode === "open") {
-    if (!meant(text)) return clog("ignored: doesn't sound like a request");
+    if (!meant(text)) {
+      clog("ignored: doesn't sound like a request");
+      return false;
+    }
     request = text;
   } else if (woke) {
     if (!rest) {
       clog("wake words alone: awake");
       awakeUntil = Date.now() + AWAKE_MS;
       say("I'm listening.", 3000);
-      return;
+      return true;
     }
     request = rest;
   } else if (fromAwake || Date.now() < awakeUntil) {
-    if (!meant(text)) return clog("ignored: awake, but doesn't sound like a request");
+    if (!meant(text)) {
+      clog("ignored: awake, but doesn't sound like a request");
+      return false;
+    }
     request = text;
   } else {
-    return clog(`ignored: no wake words ("${s.wakeWord}") and not awake`);
+    clog(`ignored: no wake words ("${s.wakeWord}") and not awake`);
+    return false;
   }
 
   awakeUntil = 0;
   working++;
   say(`"${request}"`, 8000);
   push();
-  try {
-    clog(`asking: "${request}"`);
-    await run(request, { speak: true, companion: true, log: clog });
-    const p = getPill();
-    clog(`done: ${p.phase} "${p.text}"`);
-    if (p.text && p.phase !== "thinking") say(p.text, 6000);
-  } catch (e) {
-    clog(`failed: ${e}`);
-    say(String(e), 6000);
-  } finally {
-    working--;
-    // A short while to follow up without the wake words.
-    awakeUntil = Date.now() + AWAKE_MS;
-    push();
-  }
+  // The request runs on its own, so the next thing said is heard meanwhile.
+  void (async () => {
+    try {
+      clog(`asking: "${request}"`);
+      await run(request, { speak: true, companion: true, log: clog });
+      const p = getPill();
+      clog(`done: ${p.phase} "${p.text}"`);
+      if (p.text && p.phase !== "thinking") say(p.text, 6000);
+    } catch (e) {
+      clog(`failed: ${e}`);
+      say(String(e), 6000);
+    } finally {
+      working--;
+      // A short while to follow up without the wake words.
+      awakeUntil = Date.now() + AWAKE_MS;
+      push();
+    }
+  })();
+  return true;
 }

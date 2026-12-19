@@ -69,6 +69,8 @@ impl Rect {
 /// the companion as a bare, empty window.
 #[tauri::command]
 pub async fn companion_show(app: AppHandle) -> Result<(), String> {
+    // The Start menu's apps, read now so the first "open <app>" doesn't wait.
+    crate::apps::warm();
     if let Some(w) = app.get_webview_window(LABEL) {
         let _ = w.show();
     } else {

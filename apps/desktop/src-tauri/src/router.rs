@@ -4,8 +4,10 @@
 //! Three tiers, cheapest first, each one only when the one before it isn't
 //! sure:
 //! 1. **Grammar:** fixed phrasings ("stop", "switch to the API task",
-//!    "capture Slack"), with the names filled in from what's open right now
-//!    (your sessions and the windows on screen).
+//!    "capture Slack", "open WhatsApp"), with the names filled in from what's
+//!    open right now (your sessions, the windows on screen and the Start
+//!    menu's apps). "Open <app>" never goes to Claude: an app that sounds
+//!    close is opened, and anything else is answered here.
 //! 2. **Close match:** short commands said a little differently ("please stop
 //!    reading", "say it again"), matched word by word against known phrasings.
 //! 3. **Local model:** when llama-server is running, a short utterance goes to
@@ -16,6 +18,7 @@
 //! the grammar tier, from an explicit "cancel": noise and near-misses never
 //! cancel work.
 
+use crate::apps::{sounds_alike, StartApp};
 use crate::capture::WindowInfo;
 use crate::Core;
 use agent_store::Task;
@@ -52,6 +55,15 @@ pub enum Intent {
         window_id: i64,
         title: String,
         app: String,
+    },
+    /// Open an app on this computer, or bring its open window to the front.
+    #[serde(rename_all = "camelCase")]
+    OpenApp {
+        name: String,
+        app_id: Option<String>,
+        window_id: Option<i64>,
+        /// What was heard, when it only sounded like the name.
+        heard_as: Option<String>,
     },
     /// A short question for the quick (Haiku) session.
     Quick {
@@ -91,8 +103,13 @@ pub async fn route_command(
         .collect();
     // Windows are listed only when a command needs them.
     let said = normalize(&text);
-    let windows = if needs_windows(&said) {
+    let windows = if needs_windows(&said) || opens_app(&said).is_some() {
         crate::capture::list_windows().await.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let apps = if opens_app(&said).is_some() {
+        crate::apps::start_apps().await
     } else {
         Vec::new()
     };
@@ -100,6 +117,7 @@ pub async fn route_command(
         let live = Live {
             tasks: &tasks,
             windows: &windows,
+            apps: &apps,
             current: current.as_deref(),
         };
         if let Some(r) = grammar(&text, &live) {
@@ -119,6 +137,7 @@ pub async fn route_command(
         let live = Live {
             tasks: &tasks,
             windows: &windows,
+            apps: &apps,
             current: current.as_deref(),
         };
         if let Some(r) = local_model(&url, &text, &live).await {
@@ -137,6 +156,7 @@ pub async fn route_command(
 struct Live<'a> {
     tasks: &'a [Task],
     windows: &'a [WindowInfo],
+    apps: &'a [StartApp],
     current: Option<&'a str>,
 }
 
@@ -251,6 +271,92 @@ const CAPTURE_LEADS: &[&str] = &[
     "snap ",
 ];
 const QUICK_LEADS: &[&str] = &["quick question ", "quickly ", "quick "];
+const OPEN_LEADS: &[&str] = &[
+    "open up ",
+    "open the ",
+    "open ",
+    "launch ",
+    "start up ",
+    "start the app ",
+    "run the app ",
+];
+/// Longest app name to look for, in words: "open the readme and fix the typo"
+/// is a request, not an app.
+const APP_WORDS: usize = 3;
+/// How well a name must fit before an app is opened.
+const APP_SURE: f32 = 0.6;
+
+/// "open WhatsApp" -> "whatsapp": the app's name, if the words ask to open one.
+fn opens_app(said: &str) -> Option<String> {
+    OPEN_LEADS.iter().find_map(|lead| {
+        let rest = said.strip_prefix(lead)?;
+        let name = strip_filler(
+            rest,
+            &["the", "my", "app", "application", "program", "window"],
+        );
+        let n = word_count(&name);
+        // "open the readme and fix the typo", "open notes in VS Code": a request.
+        const JOINERS: &[&str] = &[
+            "and", "to", "in", "with", "for", "on", "from", "file", "folder", "it", "that", "this",
+        ];
+        let joined = name.split_whitespace().any(|w| JOINERS.contains(&w));
+        ((1..=APP_WORDS).contains(&n) && !joined).then_some(name)
+    })
+}
+
+/// How well a spoken name fits an app's name: by its words, or a little less
+/// by how it sounds. The second part is whether the words fit on their own.
+fn app_score(said: &str, label: &str) -> (f32, bool) {
+    let by_words = name_score(said, label);
+    let by_sound = sounds_alike(said, label) * 0.9;
+    (by_words.max(by_sound), by_words >= APP_SURE)
+}
+
+/// The app to open for a spoken name: an open window to bring forward, or a
+/// Start menu app to start, or what came closest.
+fn find_app(name: &str, live: &Live) -> Result<Intent, Option<String>> {
+    let best_app = live
+        .apps
+        .iter()
+        .map(|a| (a, app_score(name, &a.name)))
+        .max_by(|a, b| a.1 .0.total_cmp(&b.1 .0));
+    let best_win = live
+        .windows
+        .iter()
+        .map(|w| {
+            let (s, sure) = app_score(name, &w.app);
+            let (t, tsure) = app_score(name, &w.title);
+            if s >= t * 0.95 {
+                (w, (s, sure))
+            } else {
+                (w, (t * 0.95, tsure))
+            }
+        })
+        .max_by(|a, b| a.1 .0.total_cmp(&b.1 .0));
+    let app_s = best_app.map(|(_, (s, _))| s).unwrap_or(0.0);
+    let win_s = best_win.map(|(_, (s, _))| s).unwrap_or(0.0);
+    if app_s.max(win_s) < APP_SURE {
+        return Err(best_app
+            .filter(|(_, (s, _))| *s >= 0.4)
+            .map(|(a, _)| a.name.clone()));
+    }
+    let app = best_app.filter(|(_, (s, _))| *s >= APP_SURE);
+    // An open window of the app is brought forward rather than a second copy started.
+    let win = best_win.filter(|(_, (s, _))| *s >= APP_SURE && *s >= app_s - 0.05);
+    let sure = app.map(|(_, (_, sure))| sure).unwrap_or(false)
+        || win.map(|(_, (_, sure))| sure).unwrap_or(false);
+    let name_out = match (app, win) {
+        (Some((a, _)), _) => a.name.clone(),
+        (None, Some((w, _))) => title_case(&w.app),
+        (None, None) => return Err(None),
+    };
+    Ok(Intent::OpenApp {
+        name: name_out,
+        app_id: app.map(|(a, _)| a.app_id.clone()),
+        window_id: win.map(|(w, _)| w.id),
+        heard_as: (!sure).then(|| name.to_string()),
+    })
+}
 
 fn grammar(text: &str, live: &Live) -> Option<Routed> {
     let said = normalize(text);
@@ -351,6 +457,31 @@ fn grammar(text: &str, live: &Live) -> Option<Routed> {
                 _ => routed(
                     Intent::Unclear {
                         reason: format!("I can't see a {name} window open."),
+                    },
+                    "grammar",
+                    0.8,
+                ),
+            });
+        }
+    }
+    // "open WhatsApp": a session by that name first, then an app, and never Claude.
+    if let Some(name) = opens_app(&said) {
+        if let Some((t, score)) = best_task(&name, live.tasks) {
+            if score >= 0.75 {
+                return Some(switch(t, score));
+            }
+        }
+        if !live.apps.is_empty() || !live.windows.is_empty() {
+            return Some(match find_app(&name, live) {
+                Ok(intent) => routed(intent, "grammar", 0.85),
+                Err(closest) => routed(
+                    Intent::Unclear {
+                        reason: match closest {
+                            Some(c) => {
+                                format!("I didn't find an app called {name}. The closest is {c}.")
+                            }
+                            None => format!("I didn't find an app called {name}."),
+                        },
                     },
                     "grammar",
                     0.8,
@@ -470,6 +601,11 @@ fn close_word(a: &str, b: &str) -> bool {
         return false;
     }
     edit_distance(a, b) <= 1 + (a.len().max(b.len()) / 6)
+}
+
+/// Edit distance between two strings (apps' sound keys use it too).
+pub fn distance(a: &str, b: &str) -> usize {
+    edit_distance(a, b)
 }
 
 fn edit_distance(a: &str, b: &str) -> usize {
@@ -653,9 +789,32 @@ mod tests {
             win(1, "General | Slack", "slack"),
             win(2, "notes.txt - Notepad", "notepad"),
         ];
+        let apps = vec![
+            StartApp {
+                name: "WhatsApp".into(),
+                app_id: "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App".into(),
+            },
+            StartApp {
+                name: "Spotify".into(),
+                app_id: "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify".into(),
+            },
+            StartApp {
+                name: "Calculator".into(),
+                app_id: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into(),
+            },
+            StartApp {
+                name: "Notepad".into(),
+                app_id: "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App".into(),
+            },
+            StartApp {
+                name: "Visual Studio Code".into(),
+                app_id: "Microsoft.VisualStudioCode".into(),
+            },
+        ];
         let live = Live {
             tasks: &tasks,
             windows: &windows,
+            apps: &apps,
             current,
         };
         grammar(text, &live)
@@ -720,6 +879,53 @@ mod tests {
         ));
         // Not a session: a prompt.
         assert_eq!(route("open the readme and fix the typo", None), None);
+    }
+
+    #[test]
+    fn open_finds_apps_by_name_and_sound() {
+        let Some(Intent::OpenApp {
+            name,
+            app_id,
+            heard_as,
+            ..
+        }) = route("Hey Claude, open WhatsApp.", None)
+        else {
+            panic!("not opened");
+        };
+        assert_eq!(name, "WhatsApp");
+        assert!(app_id.unwrap().contains("WhatsApp"));
+        assert_eq!(heard_as, None);
+        // Whisper's spelling of a name it doesn't know.
+        assert!(matches!(
+            route("open what's up", None),
+            Some(Intent::OpenApp {
+                heard_as: Some(_),
+                ..
+            })
+        ));
+        assert!(matches!(
+            route("launch VS code", None),
+            Some(Intent::OpenApp { .. }) | Some(Intent::Unclear { .. })
+        ));
+        // An open window is brought forward rather than a second copy started.
+        assert!(matches!(
+            route("open notepad", None),
+            Some(Intent::OpenApp {
+                window_id: Some(2),
+                app_id: Some(_),
+                ..
+            })
+        ));
+        // No such app: answered here, not sent to Claude.
+        assert!(matches!(
+            route("open Photoshop", None),
+            Some(Intent::Unclear { .. })
+        ));
+        // A session by that name still wins.
+        assert!(matches!(
+            route("open the landing page", None),
+            Some(Intent::SwitchTo { .. })
+        ));
     }
 
     #[test]

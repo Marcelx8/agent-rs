@@ -77,6 +77,16 @@ pub fn ensure_session(
         let (args, env) = crate::mcp::main_args(app, core, &style)?;
         launch.args.extend(args);
         launch.env.extend(env);
+    } else if task.role.as_deref() == Some("quick") && task.agent == Agent::Claude {
+        // The companion's quick questions: no tools and no MCP servers, so it
+        // starts fast, can't touch anything, and never stops to ask.
+        launch.args.extend([
+            "--tools".to_string(),
+            String::new(),
+            "--strict-mcp-config".to_string(),
+            "--append-system-prompt".to_string(),
+            format!("{style}\n\n{}", crate::mcp::QUICK_PROMPT),
+        ]);
     } else if task.agent == Agent::Claude {
         launch
             .args

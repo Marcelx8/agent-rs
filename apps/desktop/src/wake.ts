@@ -41,6 +41,40 @@ function isName(word: string, name: string): boolean {
 }
 
 /**
+ * A rough sound of a word: its consonants in groups that sound alike, with
+ * vowels and soft letters (h, w, y, r) dropped. "Claude" is "klt", and so
+ * Whisper's guesses at a lone "Claude" ("Lord", "load", "good") come close.
+ */
+export function soundKey(word: string): string {
+  const groups: Record<string, string> = { b: "p", p: "p", c: "k", k: "k", q: "k", g: "k", d: "t", t: "t", f: "f", v: "f", s: "s", z: "s", x: "s", m: "n", n: "n", j: "j", l: "l" };
+  let key = "";
+  for (const ch of word.toLowerCase()) {
+    const g = groups[ch];
+    if (g && !key.endsWith(g)) key += g;
+  }
+  return key;
+}
+
+/**
+ * The loose match, for a short stretch heard on its own (under about a
+ * second, three words at most): the name only has to sound close. Whisper
+ * often mishears a lone "Hey Claude" ("Take Lord.", "Fight load"), and all
+ * this does is wake it to listen, so a near miss costs little.
+ */
+export function wakeLoose(text: string, wakeWord: string): boolean {
+  const want = words(wakeWord);
+  const name = want[want.length - 1];
+  const said = words(text);
+  if (!name || !said.length || said.length > 3) return false;
+  const target = soundKey(name);
+  if (target.length < 2) return false;
+  return said.slice(0, 2).some((w) => {
+    const k = soundKey(w);
+    return k.length >= 2 && alike(k, target) >= 0.6;
+  });
+}
+
+/**
  * Whether `text` starts with the wake words, and what was said after them.
  * The name may stand first, or second after a greeting ("hey", "ok"), so a
  * sentence that only mentions the cloud halfway through doesn't wake it.

@@ -20,6 +20,7 @@ use nnnoiseless::DenoiseState;
 use serde::Serialize;
 use serde_json::json;
 use sherpa_rs::silero_vad::{SileroVad, SileroVadConfig};
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::ipc::{InvokeBody, Request};
@@ -32,7 +33,25 @@ type EngineState<'a> = State<'a, Arc<Engine>>;
 #[derive(Default)]
 pub struct Listener {
     live: Mutex<Option<Live>>,
+    /// Hands-free: the last few stretches of speech, kept so a short one can
+    /// be typed out again together with the next (`listen_join`).
+    recent: Arc<Mutex<VecDeque<Clip>>>,
 }
+
+/// One stretch of speech kept for joining.
+struct Clip {
+    listen: u64,
+    seq: u64,
+    samples: Vec<f32>,
+}
+
+/// Sound kept from before the detector says speech began, so the first sound
+/// of a word ("Hey") isn't cut off: 0.3 s at 16 kHz.
+const PREROLL: usize = 4_800;
+/// How much sound is kept for the lead-in, 20 s at 16 kHz.
+const HISTORY: usize = 320_000;
+/// Stretches kept for joining.
+const KEEP_CLIPS: usize = 4;
 
 struct Live {
     id: u64,
@@ -47,9 +66,25 @@ struct Live {
     /// Whether the detector heard a voice at all.
     heard: bool,
     /// Hands-free: stretches of speech go to one worker, in order, instead of `jobs`.
-    stream: Option<std::sync::mpsc::Sender<Vec<f32>>>,
+    stream: Option<std::sync::mpsc::Sender<Piece>>,
     /// Hands-free: what the mic did lately, for companion.log.
     watch: MicWatch,
+    /// The cleaned 16 kHz sound lately given to the detector, and the
+    /// position of its first sample since listening began.
+    history: VecDeque<f32>,
+    history_start: i64,
+    /// Where the last stretch of speech ended, in samples since listening began.
+    last_end: Option<i64>,
+    /// Counts stretches of speech, for joining.
+    seq: u64,
+}
+
+/// One stretch of speech on its way to Whisper, hands-free.
+struct Piece {
+    seq: u64,
+    samples: Vec<f32>,
+    /// Seconds of quiet since the stretch before it ended.
+    gap: f32,
 }
 
 /// A few lines a minute about the mic while hands-free, so a log shows
@@ -59,6 +94,10 @@ struct MicWatch {
     peak: f32,
     pieces: u32,
     speaking: bool,
+    /// Samples at full scale in this stretch of 15 s: the mic is clipping.
+    clipped: u32,
+    /// Whether the page has been told the mic clips (once per listening).
+    warned: bool,
 }
 
 impl MicWatch {
@@ -68,15 +107,28 @@ impl MicWatch {
             peak: 0.0,
             pieces: 0,
             speaking: false,
+            clipped: 0,
+            warned: false,
         }
     }
 }
 
-/// One stretch of speech heard hands-free, typed out.
+/// Full-scale samples in 15 s that count as a mic that clips: a few are a
+/// knock on the desk, this many is speech hitting the top.
+const CLIPPED_TOO_OFTEN: u32 = 40;
+
+/// One stretch of speech heard hands-free, typed out. `text` is empty when
+/// Whisper found no words, so the page can still join it with the next.
 #[derive(Serialize, Clone)]
 pub struct Said {
     pub id: u64,
     pub text: String,
+    /// Which stretch since listening began, for `listen_join`.
+    pub seq: u64,
+    /// How long it was, in seconds.
+    pub secs: f32,
+    /// Seconds of quiet since the stretch before it ended.
+    pub gap: f32,
 }
 
 const WINDOW: usize = 512;
@@ -103,8 +155,10 @@ pub fn listen_start(
     let hands_free = hands_free.unwrap_or(false);
     // Hands-free waits a little longer for the end of a sentence, and cuts a
     // stretch that never stops (a radio in the room) sooner.
+    // 0.9 s keeps "Hey Claude ... open WhatsApp" with a breath between in
+    // one stretch, so Whisper hears the wake words with the request.
     let (silence, longest) = if hands_free {
-        (0.6, 15.0)
+        (0.9, 15.0)
     } else {
         (0.35, 25.0)
     };
@@ -126,8 +180,16 @@ pub fn listen_start(
     )
     .map_err(|e| format!("The speech detector didn't start: {e}"))?;
     let id = next_id();
-    let stream = hands_free
-        .then(|| said_worker(app, engine.inner().clone(), id, v.whisper_language.clone()));
+    let stream = hands_free.then(|| {
+        listener.recent.lock().unwrap().clear();
+        said_worker(
+            app,
+            engine.inner().clone(),
+            listener.recent.clone(),
+            id,
+            v.whisper_language.clone(),
+        )
+    });
     *listener.live.lock().unwrap() = Some(Live {
         id,
         denoise: v.denoise.then(DenoiseState::new),
@@ -138,6 +200,10 @@ pub fn listen_start(
         heard: false,
         stream,
         watch: MicWatch::new(),
+        history: VecDeque::new(),
+        history_start: 0,
+        last_end: None,
+        seq: 0,
     });
     // Load Whisper while you talk.
     let engine = engine.inner().clone();
@@ -192,6 +258,18 @@ pub fn listen_feed(
         let w = &mut live.watch;
         w.pieces += 1;
         w.peak = samples.iter().fold(w.peak, |m, s| m.max(s.abs()));
+        w.clipped += samples.iter().filter(|s| s.abs() >= 0.999).count() as u32;
+        if w.clipped >= CLIPPED_TOO_OFTEN && !w.warned {
+            w.warned = true;
+            crate::companion::log(
+                &app,
+                &format!(
+                    "mic: clipping ({} samples at full scale), told the page",
+                    w.clipped
+                ),
+            );
+            let _ = app.emit_to("main", "mic-clipping", json!({ "id": id }));
+        }
         if speaking != w.speaking {
             w.speaking = speaking;
             crate::companion::log(
@@ -216,6 +294,7 @@ pub fn listen_feed(
             );
             *w = MicWatch {
                 speaking: w.speaking,
+                warned: w.warned,
                 ..MicWatch::new()
             };
         }
@@ -293,14 +372,31 @@ impl Live {
             }
             None => resample(samples, rate, 16_000),
         };
-        self.pending16.extend(at16);
+        self.pending16.extend(at16.into_iter().map(limit));
         let whole = self.pending16.len() / WINDOW * WINDOW;
         if whole > 0 {
             let chunk: Vec<f32> = self.pending16.drain(..whole).collect();
+            if self.stream.is_some() {
+                self.history.extend(chunk.iter().copied());
+                let over = self.history.len().saturating_sub(HISTORY);
+                self.history.drain(..over);
+                self.history_start += over as i64;
+            }
             for w in chunk.chunks_exact(WINDOW) {
                 self.vad.accept_waveform(w.to_vec());
             }
         }
+    }
+
+    /// Hands-free: the stretch with 0.3 s of the sound before it.
+    fn with_lead_in(&self, start: i64, samples: Vec<f32>) -> Vec<f32> {
+        lead_in(
+            &self.history,
+            self.history_start,
+            self.last_end,
+            start,
+            samples,
+        )
     }
 
     /// Hand each finished stretch of speech to Whisper.
@@ -309,8 +405,23 @@ impl Live {
             let seg = self.vad.front();
             self.vad.pop();
             self.heard = true;
-            if let Some(tx) = &self.stream {
-                let _ = tx.send(seg.samples);
+            if self.stream.is_some() {
+                let start = seg.start as i64;
+                let end = start + seg.samples.len() as i64;
+                let gap = self
+                    .last_end
+                    .map(|e| (start - e).max(0) as f32 / 16_000.0)
+                    .unwrap_or(999.0);
+                let samples = self.with_lead_in(start, seg.samples);
+                self.last_end = Some(end);
+                self.seq += 1;
+                if let Some(tx) = &self.stream {
+                    let _ = tx.send(Piece {
+                        seq: self.seq,
+                        samples,
+                        gap,
+                    });
+                }
                 continue;
             }
             let engine = engine.clone();
@@ -328,15 +439,29 @@ impl Live {
 fn said_worker(
     app: AppHandle,
     engine: Arc<Engine>,
+    recent: Arc<Mutex<VecDeque<Clip>>>,
     id: u64,
     lang: String,
-) -> std::sync::mpsc::Sender<Vec<f32>> {
-    let (tx, rx) = std::sync::mpsc::channel::<Vec<f32>>();
+) -> std::sync::mpsc::Sender<Piece> {
+    let (tx, rx) = std::sync::mpsc::channel::<Piece>();
     std::thread::spawn(move || {
-        for samples in rx {
+        for Piece { seq, samples, gap } in rx {
+            let samples = level(samples);
             let secs = samples.len() as f32 / 16_000.0;
             let started = std::time::Instant::now();
-            let text = match engine.transcribe_pcm(&samples, &lang) {
+            let result = engine.transcribe_pcm(&samples, &lang);
+            {
+                let mut kept = recent.lock().unwrap();
+                kept.push_back(Clip {
+                    listen: id,
+                    seq,
+                    samples,
+                });
+                while kept.len() > KEEP_CLIPS {
+                    kept.pop_front();
+                }
+            }
+            let text = match result {
                 Ok(t) => crate::voice::tidy(t.trim()),
                 Err(e) => {
                     crate::companion::log(
@@ -348,23 +473,125 @@ fn said_worker(
                 }
             };
             let ms = started.elapsed().as_millis();
+            let after = if gap < 999.0 {
+                format!(", {gap:.1} s after the last")
+            } else {
+                String::new()
+            };
             if text.trim().is_empty() {
                 crate::companion::log(
                     &app,
-                    &format!("whisper: {secs:.1} s of speech, no words ({ms} ms)"),
+                    &format!("whisper: {secs:.1} s of speech{after}, no words ({ms} ms)"),
                 );
-                continue;
+            } else {
+                crate::companion::log(
+                    &app,
+                    &format!("whisper: {secs:.1} s of speech{after}, \"{text}\" ({ms} ms)"),
+                );
             }
-            crate::companion::log(
-                &app,
-                &format!("whisper: {secs:.1} s of speech, \"{text}\" ({ms} ms)"),
-            );
-            if let Err(e) = app.emit_to("main", "heard", Said { id, text }) {
+            let said = Said {
+                id,
+                text,
+                seq,
+                secs,
+                gap,
+            };
+            if let Err(e) = app.emit_to("main", "heard", said) {
                 crate::companion::log(&app, &format!("couldn't pass it to the main window: {e}"));
             }
         }
     });
     tx
+}
+
+/// Hands-free: type out two stretches together, a short one and the one
+/// right after it. A short "Hey Claude" on its own is often misheard; with
+/// the request after it, Whisper has the context to get both right.
+#[tauri::command]
+pub async fn listen_join(
+    id: u64,
+    first: u64,
+    second: u64,
+    core: CoreState<'_>,
+    engine: EngineState<'_>,
+    listener: State<'_, Listener>,
+) -> Result<String, String> {
+    let joined = {
+        let kept = listener.recent.lock().unwrap();
+        let find = |seq: u64| {
+            kept.iter()
+                .find(|c| c.listen == id && c.seq == seq)
+                .map(|c| c.samples.clone())
+        };
+        let (Some(a), Some(b)) = (find(first), find(second)) else {
+            return Err("Those stretches of speech are gone.".into());
+        };
+        // A breath between them, as it was said.
+        let mut joined = a;
+        joined.extend(std::iter::repeat_n(0.0, 3_200));
+        joined.extend(b);
+        joined
+    };
+    let lang = core.settings().voice.whisper_language;
+    let engine = engine.inner().clone();
+    let text = tauri::async_runtime::spawn_blocking(move || engine.transcribe_pcm(&joined, &lang))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(crate::voice::tidy(text.trim()))
+}
+
+/// `samples` (which began at `start`) with up to `PREROLL` samples of what
+/// came before it from `history` (whose first sample is at `history_start`),
+/// never reaching back into the stretch before (which ended at `last_end`).
+fn lead_in(
+    history: &VecDeque<f32>,
+    history_start: i64,
+    last_end: Option<i64>,
+    start: i64,
+    samples: Vec<f32>,
+) -> Vec<f32> {
+    let from = (start - PREROLL as i64)
+        .max(history_start)
+        .max(last_end.unwrap_or(i64::MIN));
+    if from >= start {
+        return samples;
+    }
+    let a = (from - history_start) as usize;
+    let b = ((start - history_start) as usize).min(history.len());
+    if a >= b {
+        return samples;
+    }
+    let mut out = Vec::with_capacity(b - a + samples.len());
+    out.extend(history.range(a..b).copied());
+    out.extend(samples);
+    out
+}
+
+/// A soft limiter: quiet and normal speech pass unchanged, and loud peaks
+/// are bent under full scale instead of being cut flat.
+fn limit(x: f32) -> f32 {
+    const KNEE: f32 = 0.7;
+    let a = x.abs();
+    if a <= KNEE {
+        return x;
+    }
+    let room = 1.0 - KNEE;
+    (KNEE + room * ((a - KNEE) / room).tanh()).copysign(x)
+}
+
+/// Even out one stretch of speech for Whisper: a quiet voice is raised and a
+/// loud one lowered, so its loudest point sits at 0.7. Very quiet sound (no
+/// voice at all) is left alone, so a hum isn't blown up into words.
+fn level(mut samples: Vec<f32>) -> Vec<f32> {
+    let peak = samples.iter().fold(0f32, |m, s| m.max(s.abs()));
+    if peak < 0.01 {
+        return samples;
+    }
+    let gain = (0.7 / peak).clamp(0.5, 8.0);
+    if (gain - 1.0).abs() > 0.05 {
+        samples.iter_mut().for_each(|s| *s *= gain);
+    }
+    samples
 }
 
 /// Linear resampling; plenty for speech going to a detector and Whisper.
@@ -463,6 +690,42 @@ mod tests {
         assert!(
             super::hotkey_problem("Ctrl+Q+Q", "HotKeyParseError(\"x\")").contains("isn't a key")
         );
+    }
+
+    #[test]
+    fn lead_in_adds_the_sound_before_but_not_the_last_stretch() {
+        use super::{lead_in, PREROLL};
+        use std::collections::VecDeque;
+        // History holds samples 1000..11000, each equal to its position.
+        let history: VecDeque<f32> = (1000..11_000).map(|i| i as f32).collect();
+        let speech = vec![-1.0; 10];
+        let out = lead_in(&history, 1000, None, 8000, speech.clone());
+        assert_eq!(out.len(), PREROLL + 10);
+        assert_eq!(out[0], (8000 - PREROLL) as f32);
+        assert_eq!(out[PREROLL - 1], 7999.0);
+        // The stretch before ended at 7000: only from there.
+        let out = lead_in(&history, 1000, Some(7000), 8000, speech.clone());
+        assert_eq!(out.len(), 1000 + 10);
+        assert_eq!(out[0], 7000.0);
+        // History starts at 6000: only from there.
+        let out = lead_in(&history, 6000, None, 6500, speech.clone());
+        assert_eq!(out[0], 1000.0);
+        // Right at the start: nothing before.
+        assert_eq!(lead_in(&history, 8000, None, 8000, speech.clone()), speech);
+    }
+
+    #[test]
+    fn limiter_bends_peaks_and_levels_speech() {
+        use super::{level, limit};
+        assert_eq!(limit(0.5), 0.5);
+        assert_eq!(limit(-0.3), -0.3);
+        assert!(limit(1.0) < 1.0 && limit(1.0) > 0.9);
+        assert!(limit(-1.5) > -1.0);
+        let quiet = level(vec![0.0, 0.1, -0.05]);
+        assert!((quiet[1] - 0.7).abs() < 1e-5);
+        let loud = level(vec![0.0, 1.0, -0.5]);
+        assert!((loud[1] - 0.7).abs() < 1e-5);
+        assert_eq!(level(vec![0.001, -0.002]), vec![0.001, -0.002]);
     }
 
     #[test]

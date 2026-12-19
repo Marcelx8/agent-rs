@@ -2,6 +2,7 @@
 //! Codex, Gemini CLI), each in its own folder, with Claude's permission asks
 //! answered in one place.
 
+mod apps;
 mod capture;
 mod chat;
 mod claude;
@@ -838,6 +839,9 @@ pub fn run() {
             listen::listen_feed,
             listen::listen_finish,
             listen::listen_cancel,
+            listen::listen_join,
+            apps::open_app,
+            mcp::open_quick_session,
             listen::set_voice_hotkey,
             companion::companion_show,
             companion::companion_hide,

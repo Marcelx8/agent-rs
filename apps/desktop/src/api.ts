@@ -261,6 +261,7 @@ export type Intent =
   | { kind: "newSession"; name: string | null }
   | { kind: "switchTo"; taskId: string; name: string }
   | { kind: "capture"; windowId: number; title: string; app: string }
+  | { kind: "openApp"; name: string; appId: string | null; windowId: number | null; heardAs: string | null }
   | { kind: "quick"; text: string }
   | { kind: "prompt"; text: string }
   | { kind: "unclear"; reason: string };
@@ -301,6 +302,10 @@ export const api = {
     }),
   listenFinish: (id: number) => invoke<{ text: string; heard: boolean }>("listen_finish", { id }),
   listenCancel: () => invoke<void>("listen_cancel"),
+  /** Hands-free: type out two stretches of speech together (a short one and the next). */
+  listenJoin: (id: number, first: number, second: number) => invoke<string>("listen_join", { id, first, second }),
+  /** Open a Start menu app, or bring an open window forward (Windows). */
+  openApp: (appId: string | null, windowId: number | null) => invoke<void>("open_app", { appId, windowId }),
   setVoiceHotkey: () => invoke<void>("set_voice_hotkey"),
   /** Companion mode: the floating orb. */
   companionShow: () => invoke<void>("companion_show"),
@@ -366,6 +371,8 @@ export const api = {
   claudeLoginInfo: () => invoke<ClaudeLoginInfo>("claude_login_info"),
   taskCommands: (taskId: string) => invoke<SlashCommand[]>("task_commands", { taskId }),
   openMainSession: () => invoke<Task>("open_main_session"),
+  /** The companion's quick questions: its own empty folder, no tools, on `model`. */
+  openQuickSession: (model: string) => invoke<Task>("open_quick_session", { model }),
   setColor: (taskId: string, color: number) => invoke<void>("set_task_color", { taskId, color }),
   setDraft: (taskId: string, text: string) => invoke<void>("set_draft", { taskId, text }),
   previewUrl: (p: { taskId?: string; path?: string; html?: string }) =>

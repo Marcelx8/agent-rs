@@ -105,13 +105,16 @@ export interface Mic {
  * Open the mic and send it to listener `id` in small pieces, in order.
  * Throws a plain-words error when the mic can't start.
  */
-export async function openMic(id: number, on: { onLevel: (level: number) => void; onSpeech: (speech: boolean) => void }): Promise<Mic> {
+export async function openMic(id: number, on: { onLevel: (level: number) => void; onSpeech: (speech: boolean) => void; handsFree?: boolean }): Promise<Mic> {
   let stream: MediaStream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({
       // The browser engine's echo cancellation keeps a reply being read
       // aloud from being heard as you; its noise filter runs before ours.
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      // Hands-free, its gain control is off: over a long open mic it turns
+      // the level up in the quiet and the next word clips. The backend
+      // evens out each stretch of speech instead.
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: !on.handsFree },
     });
   } catch (e) {
     const name = (e as DOMException)?.name;
@@ -223,10 +226,27 @@ export async function run(text: string, opts: { speak?: boolean; companion?: boo
   // warm), not into whatever work session happens to be open.
   if (opts.companion && r.intent.kind === "prompt") r.intent = { kind: "quick", text: r.intent.text };
   const how = r.tier === "claude" ? "" : r.tier === "local" ? " (local model)" : "";
-  await act(r.intent, text, current, r.tier, r.confidence, how, opts.speak ?? false);
+  await act(r.intent, text, current, r.tier, r.confidence, how, opts.speak ?? false, opts);
 }
 
-async function act(intent: Intent, heard: string, current: string | null, tier: string, confidence: number, how: string, speak: boolean) {
+/** Read a session's reply aloud, and say so out loud when it stops for your
+ *  OK instead (the companion has no screen to show it on). */
+function followAloud(task: { id: string; name: string }, opts: { companion?: boolean; log?: (line: string) => void }) {
+  void voice.follow(task.id).then((how) => {
+    opts.log?.(`reading ${task.name}: ${how}`);
+    if (how === "waiting") {
+      const text = `It needs your OK in ${task.name}.`;
+      settle({ phase: "done", text, open: task.id }, 12000);
+      if (opts.companion) void voice.play(`needs-ok:${task.id}:${Date.now()}`, text);
+    } else if (how === "nothing" && opts.companion) {
+      const l = getState().live[task.id];
+      const text = l?.state === "error" ? `${task.name} stopped: ${l.error ?? "an error"}.` : `No answer came from ${task.name}.`;
+      settle({ phase: "done", text, open: task.id }, 8000);
+    }
+  });
+}
+
+async function act(intent: Intent, heard: string, current: string | null, tier: string, confidence: number, how: string, speak: boolean, opts: { companion?: boolean; log?: (line: string) => void } = {}) {
   switch (intent.kind) {
     case "stopVoice":
       voice.stop();
@@ -263,11 +283,25 @@ async function act(intent: Intent, heard: string, current: string | null, tier: 
       attachWindow(target, intent.windowId);
       return settle({ phase: "done", text: `Capturing ${intent.app || intent.title}${how}. It's in the message box to check before you send.` }, 4000);
     }
+    case "openApp": {
+      try {
+        await api.openApp(intent.appId, intent.windowId);
+      } catch (e) {
+        return settle({ phase: "error", text: `${intent.name} didn't open: ${String(e)}` }, 6000);
+      }
+      const text = intent.heardAs ? `Opening ${intent.name}. I heard "${intent.heardAs}".` : `Opening ${intent.name}.`;
+      if (opts.companion) void voice.play(`open:${Date.now()}`, `Opening ${intent.name}.`);
+      return settle({ phase: "done", text }, 4000);
+    }
     case "quick": {
-      const t = await quickSession();
-      if (!t) return settle({ phase: "error", text: "Start one session from the + button first, so I know which folder to use." }, 6000);
+      let t: Task;
+      try {
+        t = await quickSession();
+      } catch (e) {
+        return settle({ phase: "error", text: String(e) }, 6000);
+      }
       await api.send(t.id, intent.text);
-      if (speak || getState().settings?.voice.speakReplies) void voice.follow(t.id);
+      if (speak || getState().settings?.voice.speakReplies) followAloud(t, opts);
       return settle({ phase: "done", text: `Asked in ${t.name}.`, open: t.id }, 6000);
     }
     case "prompt": {
@@ -276,7 +310,7 @@ async function act(intent: Intent, heard: string, current: string | null, tier: 
       const task = getState().tasks[target];
       if (task?.mode !== "chat") return settle({ phase: "done", text: `"${heard}" wasn't a command, and this session is a terminal, so nothing was sent.` }, 6000);
       await api.send(target, intent.text);
-      if (speak || getState().settings?.voice.speakReplies) void voice.follow(target);
+      if (speak || getState().settings?.voice.speakReplies) followAloud(task, opts);
       return settle({ phase: "done", text: `Sent: "${intent.text}"` }, 3000);
     }
     case "unclear":
@@ -327,32 +361,28 @@ async function newSession(name: string | null): Promise<Task | null> {
 
 const QUICK_NAME = "Quick questions";
 
-/** The one session for quick questions, on the quick model (Haiku). Kept warm. */
-async function quickSession(): Promise<Task | null> {
-  const st = getState();
-  const found = Object.values(st.tasks).find((t) => !t.archived && t.name === QUICK_NAME && t.agent === "claude");
-  const model = st.settings?.voice.quickModel || "haiku";
-  if (found) {
-    if (found.model !== model) await api.setModel(found.id, model).catch(() => {});
-    return found;
-  }
-  const like = template();
-  if (!like || !st.settings || st.settings.localOnly) return null;
-  return api.createTask({
-    name: QUICK_NAME,
-    cwd: like.cwd,
-    agent: "claude",
-    mode: "chat",
-    backend: like.backend,
-    model,
-    level: "ask",
-  });
+/** The one session for quick questions, on the quick model (Haiku), in its
+ *  own empty folder with no tools. Kept warm. */
+async function quickSession(): Promise<Task> {
+  const model = getState().settings?.voice.quickModel || "haiku";
+  const t = await api.openQuickSession(model);
+  if (t.model !== model) await api.setModel(t.id, model).catch(() => {});
+  return t;
+}
+
+/** Set up the quick session (moving an old one out of a project folder) and
+ *  warm it, so the companion's first question is answered fast. */
+export async function prepareQuick(): Promise<string | null> {
+  if (getState().settings?.localOnly) return null;
+  const t = await quickSession();
+  void api.warmSession(t.id).catch(() => {});
+  return t.name;
 }
 
 /** Warm the quick session so its first answer doesn't wait for Claude Code to start. */
 export function warmQuick() {
-  const t = Object.values(getState().tasks).find((t) => !t.archived && t.name === QUICK_NAME);
-  if (t) void api.warmSession(t.id).catch(() => {});
+  const t = Object.values(getState().tasks).find((t) => !t.archived && (t.role === "quick" || t.name === QUICK_NAME));
+  if (t?.role === "quick") void api.warmSession(t.id).catch(() => {});
 }
 
 // ---- The hotkey ----
