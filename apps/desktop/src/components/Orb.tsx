@@ -42,6 +42,7 @@ export function Orb() {
   useEffect(() => {
     const off = listen<OrbState>("companion-state", ({ payload }) => setS(payload));
     void emitTo("main", "companion-ready").catch(() => {});
+    void api.companionReport("ready", "the orb is drawn").catch(() => {});
     return () => void off.then((f) => f());
   }, []);
 

@@ -6,8 +6,15 @@
 //! minimised, but keeps the mic, the router and the voice, so the orb is only
 //! a picture of their state. Clicking the orb brings the main window back and
 //! ends the mode.
+//!
+//! The orb's page is its own small entry (companion.html), so none of the
+//! main app's code runs in it. It reports that it started, and any error, to
+//! `companion.log` in the app's log folder; if it hasn't started within a few
+//! seconds the window is closed and the main window says why.
 
 use serde::Deserialize;
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -27,9 +34,19 @@ const WIDTH: f64 = 380.0;
 const HEIGHT: f64 = 170.0;
 const MARGIN: f64 = 20.0;
 
-/// The parts of the window that take clicks, in the page's own pixels.
+/// How long the orb's page has to say it started before the window is closed.
+const START_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The companion window's state on this side.
 #[derive(Default)]
-pub struct Hits(Mutex<Vec<Rect>>);
+pub struct Hits {
+    /// The parts of the window that take clicks, in the page's own pixels.
+    rects: Mutex<Vec<Rect>>,
+    /// The page said it started.
+    ready: AtomicBool,
+    /// The last error the page reported, for the main window to show.
+    last_error: Mutex<Option<String>>,
+}
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
@@ -46,24 +63,38 @@ impl Rect {
 }
 
 /// Open the orb (or bring it back) and minimise the main window.
+///
+/// Async on purpose: on Windows, building a window from a synchronous command
+/// blocks the main thread that has to create it, which froze the app and left
+/// the companion as a bare, empty window.
 #[tauri::command]
-pub fn companion_show(app: AppHandle) -> Result<(), String> {
+pub async fn companion_show(app: AppHandle) -> Result<(), String> {
     if let Some(w) = app.get_webview_window(LABEL) {
         let _ = w.show();
     } else {
-        let mut b = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("index.html".into()))
-            .title("agent-rs companion")
-            .inner_size(WIDTH, HEIGHT)
-            .decorations(false)
-            .transparent(true)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .resizable(false)
-            .shadow(false)
-            .focused(false)
-            .initialization_script(
-                "window.__AGENTRS_COMPANION__ = true; if (document.documentElement) document.documentElement.classList.add('companion');",
-            );
+        let state = app.state::<Hits>();
+        state.ready.store(false, Ordering::SeqCst);
+        state.rects.lock().unwrap().clear();
+        *state.last_error.lock().unwrap() = None;
+        log(&app, "opening the companion window");
+        let mut b =
+            WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("companion.html".into()))
+                .title("agent-rs companion")
+                .inner_size(WIDTH, HEIGHT)
+                .decorations(false)
+                .transparent(true)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .resizable(false)
+                .shadow(false)
+                .focused(false)
+                .on_page_load(|w, p| {
+                    let what = match p.event() {
+                        tauri::webview::PageLoadEvent::Started => "page started loading",
+                        tauri::webview::PageLoadEvent::Finished => "page finished loading",
+                    };
+                    log(w.app_handle(), &format!("{what}: {}", p.url()));
+                });
         #[cfg(windows)]
         {
             b = b.additional_browser_args(BROWSER_ARGS);
@@ -79,11 +110,11 @@ pub fn companion_show(app: AppHandle) -> Result<(), String> {
             let y = (area.position.y as f64 + area.size.height as f64) / scale - HEIGHT - MARGIN;
             b = b.position(x, y);
         }
-        let w = b
-            .build()
-            .map_err(|e| format!("The companion couldn't open: {e}"))?;
-        // Clicks go through until the page says where the orb is.
-        let _ = w.set_ignore_cursor_events(true);
+        let w = b.build().map_err(|e| {
+            let text = format!("The companion couldn't open: {e}");
+            log(&app, &text);
+            text
+        })?;
         // However it closes, the main window comes back and stops listening.
         let handle = app.clone();
         w.on_window_event(move |e| {
@@ -92,6 +123,7 @@ pub fn companion_show(app: AppHandle) -> Result<(), String> {
             }
         });
         watch_cursor(app.clone());
+        watch_start(app.clone());
     }
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.minimize();
@@ -99,9 +131,75 @@ pub fn companion_show(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// If the orb's page hasn't started in time, close it and tell the main
+/// window, so a blank window never sits on top of everything.
+fn watch_start(app: AppHandle) {
+    std::thread::spawn(move || {
+        std::thread::sleep(START_TIMEOUT);
+        let state = app.state::<Hits>();
+        if state.ready.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(w) = app.get_webview_window(LABEL) else {
+            return;
+        };
+        let error = state
+            .last_error
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| "The orb's page didn't start.".into());
+        log(
+            &app,
+            &format!("closing: the page didn't start in time ({error})"),
+        );
+        let _ = app.emit_to("main", "companion-failed", error);
+        let _ = w.close();
+    });
+}
+
+/// What the orb's page reports: that it started, or an error.
+#[tauri::command]
+pub fn companion_report(app: AppHandle, kind: String, text: String, hits: tauri::State<'_, Hits>) {
+    let text: String = text.chars().take(2000).collect();
+    match kind.as_str() {
+        "ready" => hits.ready.store(true, Ordering::SeqCst),
+        "error" => *hits.last_error.lock().unwrap() = Some(text.clone()),
+        _ => {}
+    }
+    log(&app, &format!("page {kind}: {text}"));
+}
+
+/// One line in companion.log, in the app's log folder. It's kept short: past
+/// 256 KB it starts again.
+fn log(app: &AppHandle, line: &str) {
+    let Ok(dir) = app.path().app_log_dir() else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("companion.log");
+    if std::fs::metadata(&path)
+        .map(|m| m.len() > 256 * 1024)
+        .unwrap_or(false)
+    {
+        let _ = std::fs::remove_file(&path);
+    }
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let _ = writeln!(f, "{secs} {line}");
+    }
+}
+
 /// Close the orb and bring the main window back.
 #[tauri::command]
-pub fn companion_hide(app: AppHandle) {
+pub async fn companion_hide(app: AppHandle) {
     match app.get_webview_window(LABEL) {
         Some(w) => {
             let _ = w.close();
@@ -131,7 +229,7 @@ pub fn companion_drag(app: AppHandle) -> Result<(), String> {
 /// Where the orb is now, so only it takes clicks.
 #[tauri::command]
 pub fn companion_hits(rects: Vec<Rect>, hits: tauri::State<'_, Hits>) {
-    *hits.0.lock().unwrap() = rects;
+    *hits.rects.lock().unwrap() = rects;
 }
 
 /// Let clicks through everywhere but over the orb. Windows has no "click
@@ -139,7 +237,9 @@ pub fn companion_hits(rects: Vec<Rect>, hits: tauri::State<'_, Hits>) {
 /// second and the whole window is switched. Ends when the window closes.
 fn watch_cursor(app: AppHandle) {
     std::thread::spawn(move || {
-        let mut through = true;
+        // The window takes clicks until the page says where the orb is, so a
+        // page that never draws can't leave an invisible window on top.
+        let mut through = false;
         loop {
             std::thread::sleep(Duration::from_millis(40));
             let Some(w) = app.get_webview_window(LABEL) else {
@@ -152,13 +252,11 @@ fn watch_cursor(app: AppHandle) {
             };
             let x = (cursor.x - at.x as f64) / scale;
             let y = (cursor.y - at.y as f64) / scale;
-            let over = app
-                .state::<Hits>()
-                .0
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|r| r.holds(x, y));
+            let over = {
+                let state = app.state::<Hits>();
+                let rects = state.rects.lock().unwrap();
+                rects.is_empty() || rects.iter().any(|r| r.holds(x, y))
+            };
             if over == through {
                 through = !over;
                 let _ = w.set_ignore_cursor_events(through);

@@ -8,5 +8,10 @@ export default defineConfig({
   clearScreen: false,
   // The in-app guide reads docs/GUIDE.md from the repository root.
   server: { port: 1430, strictPort: true, fs: { allow: ["../.."] } },
-  build: { target: "es2022", chunkSizeWarningLimit: 1500 },
+  // The companion orb has its own small page, so the main app never loads in it.
+  build: {
+    target: "es2022",
+    chunkSizeWarningLimit: 1500,
+    rollupOptions: { input: { main: "index.html", companion: "companion.html" } },
+  },
 });

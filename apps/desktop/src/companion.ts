@@ -112,6 +112,9 @@ export async function startCompanion() {
     await listen("companion-ended", () => void stopCompanion()),
     await listen("companion-pause", () => void (paused ? resumeMic() : pauseMic())),
     await listen("companion-ready", () => ((lastPush = 0), push())),
+    await listen<string>("companion-failed", ({ payload }) => {
+      showPill({ phase: "error", text: `The companion didn't start: ${payload} Details are in companion.log in the app's log folder.` }, 12000);
+    }),
   );
   let reading = false;
   unlisten.push(

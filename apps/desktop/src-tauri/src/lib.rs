@@ -843,6 +843,7 @@ pub fn run() {
             companion::companion_hide,
             companion::companion_drag,
             companion::companion_hits,
+            companion::companion_report,
             router::route_command,
             conn::connections,
             pty::pty_open,

@@ -329,6 +329,7 @@ A small round agent that floats over every other app and listens without a key, 
 - Its ring shows what it's doing: it pulses with your voice while **listening**, spins while **thinking**, and shows a wave while **speaking**. What it heard and what it's answering show in a bubble beside it.
 - Hover over the orb for the **pause** button, which closes the mic until you click it again.
 - Your push-to-talk key still works. In companion mode it wakes the orb instead of opening the bar at the top.
+- If the orb doesn't appear within 10 seconds, agent-rs closes it, comes back and says why. What happened is written to `companion.log` in `%LOCALAPPDATA%\dev.marcel.agent-rs\logs`.
 
 ### When it listens
 
