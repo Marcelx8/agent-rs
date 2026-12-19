@@ -35,9 +35,17 @@ export function alike(a: string, b: string): number {
 /** Words Whisper often writes for "Claude". */
 const CLAUDE_LIKE = new Set(["claude", "claud", "cloud", "clawed", "clod", "clyde", "clode", "klaud", "klod", "glod", "claudia", "clout", "clawd"]);
 
-function isName(word: string, name: string): boolean {
+/**
+ * More of Whisper's spellings of "Claude", but common words too ("Code the
+ * login page"), so they only count after a greeting: "Hey code, open WhatsApp".
+ * A looser score would also take "Hey, could you ...", said to someone else.
+ */
+const CLAUDE_AFTER_GREETING = new Set(["code", "cod", "codes", "claw", "claws", "clued"]);
+
+function isName(word: string, name: string, greeted = false): boolean {
   if (alike(word, name) >= 0.6) return true;
-  return name === "claude" && CLAUDE_LIKE.has(word);
+  if (name !== "claude") return false;
+  return CLAUDE_LIKE.has(word) || (greeted && CLAUDE_AFTER_GREETING.has(word));
 }
 
 /**
@@ -86,7 +94,7 @@ export function wakeSplit(text: string, wakeWord: string): { woke: boolean; rest
   const said = words(text);
   let at = -1;
   if (said[0] && isName(said[0], name)) at = 0;
-  else if (said[1] && GREETINGS.has(said[0]) && isName(said[1], name)) at = 1;
+  else if (said[1] && GREETINGS.has(said[0]) && isName(said[1], name, true)) at = 1;
   // "Hey Claude" said as one word: "heyclaude".
   else if (said[0] && want.length > 1 && alike(said[0], want.join("")) >= 0.7) at = 0;
   if (at < 0) return { woke: false, rest: text };

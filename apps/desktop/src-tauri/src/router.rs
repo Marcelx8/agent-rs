@@ -286,21 +286,65 @@ const APP_WORDS: usize = 3;
 /// How well a name must fit before an app is opened.
 const APP_SURE: f32 = 0.6;
 
+/// Words Whisper adds after an app's name: "open WhatsApp desktop please",
+/// "open what's up this though".
+const APP_TAIL: &[&str] = &[
+    "this", "that", "it", "though", "desktop", "please", "now", "thanks", "thank", "you", "then",
+    "there", "so", "right", "quickly", "for", "me",
+];
+/// Words that make "open ..." a request rather than an app's name:
+/// "open the readme and fix the typo", "open notes in VS Code".
+const APP_JOINERS: &[&str] = &[
+    "and", "to", "in", "with", "for", "on", "from", "file", "folder", "it", "that", "this",
+];
+
+/// What "open ..." asks for: the names to try, longest first.
+#[derive(Debug, PartialEq)]
+struct AppAsk {
+    tries: Vec<String>,
+    /// The whole name was tried (three words at most), so a miss is answered
+    /// here; otherwise only leading words were, and a miss goes on to Claude.
+    whole: bool,
+}
+
 /// "open WhatsApp" -> "whatsapp": the app's name, if the words ask to open one.
-fn opens_app(said: &str) -> Option<String> {
+fn opens_app(said: &str) -> Option<AppAsk> {
     OPEN_LEADS.iter().find_map(|lead| {
         let rest = said.strip_prefix(lead)?;
-        let name = strip_filler(
-            rest,
-            &["the", "my", "app", "application", "program", "window"],
-        );
-        let n = word_count(&name);
-        // "open the readme and fix the typo", "open notes in VS Code": a request.
-        const JOINERS: &[&str] = &[
-            "and", "to", "in", "with", "for", "on", "from", "file", "folder", "it", "that", "this",
+        const DROP: &[&str] = &["the", "my", "app", "application", "program", "window"];
+        let mut words: Vec<&str> = rest
+            .split_whitespace()
+            .filter(|w| !DROP.contains(w))
+            .collect();
+        while words.len() > 1 && words.last().is_some_and(|w| APP_TAIL.contains(w)) {
+            words.pop();
+        }
+        if words.is_empty() {
+            return None;
+        }
+        if words.len() <= APP_WORDS && !words.iter().any(|w| APP_JOINERS.contains(w)) {
+            return Some(AppAsk {
+                tries: vec![words.join(" ")],
+                whole: true,
+            });
+        }
+        // Longer, with no word that turns it into a request: the name may be
+        // its first words, with more of Whisper's guesses after it.
+        const REQUEST: &[&str] = &[
+            "and", "to", "in", "with", "for", "on", "from", "file", "folder",
         ];
-        let joined = name.split_whitespace().any(|w| JOINERS.contains(&w));
-        ((1..=APP_WORDS).contains(&n) && !joined).then_some(name)
+        if words.iter().any(|w| REQUEST.contains(w)) {
+            return None;
+        }
+        let tries: Vec<String> = (1..=APP_WORDS.min(words.len()))
+            .rev()
+            .map(|n| words[..n].join(" "))
+            .filter(|t| !t.split_whitespace().any(|w| APP_JOINERS.contains(&w)))
+            .collect();
+        (!tries.is_empty()).then_some(AppAsk {
+            tries,
+            whole: false,
+        })
     })
 }
 
@@ -309,7 +353,31 @@ fn opens_app(said: &str) -> Option<String> {
 fn app_score(said: &str, label: &str) -> (f32, bool) {
     let by_words = name_score(said, label);
     let by_sound = sounds_alike(said, label) * 0.9;
-    (by_words.max(by_sound), by_words >= APP_SURE)
+    let by_letters = letters_alike(said, label) * 0.9;
+    (by_words.max(by_sound).max(by_letters), by_words >= APP_SURE)
+}
+
+/// The two names with spaces and punctuation removed, compared letter by
+/// letter: "what's up" and "WhatsApp" are "whatsup" and "whatsapp". Only for
+/// names of five letters or more, and only when they're close.
+fn letters_alike(said: &str, label: &str) -> f32 {
+    let squash = |s: &str| -> String {
+        s.to_lowercase()
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect()
+    };
+    let (a, b) = (squash(said), squash(label));
+    if a.chars().count() < 5 || b.chars().count() < 5 {
+        return 0.0;
+    }
+    let longest = a.chars().count().max(b.chars().count());
+    let score = 1.0 - distance(&a, &b) as f32 / longest as f32;
+    if score >= 0.75 {
+        score
+    } else {
+        0.0
+    }
 }
 
 /// The app to open for a spoken name: an open window to bring forward, or a
@@ -465,16 +533,25 @@ fn grammar(text: &str, live: &Live) -> Option<Routed> {
         }
     }
     // "open WhatsApp": a session by that name first, then an app, and never Claude.
-    if let Some(name) = opens_app(&said) {
-        if let Some((t, score)) = best_task(&name, live.tasks) {
-            if score >= 0.75 {
-                return Some(switch(t, score));
+    if let Some(ask) = opens_app(&said) {
+        let name = &ask.tries[0];
+        if ask.whole {
+            if let Some((t, score)) = best_task(name, live.tasks) {
+                if score >= 0.75 {
+                    return Some(switch(t, score));
+                }
             }
         }
         if !live.apps.is_empty() || !live.windows.is_empty() {
-            return Some(match find_app(&name, live) {
-                Ok(intent) => routed(intent, "grammar", 0.85),
-                Err(closest) => routed(
+            let mut closest = None;
+            for t in &ask.tries {
+                match find_app(t, live) {
+                    Ok(intent) => return Some(routed(intent, "grammar", 0.85)),
+                    Err(c) => closest = closest.or(c),
+                }
+            }
+            if ask.whole {
+                return Some(routed(
                     Intent::Unclear {
                         reason: match closest {
                             Some(c) => {
@@ -485,8 +562,8 @@ fn grammar(text: &str, live: &Live) -> Option<Routed> {
                     },
                     "grammar",
                     0.8,
-                ),
-            });
+                ));
+            }
         }
     }
     for lead in SWITCH_LEADS {
@@ -926,6 +1003,26 @@ mod tests {
             route("open the landing page", None),
             Some(Intent::SwitchTo { .. })
         ));
+    }
+
+    #[test]
+    fn open_ignores_words_whisper_adds_after_the_name() {
+        let opened = |text: &str| match route(text, None) {
+            Some(Intent::OpenApp { name, .. }) => name,
+            other => panic!("{text:?} gave {other:?}"),
+        };
+        assert_eq!(
+            opened("Hey Claude, open what's up this though."),
+            "WhatsApp"
+        );
+        assert_eq!(opened("open what's up this though"), "WhatsApp");
+        assert_eq!(opened("Open WhatsApp desktop please."), "WhatsApp");
+        assert_eq!(opened("open whatsup"), "WhatsApp");
+        assert_eq!(opened("open what's up this morning"), "WhatsApp");
+        // Still requests, for Claude.
+        assert_eq!(route("open notes in VS Code", None), None);
+        assert_eq!(route("open notes for the meeting tomorrow", None), None);
+        assert_eq!(route("open my holiday photos folder", None), None);
     }
 
     #[test]
