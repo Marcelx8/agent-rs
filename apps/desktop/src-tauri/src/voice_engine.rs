@@ -103,10 +103,10 @@ pub const WHISPER_DISTIL_SMALL_EN: Model = Model {
     ],
 };
 
-/// Fingerprints of the two archives above, not recorded yet: until they are,
-/// these models can't be downloaded (a download is only kept if it matches).
-const SMALL_EN_SHA256: &str = "";
-const DISTIL_SMALL_EN_SHA256: &str = "";
+/// Fingerprints of the two archives above (SHA-256 of the release files): a
+/// download is only kept if it matches.
+const SMALL_EN_SHA256: &str = "0cdba2b8aaab69e04847f3427cc9709574112e67913a1a84b7fec3a8729faa9a";
+const DISTIL_SMALL_EN_SHA256: &str = "1483a4ddd62ea2e892a366262740f4dd5e24fc6effecbdf277c5b2d34600f7f1";
 
 /// Silero's speech detector, for voice commands: it tells a voice from a
 /// noise, so a cough or the TV doesn't become a command. One small file.
