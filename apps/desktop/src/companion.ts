@@ -48,6 +48,9 @@ let level = 0;
 let caption = "";
 let captionUntil = 0;
 let failed = "";
+/** Stretches of speech that began while it was awake, still being typed out.
+ *  They count as said while awake, however long Whisper takes. */
+let owed = 0;
 const unlisten: UnlistenFn[] = [];
 const subs = new Set<() => void>();
 const changed = () => subs.forEach((f) => f());
@@ -62,6 +65,11 @@ export function useCompanionOn(): boolean {
 function settings() {
   const v = getState().settings?.voice;
   return { mode: v?.companionListen ?? "wake", wakeWord: v?.wakeWord?.trim() || "Hey Claude" };
+}
+
+/** One line in companion.log, so a run on Windows shows where things stop. */
+export function clog(text: string) {
+  void api.companionReport("main", text).catch(() => {});
 }
 
 function say(text: string, ms = 6000) {
@@ -107,8 +115,14 @@ export async function startCompanion() {
   failed = "";
   changed();
   unlisten.push(
-    await listen<{ id: number; text: string }>("heard", ({ payload }) => payload.id === listenId && void hear(payload.text)),
-    await listen<{ id: number; error: string }>("heard-error", ({ payload }) => payload.id === listenId && say(payload.error)),
+    await listen<{ id: number; text: string }>("heard", ({ payload }) => {
+      if (payload.id !== listenId) return clog(`heard "${payload.text}" from an old mic (${payload.id}, now ${listenId}), dropped`);
+      void hear(payload.text).catch((e) => clog(`hearing failed: ${e}`));
+    }),
+    await listen<{ id: number; error: string }>("heard-error", ({ payload }) => {
+      clog(`typing out failed: ${payload.error}`);
+      if (payload.id === listenId) say(payload.error);
+    }),
     await listen("companion-ended", () => void stopCompanion()),
     await listen("companion-pause", () => void (paused ? resumeMic() : pauseMic())),
     await listen("companion-ready", () => ((lastPush = 0), push())),
@@ -117,9 +131,15 @@ export async function startCompanion() {
     }),
   );
   let reading = false;
+  let lastPhase = voice.getPlayer().phase;
   unlisten.push(
     onPill(push),
     voice.onPlayer(() => {
+      const p = voice.getPlayer();
+      if (p.phase !== lastPhase) {
+        clog(`voice: ${lastPhase} -> ${p.phase}${p.error ? ` (${p.error.text})` : ""}`);
+        lastPhase = p.phase;
+      }
       // Once an answer has been read out, a follow-up needs no wake words for a moment.
       const now = voice.getPlayer().phase !== "idle";
       if (reading && !now) awakeUntil = Date.now() + AWAKE_MS;
@@ -166,10 +186,13 @@ async function openTheMic() {
   } catch (e) {
     const need = needModel(String(e));
     failed = need ? `${need.message} Open agent-rs to get it.` : String(e);
+    clog(`listening didn't start: ${String(e)}`);
     push();
     return;
   }
   listenId = id;
+  owed = 0;
+  clog(`mic opened (listening ${id}, ${settings().mode === "open" ? "open mic" : `wake words "${settings().wakeWord}"`})`);
   try {
     mic = await openMic(id, {
       onLevel: (l) => {
@@ -179,6 +202,9 @@ async function openTheMic() {
       onSpeech: (s) => {
         if (s !== speech) {
           speech = s;
+          // Speech that starts while awake is owed an answer, even if Whisper
+          // finishes after the awake time is up.
+          if (s && Date.now() < awakeUntil) owed++;
           push();
         }
       },
@@ -186,6 +212,7 @@ async function openTheMic() {
   } catch (e) {
     void api.listenCancel();
     failed = e instanceof Error ? e.message : String(e);
+    clog(`mic didn't open: ${failed}`);
     push();
     return;
   }
@@ -221,67 +248,80 @@ const CONTINUE = /^(continue|resume|carry on|go on)\b/i;
 
 /** One stretch of speech, typed out. */
 async function hear(text: string) {
-  if (!on || paused) return;
+  const fromAwake = owed > 0;
+  if (owed > 0) owed--;
+  if (!on || paused) return clog(`heard "${text}" while ${paused ? "paused" : "off"}, ignored`);
   const s = settings();
   const { woke, rest } = s.mode === "wake" ? wakeSplit(text, s.wakeWord) : { woke: false, rest: text };
   const reading = voice.getPlayer().phase !== "idle";
+  clog(`heard "${text}"${woke ? `, wake words found, rest "${rest}"` : ""}${reading ? ", while reading" : ""}${fromAwake ? ", begun while awake" : ""}`);
 
   // While a reply is being read, only the wake words or a stop word count.
   if (reading) {
     // "Continue" after a pause carries on reading, with or without the wake words.
     const said = (woke ? rest : text).trim();
     if (voice.getPlayer().phase === "paused" && CONTINUE.test(said)) {
+      clog("carrying on reading");
       await voice.resume();
       say("Carrying on.", 2000);
       return;
     }
     const stop = stopWords(woke ? rest || "stop" : text);
     if (woke && !rest) {
+      clog("wake words alone: stopped reading, listening");
       voice.stop();
       awakeUntil = Date.now() + AWAKE_MS;
       say("I'm listening.", 3000);
       return;
     }
     if (stop === "pause") {
+      clog("paused reading");
       await voice.pause();
       say("Paused. Say continue to carry on.", 4000);
       return;
     }
     if (stop === "stop") {
+      clog("stopped reading");
       voice.stop();
       say("Stopped.", 2000);
       return;
     }
-    if (!woke) return;
+    if (!woke) return clog("ignored: no wake words while reading (could be its own voice)");
     // The wake words with a request: stop reading and do it.
     voice.stop();
   }
 
   let request: string;
   if (s.mode === "open") {
-    if (!meant(text)) return;
+    if (!meant(text)) return clog("ignored: doesn't sound like a request");
     request = text;
   } else if (woke) {
     if (!rest) {
+      clog("wake words alone: awake");
       awakeUntil = Date.now() + AWAKE_MS;
       say("I'm listening.", 3000);
       return;
     }
     request = rest;
-  } else if (Date.now() < awakeUntil && meant(text)) {
+  } else if (fromAwake || Date.now() < awakeUntil) {
+    if (!meant(text)) return clog("ignored: awake, but doesn't sound like a request");
     request = text;
   } else {
-    return;
+    return clog(`ignored: no wake words ("${s.wakeWord}") and not awake`);
   }
 
   awakeUntil = 0;
   working++;
   say(`"${request}"`, 8000);
+  push();
   try {
-    await run(request, { speak: true });
+    clog(`asking: "${request}"`);
+    await run(request, { speak: true, companion: true, log: clog });
     const p = getPill();
+    clog(`done: ${p.phase} "${p.text}"`);
     if (p.text && p.phase !== "thinking") say(p.text, 6000);
   } catch (e) {
+    clog(`failed: ${e}`);
     say(String(e), 6000);
   } finally {
     working--;

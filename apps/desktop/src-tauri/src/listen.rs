@@ -21,6 +21,7 @@ use serde::Serialize;
 use serde_json::json;
 use sherpa_rs::silero_vad::{SileroVad, SileroVadConfig};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -47,6 +48,28 @@ struct Live {
     heard: bool,
     /// Hands-free: stretches of speech go to one worker, in order, instead of `jobs`.
     stream: Option<std::sync::mpsc::Sender<Vec<f32>>>,
+    /// Hands-free: what the mic did lately, for companion.log.
+    watch: MicWatch,
+}
+
+/// A few lines a minute about the mic while hands-free, so a log shows
+/// whether sound comes in, whether it's heard as speech, and where it went.
+struct MicWatch {
+    since: std::time::Instant,
+    peak: f32,
+    pieces: u32,
+    speaking: bool,
+}
+
+impl MicWatch {
+    fn new() -> Self {
+        MicWatch {
+            since: std::time::Instant::now(),
+            peak: 0.0,
+            pieces: 0,
+            speaking: false,
+        }
+    }
 }
 
 /// One stretch of speech heard hands-free, typed out.
@@ -114,6 +137,7 @@ pub fn listen_start(
         jobs: Vec::new(),
         heard: false,
         stream,
+        watch: MicWatch::new(),
     });
     // Load Whisper while you talk.
     let engine = engine.inner().clone();
@@ -128,6 +152,7 @@ pub fn listen_start(
 /// `x-rate` header. Answers whether a voice is being heard right now.
 #[tauri::command]
 pub fn listen_feed(
+    app: AppHandle,
     request: Request<'_>,
     core: CoreState<'_>,
     engine: EngineState<'_>,
@@ -160,8 +185,42 @@ pub fn listen_feed(
         return Ok(false);
     };
     live.take(&samples, rate);
+    let segments_before = live.heard;
     live.collect(engine.inner(), &lang);
-    Ok(live.vad.is_speech())
+    let speaking = live.vad.is_speech();
+    if live.stream.is_some() {
+        let w = &mut live.watch;
+        w.pieces += 1;
+        w.peak = samples.iter().fold(w.peak, |m, s| m.max(s.abs()));
+        if speaking != w.speaking {
+            w.speaking = speaking;
+            crate::companion::log(
+                &app,
+                if speaking {
+                    "mic: speech started"
+                } else {
+                    "mic: speech ended"
+                },
+            );
+        }
+        if !segments_before && live.heard {
+            crate::companion::log(&app, "mic: first stretch of speech sent to Whisper");
+        }
+        if w.since.elapsed() >= Duration::from_secs(15) {
+            crate::companion::log(
+                &app,
+                &format!(
+                    "mic: {} pieces at {rate} Hz in the last 15 s, loudest {:.3}",
+                    w.pieces, w.peak
+                ),
+            );
+            *w = MicWatch {
+                speaking: w.speaking,
+                ..MicWatch::new()
+            };
+        }
+    }
+    Ok(speaking)
 }
 
 /// Let go of the key: the rest is typed out and everything comes back joined.
@@ -275,15 +334,33 @@ fn said_worker(
     let (tx, rx) = std::sync::mpsc::channel::<Vec<f32>>();
     std::thread::spawn(move || {
         for samples in rx {
+            let secs = samples.len() as f32 / 16_000.0;
+            let started = std::time::Instant::now();
             let text = match engine.transcribe_pcm(&samples, &lang) {
                 Ok(t) => crate::voice::tidy(t.trim()),
                 Err(e) => {
+                    crate::companion::log(
+                        &app,
+                        &format!("whisper failed on {secs:.1} s of speech: {e}"),
+                    );
                     let _ = app.emit_to("main", "heard-error", json!({ "id": id, "error": e }));
                     continue;
                 }
             };
-            if !text.trim().is_empty() {
-                let _ = app.emit_to("main", "heard", Said { id, text });
+            let ms = started.elapsed().as_millis();
+            if text.trim().is_empty() {
+                crate::companion::log(
+                    &app,
+                    &format!("whisper: {secs:.1} s of speech, no words ({ms} ms)"),
+                );
+                continue;
+            }
+            crate::companion::log(
+                &app,
+                &format!("whisper: {secs:.1} s of speech, \"{text}\" ({ms} ms)"),
+            );
+            if let Err(e) = app.emit_to("main", "heard", Said { id, text }) {
+                crate::companion::log(&app, &format!("couldn't pass it to the main window: {e}"));
             }
         }
     });

@@ -214,10 +214,14 @@ async function stopListening() {
  * Sort what was said and do it. `speak` reads the answer aloud whatever the
  * setting says (the companion always answers out loud).
  */
-export async function run(text: string, opts: { speak?: boolean } = {}) {
+export async function run(text: string, opts: { speak?: boolean; companion?: boolean; log?: (line: string) => void } = {}) {
   const st = getState();
   const current = st.selected;
   const r = await api.routeCommand(text, current);
+  opts.log?.(`router: ${r.intent.kind} (${r.tier}, ${r.confidence.toFixed(2)})`);
+  // In companion mode a plain question goes to the quick session (Haiku, kept
+  // warm), not into whatever work session happens to be open.
+  if (opts.companion && r.intent.kind === "prompt") r.intent = { kind: "quick", text: r.intent.text };
   const how = r.tier === "claude" ? "" : r.tier === "local" ? " (local model)" : "";
   await act(r.intent, text, current, r.tier, r.confidence, how, opts.speak ?? false);
 }

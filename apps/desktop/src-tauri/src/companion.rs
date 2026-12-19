@@ -167,12 +167,15 @@ pub fn companion_report(app: AppHandle, kind: String, text: String, hits: tauri:
         "error" => *hits.last_error.lock().unwrap() = Some(text.clone()),
         _ => {}
     }
-    log(&app, &format!("page {kind}: {text}"));
+    // The orb's page reports "ready" and "error"; the main window reports
+    // each step from hearing you to answering ("main").
+    let from = if kind == "main" { "main" } else { "orb" };
+    log(&app, &format!("{from} {kind}: {text}"));
 }
 
 /// One line in companion.log, in the app's log folder. It's kept short: past
 /// 256 KB it starts again.
-fn log(app: &AppHandle, line: &str) {
+pub fn log(app: &AppHandle, line: &str) {
     let Ok(dir) = app.path().app_log_dir() else {
         return;
     };
