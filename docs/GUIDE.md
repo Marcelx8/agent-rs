@@ -343,7 +343,7 @@ Set this in **Settings > Companion**.
 - **Wake words** (the default): it only acts on what starts with your wake words, **Hey Claude** unless you change them. "Hey Claude, what's left on the API task?" After it answers, it stays awake for 8 seconds, so you can follow up without the wake words.
 - **Open mic**: it acts on anything you say that sounds like a request. Short noise like "thank you" or a cough is left alone.
 
-The wake words are found in what Whisper writes down, so there's no separate wake-word model to download. A name Whisper often mishears ("Hey Cloud") still counts, and after a greeting so do "code" and "claw" ("Hey code, open WhatsApp"), but not on their own, so "Code the login page" doesn't wake it. It also counts and so does a short clip that only sounds like it ("Take Lord", "Make good"): that wakes the orb up and it listens for your request.
+The wake words are found in what Whisper writes down, so there's no separate wake-word model to download. A name Whisper often mishears ("Hey Cloud") still counts, and after a greeting so do "code" and "claw" ("Hey code, open WhatsApp"), but not on their own, so "Code the login page" doesn't wake it. A short clip that only sounds like it ("Take Lord", "Make good") also counts: it wakes the orb up and it listens for your request.
 
 Wake words said on their own are the hardest part, because Whisper hears very little. To help:
 
