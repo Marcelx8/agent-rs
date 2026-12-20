@@ -138,6 +138,8 @@ export interface Settings {
   images: ImageSettings;
   /** Let the main session read the screen (read only). */
   screenReading: boolean;
+  /** Let the main session press and scroll too (each click asks first). */
+  screenActions: boolean;
 }
 
 export interface ImageSettings {
@@ -323,6 +325,31 @@ export type ScreenLook = {
   tokens: number;
 };
 
+/** One action on a control from a screen look. */
+export type ScreenAct = {
+  action: "focus" | "press" | "toggle" | "expand" | "collapse" | "select" | "scroll";
+  /** "12", "o3", or null for the window (scroll only). */
+  target: string | null;
+  /** The look's state id, e.g. "s4". */
+  state: string;
+  direction: "up" | "down" | "left" | "right" | null;
+  dryRun: boolean;
+};
+
+/** What an action did, with the window after it. */
+export type ScreenActResult = {
+  done: boolean;
+  said: string;
+  /** A risky press from the panel: the question to confirm first. */
+  confirm: string | null;
+  before: string;
+  changes: string[] | null;
+  look: ScreenLook | null;
+};
+
+/** The main session wants to click: the user says yes or no. */
+export type ScreenAsk = { id: number; question: string; risky: boolean; seconds: number };
+
 /** Text read from a picture on this computer. */
 export type PictureText = { body: string; source: "ocr" | "window"; coverage: number; words: number };
 
@@ -376,6 +403,9 @@ export const api = {
   /** Read a window's controls (read only). No window: the one behind agent-rs. */
   screenLook: (window: number | null = null, within: number | null = null) =>
     invoke<ScreenLook>("screen_look", { window, within }),
+  screenAct: (act: ScreenAct, confirmed = false) => invoke<ScreenActResult>("screen_act", { act, confirmed }),
+  screenAnswer: (id: number, yes: boolean) => invoke<void>("screen_answer", { id, yes }),
+  screenResume: () => invoke<void>("screen_resume"),
   captureWindow: (id: number, readText: boolean, marks: boolean) => invoke<WindowCapture>("capture_window", { id, readText, marks }),
   /** Windows' OCR on RGBA pixels; null where it isn't available. */
   readImageText: (rgba: Uint8Array, w: number, h: number) =>

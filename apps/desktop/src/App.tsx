@@ -5,6 +5,7 @@ import { TaskView } from "./components/TaskView";
 import { NewTask } from "./components/NewTask";
 import { AgentMark } from "./components/AgentMark";
 import { ContextPanel } from "./components/ContextPanel";
+import { ScreenAsk } from "./components/ScreenAsk";
 import { CommandPill } from "./components/CommandPill";
 import { startVoiceCommands } from "./commands";
 import { Button, Dialog } from "./components/ui";
@@ -230,6 +231,7 @@ export default function App() {
         </main>
       )}
       <CommandPill onSettings={() => setDialog("settings")} />
+      <ScreenAsk />
       {dialog === "new" && <NewTask onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} />}
       <Suspense fallback={null}>
         {dialog === "settings" && <SettingsDialog onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} />}

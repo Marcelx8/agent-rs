@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { RefreshCw, ScanEye } from "lucide-react";
-import { api, type ScreenLook, type WindowInfo } from "../api";
+import { MousePointerClick, RefreshCw, ScanEye } from "lucide-react";
+import { api, type ScreenAct, type ScreenActResult, type ScreenLook, type WindowInfo } from "../api";
 import { closeScreen, openScreen, useApp } from "../state";
 import { Button, Dialog, inputClass } from "./ui";
 
-/** What a look found, shown the way the main session reads it. A debug view:
- * nothing here clicks or types. */
+/** What a look found, shown the way the main session reads it, and a row to
+ * try one action on it yourself. A debug view: nothing here types. */
 export function ScreenDialog() {
   const look = useApp((s) => s.screen.look);
   const [windows, setWindows] = useState<WindowInfo[]>([]);
@@ -39,8 +39,9 @@ export function ScreenDialog() {
   return (
     <Dialog title="Screen reading" icon={<ScanEye />} onClose={closeScreen} wide>
       <p className="text-[12px] text-muted">
-        What agent-rs reads from a window's accessibility tree, exactly as the main session would get it. Read only: nothing
-        is clicked or typed. Password fields show their name, never their value.
+        What agent-rs reads from a window's accessibility tree, exactly as the main session would get it. Password fields
+        show their name, never their value. Below the list you can try an action yourself: nothing is typed, and a press
+        that sends, deletes or pays asks you first.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <select
@@ -74,6 +75,7 @@ export function ScreenDialog() {
       </div>
       {error && <p className="text-[13px] text-err">{error}</p>}
       {look && <Summary look={look} />}
+      {look && <ActRow look={look} />}
       {look ? (
         <pre className="max-h-[48vh] overflow-auto rounded-md border border-line bg-raised p-3 text-[12px] leading-[1.5] whitespace-pre-wrap">
           {look.list}
@@ -105,6 +107,108 @@ function Summary({ look }: { look: ScreenLook }) {
           The list stopped at a limit. Type a control's number and press Look inside to see what's in it.
         </p>
       )}
+    </div>
+  );
+}
+
+const ACTIONS: ScreenAct["action"][] = ["press", "toggle", "expand", "collapse", "select", "focus", "scroll"];
+
+/** Try one action on the current look, as the main session would. */
+function ActRow({ look }: { look: ScreenLook }) {
+  const [action, setAction] = useState<ScreenAct["action"]>("press");
+  const [target, setTarget] = useState("");
+  const [direction, setDirection] = useState<NonNullable<ScreenAct["direction"]>>("down");
+  const [dryRun, setDryRun] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<{ text: string; ok: boolean } | null>(null);
+  const [confirm, setConfirm] = useState<string | null>(null);
+
+  const t = target.trim();
+  const off = /^o\d+$/i.test(t);
+  const needsDir = action === "scroll" && !off;
+  const valid = (t === "" ? action === "scroll" : /^o?\d+$/i.test(t)) && (!off || action === "scroll");
+
+  const send = async (confirmed: boolean) => {
+    setBusy(true);
+    setSaid(null);
+    setConfirm(null);
+    try {
+      const r: ScreenActResult = await api.screenAct(
+        { action, target: t || null, state: look.state, direction: needsDir ? direction : null, dryRun },
+        confirmed,
+      );
+      if (r.confirm) {
+        setConfirm(r.confirm);
+        return;
+      }
+      setSaid({ text: r.said, ok: r.done || dryRun });
+      // The window after the action (or now, when the list was out of date).
+      if (r.look) openScreen(r.look);
+    } catch (e) {
+      setSaid({ text: String(e), ok: false });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-2 rounded-md border border-line p-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <MousePointerClick className="size-4 text-muted" />
+        <select
+          className={`${inputClass} w-[120px]`}
+          value={action}
+          onChange={(e) => setAction(e.target.value as ScreenAct["action"])}
+          aria-label="Action"
+        >
+          {ACTIONS.map((a) => (
+            <option key={a} value={a}>
+              {a}
+            </option>
+          ))}
+        </select>
+        <input
+          className={`${inputClass} w-[88px]`}
+          placeholder={action === "scroll" ? "No., oN or none" : "No."}
+          value={target}
+          onChange={(e) => setTarget(e.target.value.replace(/[^0-9oO]/g, ""))}
+          aria-label="Control number, or o-number for an off-screen control"
+        />
+        {needsDir && (
+          <select
+            className={`${inputClass} w-[96px]`}
+            value={direction}
+            onChange={(e) => setDirection(e.target.value as typeof direction)}
+            aria-label="Scroll direction"
+          >
+            {(["down", "up", "left", "right"] as const).map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+        )}
+        <label className="flex items-center gap-1.5 text-[13px] text-muted">
+          <input type="checkbox" checked={dryRun} onChange={(e) => setDryRun(e.target.checked)} />
+          Dry run
+        </label>
+        <Button onClick={() => send(false)} disabled={busy || !valid}>
+          {dryRun ? "Check" : "Do it"}
+        </Button>
+        <span className="text-[12px] text-muted">on {look.state}</span>
+      </div>
+      {confirm && (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-err/50 px-2.5 py-2">
+          <p className="flex-1 text-[13px]">{confirm}</p>
+          <Button small onClick={() => setConfirm(null)}>
+            No
+          </Button>
+          <Button small tone="danger" onClick={() => send(true)} disabled={busy}>
+            Yes, do it
+          </Button>
+        </div>
+      )}
+      {said && <p className={`text-[13px] whitespace-pre-wrap ${said.ok ? "text-text" : "text-err"}`}>{said.text}</p>}
     </div>
   );
 }

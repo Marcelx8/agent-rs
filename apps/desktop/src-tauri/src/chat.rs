@@ -608,6 +608,11 @@ pub async fn send_message(
         return Err("Type a message first.".into());
     }
     let core = core.inner().clone();
+    if core.task(&task_id)?.role.as_deref() == Some("main") {
+        // The user is talking to the main session again: an Esc-twice stop
+        // of screen actions ends here.
+        crate::hands::resume();
+    }
     if !images.is_empty() && core.task(&task_id)?.agent != Agent::Claude {
         return Err("Only Claude sessions take pasted images.".into());
     }

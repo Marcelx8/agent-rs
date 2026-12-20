@@ -210,6 +210,14 @@ export function SettingsDialog({ onClose, onAgents }: { onClose: () => void; onA
           label="Let the main session read the screen"
           hint="It can list a window's buttons, fields and text (read only, password values never). Saying 'what's on screen' and the Screen reading panel work either way."
         />
+        {s.screenReading && (
+          <Toggle
+            checked={s.screenActions ?? false}
+            onChange={(v) => setS({ ...s, screenActions: v })}
+            label="Let the main session press and scroll there too"
+            hint="It can press buttons, flip switches, open menus and scroll, through Windows' accessibility tree. It asks you here before every click; focus and scroll don't ask. It never types. Press Esc twice to stop it."
+          />
+        )}
       </fieldset>
 
       <div className="rounded-lg border border-line px-3 py-2.5 flex items-center gap-3">

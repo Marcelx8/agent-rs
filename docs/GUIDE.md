@@ -329,16 +329,27 @@ The picture button and **Ctrl+V** end in the same place. Use whichever is closer
 
 ## Reading the screen (Windows)
 
-agent-rs can read a window as a short list of its buttons, fields, checkboxes, tabs and links, with their state, plus some of its text. It comes from Windows' accessibility tree, the same one screen readers use, so it costs far fewer tokens than a screenshot. This is the first step towards agent-rs clicking and typing for you; for now it only reads.
+agent-rs can read a window as a short list of its buttons, fields, checkboxes, tabs and links, with their state, plus some of its text. It comes from Windows' accessibility tree, the same one screen readers use, so it costs far fewer tokens than a screenshot. With a second switch on, the main session can also press, toggle and scroll there, asking you before every click. It never types yet.
 
 - **The Screen reading panel:** the eye button in the side list. Pick a window (or leave it on the window behind agent-rs) and press **Look**. You see the list exactly as the main session would get it, with a state number, how long it took and about how many tokens it is.
 - **Say "what's on screen"** (or "read the screen", "look at my screen") with the voice key: it reads the window you're in and opens the panel. In companion mode it tells you out loud instead.
 - **The main session** can read the screen with its `look_at_screen` tool only when **Settings > Let the main session read the screen** is on. It's off until you turn it on.
-- **Scrolled out of view:** controls in parts of the window you'd have to scroll to (further down a Settings page, say) are listed at the end under **off screen**, by name and state but without numbers: nothing can act on them until they're scrolled into view.
+- **Scrolled out of view:** controls in parts of the window you'd have to scroll to (further down a Settings page, say) are listed at the end under **off screen** with an o-number (`o3`). The only thing you can do to one is scroll it into view; the fresh list then gives it a normal number.
 - **Rows** of a list or table come as one line each, with their fields after the name (a file's date, type and size).
 - **Long lists** stop at 80 controls. Type a control's number and press **Look inside** (the main session passes `within`) to list what's inside it, such as a long file list.
 - **Password fields** are listed by name only. agent-rs never reads what's in them, here or in a window capture.
-- Each look gets a state number (`s7`). It only changes when the list does. Later, a click will have to name the state it was planned on, so nothing is pressed on an old picture.
+- Each look gets a state number (`s7`). It only changes when the list does. Every action names the state it was planned on, so nothing is pressed on an old picture.
+
+### Acting on the screen
+
+- **Turn it on:** **Settings > Let the main session press and scroll there too** (it shows once screen reading is on). It's off until you turn it on.
+- **What it can do:** press a button or link, turn a switch on or off, open or close a menu or tree item, select a tab or list item, focus a control, and scroll. Everything goes through the control's own accessibility actions: the mouse never moves. It can't type yet, and a password field can only be focused.
+- **It asks first:** before every press, toggle, open, close or select, a card at the top of agent-rs asks you, naming the control and the app ("Turn on toggle "Bluetooth" in Settings?"). **Yes, do it** goes ahead; **No**, Esc, or no answer within a minute means no, and the main session is told to ask you what you'd like instead. Focus and scroll don't ask. A control whose name, help text or window has a word like send, delete, pay, buy, install or sign out is marked in red, and Enter won't answer it by accident.
+- **Nothing on an old picture:** right before acting, agent-rs reads the control again. If its name, type, state or place changed, or the window's title changed, nothing is done and the main session gets the window as it is now to plan again.
+- **After each action** it looks again and hands back only what changed (`+` and `-` lines) with the new state number, or the whole list when numbers moved.
+- **Esc twice** (quickly, anywhere) stops screen actions: a question that's waiting counts as no, and the main session can't act again until you send it a message or press **Go on**.
+- **Try it yourself:** the Screen reading panel has an action row under the list: pick an action, type a control number (or `o3` to scroll one into view, or nothing to scroll the window), tick **Dry run** to check it without doing it, and press **Do it**. Your own clicks from the panel don't ask, except risky ones.
+- Some apps answer an action by opening a menu or dialog that closes again when agent-rs's question card takes the focus. If that happens, answer and ask the main session to try again, or do that step yourself.
 - Browsers and Electron apps (Edge, Chrome, Slack, VS Code, Obsidian) build their page's list only once something asks for it, so the first look at one waits up to a second for the page to appear. They don't need `--force-renderer-accessibility`. Games, and apps that draw everything themselves (Minecraft, the Warp terminal), list next to nothing.
 
 ## Voice commands
@@ -475,7 +486,7 @@ What carries across sessions: the preferences it keeps (above), the main session
 - **The window:** a strict content policy (no outside scripts, frames or form posts), only the app permissions it needs, and links that try to load inside the window open in your browser instead.
 - **Previews and diagrams:** mocks run in a sandboxed frame on their own address, with no access to the app, its storage or its commands; each page is handed out once, to its frame; their own requests can't leave the preview, and they can load only page files (styles, scripts, pictures, fonts, media) from the session's folder, never hidden files. Diagrams render in strict mode.
 - **Voice:** Kokoro and Whisper run inside the app's backend, never in the page. Their models are downloaded only when you press Download, and only used if they match the fingerprint built into agent-rs. With your own servers, only an address on this computer is allowed. Your recording goes to Whisper and nowhere else, and isn't saved.
-- **Reading the screen:** read only. The main session can read a window only when you turn it on in Settings. Password fields are never read, and the list is handed over inside `<screen>` tags as the app's own words, never as instructions.
+- **Reading the screen:** the main session can read a window only when you turn it on in Settings, and act on one only with the second switch on too. Every click waits for your yes in agent-rs, it never types, and Esc twice stops it. Password fields are never read, and the list is handed over inside `<screen>` tags as the app's own words, never as instructions.
 - **Local models:** the default address is 127.0.0.1, and the app warns you if the address points at another computer. Start `llama-server` with `--host 127.0.0.1`.
 
 ## Speed

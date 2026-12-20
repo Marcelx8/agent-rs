@@ -207,6 +207,11 @@ pub struct Settings {
     /// work either way, because you start those yourself.
     #[serde(default)]
     pub screen_reading: bool,
+    /// Lets the main session press, toggle and scroll in windows too
+    /// (act_on_screen). Off by default, and it needs screen_reading. Every
+    /// click still asks the user first.
+    #[serde(default)]
+    pub screen_actions: bool,
 }
 
 /// How pictures are prepared before they go to a session.
@@ -389,6 +394,7 @@ impl Default for Settings {
             voice: VoiceSettings::default(),
             images: ImageSettings::default(),
             screen_reading: false,
+            screen_actions: false,
         }
     }
 }
