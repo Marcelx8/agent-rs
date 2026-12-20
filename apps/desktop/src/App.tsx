@@ -17,6 +17,7 @@ import { MOD, hasMod, shortcut } from "./platform";
 const SettingsDialog = lazy(() => import("./components/SettingsDialog").then((m) => ({ default: m.SettingsDialog })));
 const AgentsDialog = lazy(() => import("./components/AgentsDialog").then((m) => ({ default: m.AgentsDialog })));
 const PreviewModal = lazy(() => import("./components/PreviewModal").then((m) => ({ default: m.PreviewModal })));
+const ScreenDialog = lazy(() => import("./components/ScreenDialog").then((m) => ({ default: m.ScreenDialog })));
 const GuideDialog = lazy(() => import("./components/GuideDialog").then((m) => ({ default: m.GuideDialog })));
 
 type DialogName = "new" | "settings" | "agents" | "shortcuts" | "guide";
@@ -54,6 +55,7 @@ export default function App() {
   const tasks = useApp((s) => s.tasks);
   const selected = useApp((s) => s.selected);
   const pref = useApp((s) => s.settings?.theme);
+  const screenOpen = useApp((s) => s.screen.open);
   const theme = useTheme(pref);
   const [dialog, setDialog] = useState<DialogName | null>(null);
   const statuses = useApp((s) => s.agents);
@@ -243,6 +245,7 @@ export default function App() {
           />
         )}
         {dialog === "guide" && <GuideDialog onClose={() => setDialog(null)} />}
+        {screenOpen && <ScreenDialog />}
         {preview && <PreviewModal preview={preview} />}
       </Suspense>
       {quickError && (

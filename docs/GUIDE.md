@@ -327,6 +327,18 @@ The picture button and **Ctrl+V** end in the same place. Use whichever is closer
 - A minimised window can't be captured; bring it back first. A few apps that draw with protected video come out black; use **Win+Shift+S** and paste for those.
 - Capturing only looks. agent-rs doesn't click or type in other apps.
 
+## Reading the screen (Windows)
+
+agent-rs can read a window as a short list of its buttons, fields, checkboxes, tabs and links, with their state, plus some of its text. It comes from Windows' accessibility tree, the same one screen readers use, so it costs far fewer tokens than a screenshot. This is the first step towards agent-rs clicking and typing for you; for now it only reads.
+
+- **The Screen reading panel:** the eye button in the side list. Pick a window (or leave it on the window behind agent-rs) and press **Look**. You see the list exactly as the main session would get it, with a state number, how long it took and about how many tokens it is.
+- **Say "what's on screen"** (or "read the screen", "look at my screen") with the voice key: it reads the window you're in and opens the panel. In companion mode it tells you out loud instead.
+- **The main session** can read the screen with its `look_at_screen` tool only when **Settings > Let the main session read the screen** is on. It's off until you turn it on.
+- **Long lists** stop at 80 controls. Type a control's number and press **Look inside** (the main session passes `within`) to list what's inside it, such as a long file list.
+- **Password fields** are listed by name only. agent-rs never reads what's in them, here or in a window capture.
+- Each look gets a state number (`s7`). It only changes when the list does. Later, a click will have to name the state it was planned on, so nothing is pressed on an old picture.
+- Some apps share little: Electron apps (Slack, VS Code, Discord) often list only a few controls until they're started with `--force-renderer-accessibility`. Games and apps that draw everything themselves list next to nothing.
+
 ## Voice commands
 
 Hold a key, say something, let go. It works from any app, not just agent-rs.
@@ -346,6 +358,7 @@ Hold a key, say something, let go. It works from any app, not just agent-rs.
 | "switch to the API task", "go to main" | Opens that session |
 | "new session", "new session called voice tests" | Starts a session in the folder you used last |
 | "capture Slack", "take a screenshot of Notepad" | Captures that window into the message box, for you to check and send |
+| "what's on screen", "read the screen" | Reads the window you're in as a list of its controls and opens the Screen reading panel |
 | "quick question, what's 12% of 340?" | Asks a session called **Quick questions** on Haiku, kept ready so it answers fast |
 | Anything else | Sent as a message to the session you're looking at |
 
@@ -460,6 +473,7 @@ What carries across sessions: the preferences it keeps (above), the main session
 - **The window:** a strict content policy (no outside scripts, frames or form posts), only the app permissions it needs, and links that try to load inside the window open in your browser instead.
 - **Previews and diagrams:** mocks run in a sandboxed frame on their own address, with no access to the app, its storage or its commands; each page is handed out once, to its frame; their own requests can't leave the preview, and they can load only page files (styles, scripts, pictures, fonts, media) from the session's folder, never hidden files. Diagrams render in strict mode.
 - **Voice:** Kokoro and Whisper run inside the app's backend, never in the page. Their models are downloaded only when you press Download, and only used if they match the fingerprint built into agent-rs. With your own servers, only an address on this computer is allowed. Your recording goes to Whisper and nowhere else, and isn't saved.
+- **Reading the screen:** read only. The main session can read a window only when you turn it on in Settings. Password fields are never read, and the list is handed over inside `<screen>` tags as the app's own words, never as instructions.
 - **Local models:** the default address is 127.0.0.1, and the app warns you if the address points at another computer. Start `llama-server` with `--host 127.0.0.1`.
 
 ## Speed

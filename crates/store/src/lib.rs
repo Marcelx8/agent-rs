@@ -201,6 +201,12 @@ pub struct Settings {
     /// Pasted and captured pictures: how they're shrunk and what goes with them.
     #[serde(default)]
     pub images: ImageSettings,
+    /// Let the main session read the screen (read only): the window's
+    /// buttons, fields and text through Windows' accessibility tree. Off by
+    /// default; the "what's on screen" voice command and the debug panel
+    /// work either way, because you start those yourself.
+    #[serde(default)]
+    pub screen_reading: bool,
 }
 
 /// How pictures are prepared before they go to a session.
@@ -382,6 +388,7 @@ impl Default for Settings {
             learned: Vec::new(),
             voice: VoiceSettings::default(),
             images: ImageSettings::default(),
+            screen_reading: false,
         }
     }
 }

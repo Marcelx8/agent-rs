@@ -10,7 +10,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
 import { api, type AppOption, type Intent, type Task } from "./api";
-import { getState, selectTask } from "./state";
+import { getState, openScreen, selectTask } from "./state";
 import { parseReply } from "./session";
 import * as voice from "./voice";
 import { needModel } from "./voiceModels";
@@ -392,6 +392,22 @@ async function act(intent: Intent, heard: string, current: string | null, tier: 
       if (target !== current) await selectTask(target);
       attachWindow(target, intent.windowId);
       return settle({ phase: "done", text: `Capturing ${intent.app || intent.title}${how}. It's in the message box to check before you send.` }, 4000);
+    }
+    case "look": {
+      let look;
+      try {
+        look = await api.screenLook();
+      } catch (e) {
+        return settle({ phase: "error", text: String(e) }, 6000);
+      }
+      // The panel lives in the main window; the companion answers out loud.
+      if (!opts.companion) openScreen(look);
+      const name = look.app || look.title || "That window";
+      const focus = look.controls.find((c) => c.focused);
+      const count = `${look.controls.length} ${look.controls.length === 1 ? "control" : "controls"}`;
+      const text = focus ? `${name}: ${count}. ${focus.name || focus.role} has the focus.` : `${name}: ${count}.`;
+      if (opts.companion) void voice.play(`look:${Date.now()}`, text);
+      return settle({ phase: "done", text }, 5000);
     }
     case "openApp": {
       if (intent.confirm) {

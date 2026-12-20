@@ -68,6 +68,11 @@ pub async fn list_windows() -> Result<Vec<WindowInfo>, String> {
         .map_err(|e| e.to_string())?
 }
 
+/// The window list, from any thread (the hands module uses it).
+pub(crate) fn list_windows_now() -> Result<Vec<WindowInfo>, String> {
+    imp::list_windows()
+}
+
 /// Bring an open window to the front.
 pub async fn focus_window(id: i64) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || imp::focus(id))
@@ -586,7 +591,11 @@ mod imp {
                     && rect.y < area.h;
                 if inside && holds_text(kind) {
                     let mut t = name.clone();
-                    if kind == UIA_EditControlTypeId || kind == UIA_DocumentControlTypeId {
+                    // A password field's value is never read.
+                    let password = el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(true);
+                    if (kind == UIA_EditControlTypeId || kind == UIA_DocumentControlTypeId)
+                        && !password
+                    {
                         if let Ok(v) =
                             el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
                         {

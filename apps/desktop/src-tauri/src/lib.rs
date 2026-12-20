@@ -9,6 +9,7 @@ mod claude;
 mod companion;
 mod conn;
 mod gpu_whisper;
+mod hands;
 mod listen;
 mod local;
 mod mcp;
@@ -835,6 +836,7 @@ pub fn run() {
             voice::voice_remove,
             voice::voice_warm,
             capture::list_windows,
+            hands::screen_look,
             capture::capture_window,
             capture::read_image_text,
             listen::listen_start,

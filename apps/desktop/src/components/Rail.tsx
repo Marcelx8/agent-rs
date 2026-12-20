@@ -9,12 +9,13 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  ScanEye,
   Settings2,
   SquareTerminal,
 } from "lucide-react";
 import { AGENTS, type Task } from "../api";
 import { AGENT_INFO, statusLine } from "../agents";
-import { selectTask, toggleRail, useApp, useNow, useRenderTimer } from "../state";
+import { openScreen, selectTask, toggleRail, useApp, useNow, useRenderTimer } from "../state";
 import { money } from "../format";
 import { BUSY, sessionLine } from "../status";
 import { scVar } from "../session";
@@ -168,6 +169,9 @@ function Full({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain }: Pro
               : `${ready} of ${AGENTS.length} ready`}
           </span>
         </button>
+        <IconButton label="Screen reading" onClick={() => openScreen()}>
+          <ScanEye />
+        </IconButton>
         <IconButton label="Guide" onClick={onGuide}>
           <BookOpen />
         </IconButton>
@@ -350,6 +354,9 @@ function Strip({ onNew, onSettings, onAgents, onGuide, onMain }: Props) {
           <Plus />
         </IconButton>
       </nav>
+      <IconButton label="Screen reading" onClick={() => openScreen()}>
+        <ScanEye />
+      </IconButton>
       <IconButton label="Guide" onClick={onGuide}>
         <BookOpen />
       </IconButton>

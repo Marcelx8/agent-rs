@@ -85,6 +85,8 @@ pub enum Intent {
     Prompt {
         text: String,
     },
+    /// Read the window behind agent-rs as a list of its controls (read only).
+    Look,
     /// A command that named something that isn't open.
     Unclear {
         reason: String,
@@ -314,6 +316,26 @@ const REPEAT: &[&str] = &[
     "again",
     "what did you say",
 ];
+/// "What's on screen": the opener, then the screen, in any of these forms.
+const LOOK_OPEN: &[&str] = &[
+    "what's on",
+    "whats on",
+    "what s on",
+    "what is on",
+    "read",
+    "look at",
+    "describe",
+];
+const LOOK_SCREEN: &[&str] = &["screen", "my screen", "the screen", "this screen"];
+
+fn is_look(said: &str) -> bool {
+    LOOK_OPEN.iter().any(|open| {
+        said.strip_prefix(open)
+            .and_then(|r| r.strip_prefix(' '))
+            .is_some_and(|rest| LOOK_SCREEN.contains(&rest))
+    })
+}
+
 const CANCEL: &[&str] = &[
     "cancel",
     "cancel that",
@@ -780,6 +802,9 @@ fn grammar(text: &str, live: &Live) -> Option<Routed> {
     }
     if is(REPEAT) {
         return Some(routed(Intent::Repeat, "grammar", 0.95));
+    }
+    if is_look(&said) {
+        return Some(routed(Intent::Look, "grammar", 0.95));
     }
     if is(CANCEL) {
         return Some(
@@ -1282,6 +1307,25 @@ mod tests {
 
     fn route(text: &str, current: Option<&str>) -> Option<Intent> {
         routes(text, current, false)
+    }
+
+    #[test]
+    fn what_is_on_screen_reads_the_screen() {
+        for said in [
+            "What's on screen?",
+            "hey Claude, what's on my screen",
+            "what\u{2019}s on the screen",
+            "what is on my screen",
+            "read the screen please",
+            "look at my screen",
+        ] {
+            assert_eq!(route(said, None), Some(Intent::Look), "{said}");
+        }
+        assert_ne!(
+            route("read the screen reader docs", None),
+            Some(Intent::Look)
+        );
+        assert_ne!(route("what's on the menu", None), Some(Intent::Look));
     }
 
     #[test]

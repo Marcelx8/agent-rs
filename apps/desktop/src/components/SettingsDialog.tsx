@@ -204,6 +204,12 @@ export function SettingsDialog({ onClose, onAgents }: { onClose: () => void; onA
           label="Run everything locally"
           hint="New sessions and the main session use the local model instead of Claude. For when Claude is off or not connected. Local sessions can't read or change files."
         />
+        <Toggle
+          checked={s.screenReading ?? false}
+          onChange={(v) => setS({ ...s, screenReading: v })}
+          label="Let the main session read the screen"
+          hint="It can list a window's buttons, fields and text (read only, password values never). Saying 'what's on screen' and the Screen reading panel work either way."
+        />
       </fieldset>
 
       <div className="rounded-lg border border-line px-3 py-2.5 flex items-center gap-3">

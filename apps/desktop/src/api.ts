@@ -136,6 +136,8 @@ export interface Settings {
   learned: Learned[];
   voice: VoiceSettings;
   images: ImageSettings;
+  /** Let the main session read the screen (read only). */
+  screenReading: boolean;
 }
 
 export interface ImageSettings {
@@ -280,6 +282,7 @@ export type Intent =
   | { kind: "openApp"; name: string; appId: string | null; windowId: number | null; heardAs: string | null; confirm: boolean }
   | { kind: "chooseApp"; heardAs: string; options: AppOption[] }
   | { kind: "openWhat" }
+  | { kind: "look" }
   | { kind: "quick"; text: string }
   | { kind: "prompt"; text: string }
   | { kind: "unclear"; reason: string };
@@ -287,6 +290,34 @@ export type Routed = { intent: Intent; tier: "grammar" | "match" | "local" | "cl
 
 /** A window that can be captured (Windows). */
 export type WindowInfo = { id: number; title: string; app: string };
+
+/** One control in a screen look. */
+export type ScreenControl = {
+  n: number;
+  role: string;
+  name: string;
+  state: string | null;
+  value: string | null;
+  password: boolean;
+  focused: boolean;
+  rect: { x: number; y: number; w: number; h: number };
+};
+
+/** A window read through Windows' accessibility tree (read only). */
+export type ScreenLook = {
+  state: string;
+  windowId: number;
+  title: string;
+  app: string;
+  controls: ScreenControl[];
+  text: string[];
+  seen: number;
+  capped: boolean;
+  within: number | null;
+  ms: number;
+  list: string;
+  tokens: number;
+};
 
 /** Text read from a picture on this computer. */
 export type PictureText = { body: string; source: "ocr" | "window"; coverage: number; words: number };
@@ -338,6 +369,9 @@ export const api = {
   heardApps: () => invoke<Record<string, string>>("heard_apps"),
   forgetHeardApp: (heard: string) => invoke<void>("forget_heard_app", { heard }),
   listWindows: () => invoke<WindowInfo[]>("list_windows"),
+  /** Read a window's controls (read only). No window: the one behind agent-rs. */
+  screenLook: (window: number | null = null, within: number | null = null) =>
+    invoke<ScreenLook>("screen_look", { window, within }),
   captureWindow: (id: number, readText: boolean, marks: boolean) => invoke<WindowCapture>("capture_window", { id, readText, marks }),
   /** Windows' OCR on RGBA pixels; null where it isn't available. */
   readImageText: (rgba: Uint8Array, w: number, h: number) =>

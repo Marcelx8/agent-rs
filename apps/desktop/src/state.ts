@@ -10,6 +10,7 @@ import {
   type LogEntry,
   type LoginCheck,
   type ModelOption,
+  type ScreenLook,
   type Settings,
   type SlashCommand,
   type Task,
@@ -45,6 +46,8 @@ interface State {
   preview: Preview | null;
   /** What happened across all sessions, newest last. */
   feed: FeedItem[];
+  /** The screen-reading panel: open, with the latest look if there is one. */
+  screen: { open: boolean; look: ScreenLook | null };
   /** When the activity list was last opened. */
   feedSeen: number;
   ready: boolean;
@@ -89,6 +92,7 @@ let state: State = {
   connections: null,
   checkingConnections: false,
   preview: null,
+  screen: { open: false, look: null },
   feed: loadFeed(),
   feedSeen: Number(localStorage.getItem("agentrs.feedSeen") ?? 0),
   ready: false,
@@ -249,6 +253,15 @@ export function toggleContext(open?: boolean) {
   const next = open ?? !state.contextOpen;
   localStorage.setItem("agentrs.context", next ? "open" : "closed");
   set({ contextOpen: next });
+}
+
+/** Open the screen-reading panel, with a look to show if there is one. */
+export function openScreen(look?: ScreenLook) {
+  set((s) => ({ screen: { open: true, look: look ?? s.screen.look } }));
+}
+
+export function closeScreen() {
+  set((s) => ({ screen: { ...s.screen, open: false } }));
 }
 
 export function toggleRail(open?: boolean) {
