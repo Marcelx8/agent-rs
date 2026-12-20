@@ -259,7 +259,7 @@ pub(crate) fn tools() -> Value {
         },
         {
             "name": "look_at_screen",
-            "description": "Read one window on the user's screen, read only: a numbered list of its buttons, fields, checkboxes, tabs and links with their state, plus some of its text, from Windows' accessibility tree. Much cheaper than a screenshot. Nothing is clicked or typed. Works only when the user has turned on screen reading in Settings. Password fields are listed without their value.",
+            "description": "Read one window on the user's screen, read only: a numbered list of its buttons, fields, checkboxes, tabs and links with their state, plus some of its text, from Windows' accessibility tree. Much cheaper than a screenshot. Nothing is clicked or typed. Works only when the user has turned on screen reading in Settings. Password fields are listed without their value. Controls in parts scrolled out of view are listed by name under \"off screen\", without numbers: you can tell the user where they are, but nothing can act on them until they are scrolled into view.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

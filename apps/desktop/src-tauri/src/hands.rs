@@ -35,10 +35,53 @@ pub struct Control {
     pub state: Option<String>,
     /// A field's text. Never set for a password field.
     pub value: Option<String>,
+    /// A list row's own fields (Explorer's Date modified, Type, Size...),
+    /// shown on the row's line instead of as controls of their own.
+    pub fields: Vec<Field>,
     pub password: bool,
     pub focused: bool,
     /// In window pixels.
     pub rect: Rect,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Field {
+    /// Empty for a bare piece of text.
+    pub name: String,
+    pub value: String,
+}
+
+/// Fields kept on one row's line, at most.
+const MAX_FIELDS: usize = 6;
+
+/// Put a field of a list row on the row's line. `value` is none for plain
+/// text, whose words are its name. Empty fields and ones that only repeat the
+/// row's name are left out.
+pub fn fold_field(row: &mut Control, name: &str, value: Option<&str>) {
+    let (name, value) = match value {
+        Some(v) => (name, v),
+        None => ("", name),
+    };
+    if value.trim().is_empty()
+        || value == row.name
+        || row.fields.len() >= MAX_FIELDS
+        || row.fields.iter().any(|f| f.value == value)
+    {
+        return;
+    }
+    row.fields.push(Field {
+        name: name.into(),
+        value: value.into(),
+    });
+}
+
+/// A control scrolled out of view: no number, since nothing can act on it
+/// until it's scrolled into view.
+pub fn offscreen_line(role: &str, name: &str, state: Option<&str>) -> String {
+    match state {
+        Some(st) => format!("{role} \"{name}\" {st}"),
+        None => format!("{role} \"{name}\""),
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -51,6 +94,8 @@ pub struct Look {
     pub app: String,
     pub controls: Vec<Control>,
     pub text: Vec<String>,
+    /// Controls in parts of the window scrolled out of view, as lines.
+    pub offscreen: Vec<String>,
     /// Elements walked.
     pub seen: u32,
     /// The walk stopped at a limit, so the list is partial.
@@ -70,6 +115,11 @@ pub fn clean(s: &str, max: usize) -> String {
     let mut out = String::new();
     let mut space = false;
     for c in s.chars() {
+        // Invisible direction marks and zero-width characters (Explorer puts
+        // them around dates): no meaning for a model, only tokens.
+        if matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}') {
+            continue;
+        }
         let c = match c {
             '"' => '\'',
             c if c.is_whitespace() || c.is_control() => ' ',
@@ -107,9 +157,24 @@ pub fn line(c: &Control) -> String {
         s.push_str(st);
     }
     if !c.password {
-        if let Some(v) = &c.value {
+        if let Some(v) = c.value.as_ref().filter(|v| **v != c.name) {
             s.push_str(&format!(" = \"{v}\""));
         }
+    }
+    if !c.fields.is_empty() {
+        let fields: Vec<String> = c
+            .fields
+            .iter()
+            .map(|f| {
+                if f.name.is_empty() {
+                    format!("\"{}\"", f.value)
+                } else {
+                    format!("{}: \"{}\"", f.name, f.value)
+                }
+            })
+            .collect();
+        s.push_str(" — ");
+        s.push_str(&fields.join(", "));
     }
     if c.focused {
         s.push_str(" (focused)");
@@ -126,6 +191,8 @@ pub fn render(
     within: Option<u32>,
     controls: &[Control],
     text: &[String],
+    offscreen: &[String],
+    offscreen_more: bool,
     seen: u32,
     capped: bool,
 ) -> String {
@@ -155,6 +222,17 @@ pub fn render(
             out.push_str("  ");
             out.push_str(t);
             out.push('\n');
+        }
+    }
+    if !offscreen.is_empty() {
+        out.push_str("off screen (scroll to reach them; no numbers until they're in view):\n");
+        for o in offscreen {
+            out.push_str("  ");
+            out.push_str(o);
+            out.push('\n');
+        }
+        if offscreen_more {
+            out.push_str("  and more\n");
         }
     }
     if capped {
@@ -274,6 +352,10 @@ mod imp {
     /// often to look again meanwhile.
     const PAGE_WAIT: Duration = Duration::from_millis(1000);
     const PAGE_POLL: Duration = Duration::from_millis(100);
+    /// Controls listed from parts scrolled out of view, at most.
+    const MAX_OFFSCREEN: usize = 30;
+    /// Time for the off-screen part of a walk, after the screen itself.
+    const OFFSCREEN_BUDGET: Duration = Duration::from_millis(500);
 
     type Reply = Sender<Result<Look, String>>;
 
@@ -417,6 +499,8 @@ mod imp {
                 controls,
                 elements,
                 text,
+                offscreen,
+                offscreen_more,
                 seen,
                 capped,
                 ..
@@ -429,6 +513,8 @@ mod imp {
                 line(c).hash(&mut h);
             }
             text.hash(&mut h);
+            // Not the off-screen list: how much of it fits the time varies
+            // from look to look, and nothing can act on it anyway.
             let hash = h.finish();
             if hash != self.last_hash || window_id != self.last_window || self.counter == 0 {
                 self.counter += 1;
@@ -445,6 +531,8 @@ mod imp {
                 target.within,
                 &controls,
                 &text,
+                &offscreen,
+                offscreen_more,
                 seen,
                 capped,
             );
@@ -456,6 +544,7 @@ mod imp {
                 app,
                 controls,
                 text,
+                offscreen,
                 seen,
                 capped,
                 within: target.within,
@@ -505,43 +594,108 @@ mod imp {
                 h: frame.bottom - frame.top,
             };
 
-            let mut controls = Vec::new();
+            let mut controls: Vec<Control> = Vec::new();
             let mut elements = Vec::new();
             let mut text: Vec<String> = Vec::new();
             let mut seen = 0u32;
             let mut capped = false;
             let mut documents = 0u32;
             let mut filled = 0u32;
-            let mut stack: Vec<(IUIAutomationElement, u32)> = Vec::new();
+            // What's on screen is walked first; parts scrolled out of view
+            // wait in `later` and are walked after, for the off-screen list.
+            // Each entry: the element, its depth, the row it sits in (an
+            // index into `controls`).
+            let mut stack: Vec<(IUIAutomationElement, u32, Option<usize>)> = Vec::new();
+            let mut later: Vec<(IUIAutomationElement, u32)> = Vec::new();
+            let mut offscreen: Vec<String> = Vec::new();
+            let mut offscreen_more = false;
+            // When the off-screen part started, to keep it short.
+            let mut off_since: Option<Instant> = None;
             if let Ok(c) = unsafe {
                 self.walker
                     .GetFirstChildElementBuildCache(&root, &self.cache)
             } {
-                stack.push((c, 1));
+                stack.push((c, 1, None));
             }
-            while let Some((el, depth)) = stack.pop() {
+            loop {
+                let (el, depth, row, off) = if let Some((e, d, r)) = stack.pop() {
+                    (e, d, r, false)
+                } else if let Some((e, d)) = later.pop() {
+                    let since = *off_since.get_or_insert_with(Instant::now);
+                    if offscreen.len() >= MAX_OFFSCREEN || since.elapsed() > OFFSCREEN_BUDGET {
+                        offscreen_more = true;
+                        break;
+                    }
+                    (e, d, None, true)
+                } else {
+                    break;
+                };
                 seen += 1;
                 if seen > MAX_ELEMENTS || started.elapsed() > BUDGET {
-                    capped = true;
+                    // Out of time in the off-screen part: the screen itself was read whole.
+                    if !off {
+                        capped = true;
+                    }
                     break;
                 }
                 if let Ok(next) = unsafe {
                     self.walker
                         .GetNextSiblingElementBuildCache(&el, &self.cache)
                 } {
-                    stack.push((next, depth));
+                    if off {
+                        later.push((next, depth));
+                    } else {
+                        stack.push((next, depth, row));
+                    }
                 }
                 let info = read(&el, origin);
+                if !off && info.offscreen {
+                    later.push((el, depth));
+                    continue;
+                }
+                let child = |depth: u32| {
+                    if depth < MAX_DEPTH {
+                        unsafe { self.walker.GetFirstChildElementBuildCache(&el, &self.cache) }.ok()
+                    } else {
+                        None
+                    }
+                };
+                if off {
+                    if info.enabled && !info.password {
+                        if let Some(role) = role(info.kind, info.toggle.is_some()) {
+                            let l = offscreen_line(role, &clean(&info.name, MAX_NAME), info.state().as_deref());
+                            if !offscreen.contains(&l) {
+                                offscreen.push(l);
+                            }
+                        }
+                    }
+                    if let Some(c) = child(depth) {
+                        later.push((c, depth + 1));
+                    }
+                    continue;
+                }
                 let inside = info.rect.w > 0
                     && info.rect.h > 0
                     && info.rect.x + info.rect.w > area.x
                     && info.rect.y + info.rect.h > area.y
                     && info.rect.x < area.x + area.w
                     && info.rect.y < area.y + area.h;
-                if info.offscreen || !inside {
+                if !inside {
                     continue;
                 }
-                if info.kind == UIA_TextControlTypeId {
+                let mut row_here = row;
+                let folds = info.kind == UIA_TextControlTypeId
+                    || (info.kind == UIA_EditControlTypeId && !info.password);
+                if let (Some(r), true) = (row, folds) {
+                    // A field of a list row (Explorer's Name, Date modified,
+                    // Size...) goes on the row's line, not a line of its own.
+                    let v = if info.kind == UIA_EditControlTypeId {
+                        info.value.as_deref()
+                    } else {
+                        None
+                    };
+                    fold_field(&mut controls[r], &clean(&info.name, MAX_NAME), v.map(|v| clean(v, MAX_VALUE)).as_deref());
+                } else if info.kind == UIA_TextControlTypeId {
                     let t = clean(&info.name, MAX_NAME);
                     if !t.is_empty() && text.len() < MAX_TEXT && !text.contains(&t) {
                         text.push(t);
@@ -562,26 +716,26 @@ mod imp {
                             } else {
                                 info.value.as_deref().map(|v| clean(v, MAX_VALUE))
                             },
+                            fields: Vec::new(),
                             password: info.password,
                             focused: info.focused,
                             rect: info.rect,
                         });
                         elements.push(el.clone());
+                        if matches!(role, "list item" | "row") {
+                            row_here = Some(controls.len() - 1);
+                        }
                     }
                 }
                 let is_document = info.kind == UIA_DocumentControlTypeId;
                 if is_document {
                     documents += 1;
                 }
-                if depth < MAX_DEPTH {
-                    if let Ok(c) =
-                        unsafe { self.walker.GetFirstChildElementBuildCache(&el, &self.cache) }
-                    {
-                        if is_document {
-                            filled += 1;
-                        }
-                        stack.push((c, depth + 1));
+                if let Some(c) = child(depth) {
+                    if is_document {
+                        filled += 1;
                     }
+                    stack.push((c, depth + 1, row_here));
                 }
             }
             Ok(Walk {
@@ -591,6 +745,8 @@ mod imp {
                 controls,
                 elements,
                 text,
+                offscreen,
+                offscreen_more,
                 seen,
                 capped,
                 documents,
@@ -607,6 +763,8 @@ mod imp {
         controls: Vec<Control>,
         elements: Vec<IUIAutomationElement>,
         text: Vec<String>,
+        offscreen: Vec<String>,
+        offscreen_more: bool,
         seen: u32,
         capped: bool,
         /// Web pages (UIA documents) seen, and how many of them had anything in them.
@@ -798,6 +956,7 @@ mod tests {
             name: name.into(),
             state: None,
             value: None,
+            fields: Vec::new(),
             password: false,
             focused: false,
             rect: Rect {
@@ -814,6 +973,10 @@ mod tests {
         assert_eq!(clean("  Save\n\"draft\"\t now ", 80), "Save 'draft' now");
         assert_eq!(clean("abcdefgh", 5), "abcd…");
         assert_eq!(clean("", 5), "");
+        assert_eq!(
+            clean("\u{200e}20 \u{200e}Dec \u{200e}2026 \u{200f}\u{200e}18:18", 80),
+            "20 Dec 2026 18:18"
+        );
     }
 
     #[test]
@@ -847,6 +1010,8 @@ mod tests {
             None,
             &[c(1, "button", "Add device")],
             &["Bluetooth & devices".into()],
+            &[],
+            false,
             1500,
             true,
         );
@@ -870,6 +1035,7 @@ mod tests {
             app: String::new(),
             controls: vec![],
             text: vec![],
+            offscreen: vec![],
             seen: 0,
             capped: false,
             within: None,
@@ -906,5 +1072,40 @@ mod tests {
         // Other apps never wait, page or not.
         assert!(!page_not_ready("CabinetWClass", 0, 0));
         assert!(!page_not_ready("ApplicationFrameWindow", 0, 0));
+    }
+
+    #[test]
+    fn a_rows_fields_go_on_its_line() {
+        let mut r = c(20, "list item", "file1.txt");
+        r.value = Some("file1.txt".into());
+        fold_field(&mut r, "Name", Some("file1.txt"));
+        fold_field(&mut r, "Date modified", Some("20 Dec 2026 18:18"));
+        fold_field(&mut r, "Type", Some("Text Document"));
+        fold_field(&mut r, "Size", Some("0 bytes"));
+        fold_field(&mut r, "Tags", Some(""));
+        fold_field(&mut r, "Unread", None);
+        assert_eq!(
+            line(&r),
+            "20 list item \"file1.txt\" — Date modified: \"20 Dec 2026 18:18\", Type: \"Text Document\", Size: \"0 bytes\", \"Unread\""
+        );
+    }
+
+    #[test]
+    fn controls_out_of_view_are_listed_without_numbers() {
+        let list = render(
+            "Settings",
+            "SystemSettings",
+            "s3",
+            None,
+            &[c(1, "button", "Devices")],
+            &[],
+            &[offscreen_line("toggle", "Bluetooth", Some("on")), offscreen_line("button", "Add device", None)],
+            true,
+            200,
+            false,
+        );
+        assert!(list.contains(
+            "off screen (scroll to reach them; no numbers until they're in view):\n  toggle \"Bluetooth\" on\n  button \"Add device\"\n  and more\n"
+        ));
     }
 }

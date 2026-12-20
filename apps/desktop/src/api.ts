@@ -298,6 +298,8 @@ export type ScreenControl = {
   name: string;
   state: string | null;
   value: string | null;
+  /** A list row's own fields, shown on the row's line. */
+  fields: { name: string; value: string }[];
   password: boolean;
   focused: boolean;
   rect: { x: number; y: number; w: number; h: number };
@@ -311,6 +313,8 @@ export type ScreenLook = {
   app: string;
   controls: ScreenControl[];
   text: string[];
+  /** Controls in parts scrolled out of view, as lines (no numbers). */
+  offscreen: string[];
   seen: number;
   capped: boolean;
   within: number | null;

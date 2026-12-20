@@ -334,6 +334,8 @@ agent-rs can read a window as a short list of its buttons, fields, checkboxes, t
 - **The Screen reading panel:** the eye button in the side list. Pick a window (or leave it on the window behind agent-rs) and press **Look**. You see the list exactly as the main session would get it, with a state number, how long it took and about how many tokens it is.
 - **Say "what's on screen"** (or "read the screen", "look at my screen") with the voice key: it reads the window you're in and opens the panel. In companion mode it tells you out loud instead.
 - **The main session** can read the screen with its `look_at_screen` tool only when **Settings > Let the main session read the screen** is on. It's off until you turn it on.
+- **Scrolled out of view:** controls in parts of the window you'd have to scroll to (further down a Settings page, say) are listed at the end under **off screen**, by name and state but without numbers: nothing can act on them until they're scrolled into view.
+- **Rows** of a list or table come as one line each, with their fields after the name (a file's date, type and size).
 - **Long lists** stop at 80 controls. Type a control's number and press **Look inside** (the main session passes `within`) to list what's inside it, such as a long file list.
 - **Password fields** are listed by name only. agent-rs never reads what's in them, here or in a window capture.
 - Each look gets a state number (`s7`). It only changes when the list does. Later, a click will have to name the state it was planned on, so nothing is pressed on an old picture.
