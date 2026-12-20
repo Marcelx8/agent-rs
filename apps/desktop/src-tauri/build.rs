@@ -55,7 +55,17 @@ fn main() {
         }
         _ => {}
     }
-    tauri_build::build()
+    // Debug builds on Windows: sherpa-rs-sys links msvcrtd (the debug C
+    // runtime), while Tauri links the C runtime statically by default. With
+    // both in one program, memory from one heap is freed on the other, and
+    // the debug heap stops the app at start with "Debug Assertion Failed:
+    // _CrtIsValidHeapPointer(block)". Use the DLL runtime there; release
+    // builds (and the installer) keep Tauri's static one.
+    let debug = std::env::var("PROFILE").as_deref() == Ok("debug");
+    let attrs = tauri_build::Attributes::new().windows_attributes(
+        tauri_build::WindowsAttributes::new().static_vc_runtime(!debug),
+    );
+    tauri_build::try_build(attrs).expect("tauri build step failed")
 }
 
 /// libclang 23 makes broken whisper.cpp bindings (whisper_full_params comes
