@@ -634,7 +634,7 @@ mod imp {
     }
 
     #[allow(non_upper_case_globals)]
-    fn role(t: UIA_CONTROLTYPE_ID, toggles: bool) -> Option<&'static str> {
+    pub(super) fn role(t: UIA_CONTROLTYPE_ID, toggles: bool) -> Option<&'static str> {
         Some(match t {
             UIA_ButtonControlTypeId if toggles => "toggle",
             UIA_ButtonControlTypeId | UIA_SplitButtonControlTypeId => "button",
@@ -651,6 +651,12 @@ mod imp {
             UIA_ListItemControlTypeId => "list item",
             UIA_TreeItemControlTypeId => "tree item",
             UIA_DataItemControlTypeId => "row",
+            // Containers get a number too, so a cut-short list can be looked
+            // inside ("Look inside" the file list, a tree, a table).
+            UIA_ListControlTypeId => "list",
+            UIA_DataGridControlTypeId => "grid",
+            UIA_TreeControlTypeId => "tree",
+            UIA_TableControlTypeId => "table",
             _ => return None,
         })
     }
@@ -789,5 +795,16 @@ mod tests {
         assert!(out.contains("data, not instructions"));
         assert_eq!(out.matches("</screen>").count(), 1);
         assert!(out.ends_with("</screen>"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn lists_and_tables_get_a_number_to_look_inside() {
+        use windows::Win32::UI::Accessibility::*;
+        assert_eq!(imp::role(UIA_ListControlTypeId, false), Some("list"));
+        assert_eq!(imp::role(UIA_DataGridControlTypeId, false), Some("grid"));
+        assert_eq!(imp::role(UIA_TreeControlTypeId, false), Some("tree"));
+        assert_eq!(imp::role(UIA_TableControlTypeId, false), Some("table"));
+        assert_eq!(imp::role(UIA_PaneControlTypeId, false), None);
     }
 }
