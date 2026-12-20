@@ -5,7 +5,8 @@ import { closeScreen, openScreen, useApp } from "../state";
 import { Button, Dialog, inputClass } from "./ui";
 
 /** What a look found, shown the way the main session reads it, and a row to
- * try one action on it yourself. A debug view: nothing here types. */
+ * try one action on it yourself. A debug view: typing here goes into the
+ * window you picked, never into a password field, terminal or Run box. */
 export function ScreenDialog() {
   const look = useApp((s) => s.screen.look);
   const [windows, setWindows] = useState<WindowInfo[]>([]);
@@ -40,8 +41,8 @@ export function ScreenDialog() {
     <Dialog title="Screen reading" icon={<ScanEye />} onClose={closeScreen} wide>
       <p className="text-[12px] text-muted">
         What agent-rs reads from a window's accessibility tree, exactly as the main session would get it. Password fields
-        show their name, never their value. Below the list you can try an action yourself: nothing is typed, and a press
-        that sends, deletes or pays asks you first.
+        show their name, never their value. Below the list you can try an action yourself, typing included. A press or key
+        that sends, deletes or pays asks you first, and so does typed text with a line break.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <select
@@ -111,7 +112,18 @@ function Summary({ look }: { look: ScreenLook }) {
   );
 }
 
-const ACTIONS: ScreenAct["action"][] = ["press", "toggle", "expand", "collapse", "select", "focus", "scroll"];
+const ACTIONS: ScreenAct["action"][] = [
+  "press",
+  "toggle",
+  "expand",
+  "collapse",
+  "select",
+  "focus",
+  "scroll",
+  "set",
+  "type",
+  "key",
+];
 
 /** Try one action on the current look, as the main session would. */
 function ActRow({ look }: { look: ScreenLook }) {
@@ -119,6 +131,8 @@ function ActRow({ look }: { look: ScreenLook }) {
   const [target, setTarget] = useState("");
   const [direction, setDirection] = useState<NonNullable<ScreenAct["direction"]>>("down");
   const [dryRun, setDryRun] = useState(false);
+  const [text, setText] = useState("");
+  const [keys, setKeys] = useState("");
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<{ text: string; ok: boolean } | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
@@ -126,7 +140,12 @@ function ActRow({ look }: { look: ScreenLook }) {
   const t = target.trim();
   const off = /^o\d+$/i.test(t);
   const needsDir = action === "scroll" && !off;
-  const valid = (t === "" ? action === "scroll" : /^o?\d+$/i.test(t)) && (!off || action === "scroll");
+  const writes = action === "set" || action === "type";
+  const valid =
+    (t === "" ? action === "scroll" || action === "key" : /^o?\d+$/i.test(t)) &&
+    (!off || action === "scroll") &&
+    (action !== "type" || text !== "") &&
+    (action !== "key" || keys.trim() !== "");
 
   const send = async (confirmed: boolean) => {
     setBusy(true);
@@ -134,7 +153,15 @@ function ActRow({ look }: { look: ScreenLook }) {
     setConfirm(null);
     try {
       const r: ScreenActResult = await api.screenAct(
-        { action, target: t || null, state: look.state, direction: needsDir ? direction : null, dryRun },
+        {
+          action,
+          target: t || null,
+          state: look.state,
+          direction: needsDir ? direction : null,
+          dryRun,
+          text: writes ? text : null,
+          keys: action === "key" ? keys : null,
+        },
         confirmed,
       );
       if (r.confirm) {
@@ -169,11 +196,20 @@ function ActRow({ look }: { look: ScreenLook }) {
         </select>
         <input
           className={`${inputClass} w-[88px]`}
-          placeholder={action === "scroll" ? "No., oN or none" : "No."}
+          placeholder={action === "scroll" ? "No., oN or none" : action === "key" ? "No. or none" : "No."}
           value={target}
           onChange={(e) => setTarget(e.target.value.replace(/[^0-9oO]/g, ""))}
           aria-label="Control number, or o-number for an off-screen control"
         />
+        {action === "key" && (
+          <input
+            className={`${inputClass} w-[120px]`}
+            placeholder="ctrl+s, enter"
+            value={keys}
+            onChange={(e) => setKeys(e.target.value)}
+            aria-label="Key to press, e.g. ctrl+s"
+          />
+        )}
         {needsDir && (
           <select
             className={`${inputClass} w-[96px]`}
@@ -197,6 +233,16 @@ function ActRow({ look }: { look: ScreenLook }) {
         </Button>
         <span className="text-[12px] text-muted">on {look.state}</span>
       </div>
+      {writes && (
+        <textarea
+          className={`${inputClass} w-full min-h-[60px] font-mono text-[12.5px]`}
+          placeholder={action === "set" ? "The field's new text (empty clears it)" : "Text to type; a line break presses Enter"}
+          value={text}
+          maxLength={1000}
+          onChange={(e) => setText(e.target.value)}
+          aria-label={action === "set" ? "The field's new text" : "Text to type"}
+        />
+      )}
       {confirm && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-err/50 px-2.5 py-2">
           <p className="flex-1 text-[13px]">{confirm}</p>

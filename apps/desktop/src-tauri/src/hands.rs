@@ -315,15 +315,18 @@ pub async fn screen_look(window: Option<i64>, within: Option<u32>) -> Result<Loo
 // ---------------------------------------------------------------------------
 // Phase 2: safe actions. Focus, press, toggle, expand, collapse, select and
 // scroll a control from the latest look, through UI Automation patterns: no
-// mouse, no typing. Every action names the state it was planned on and is
-// refused if the window changed since. Every click from the main session
-// waits for the user's yes in the app. Pressing Esc twice stops them all.
+// mouse. Typing (phase 3) sets a field's text, types into a field, or presses
+// a key, and always shows the exact text first. Every action names the state
+// it was planned on and is refused if the window changed since. Every click
+// and every keystroke from the main session waits for the user's yes in the
+// app. Pressing Esc twice stops them all.
 
 /// An action, as the main session's tool and the panel send it.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Act {
-    /// focus, press (or invoke), toggle, expand, collapse, select, scroll.
+    /// focus, press (or invoke), toggle, expand, collapse, select, scroll,
+    /// set, type, key.
     pub action: String,
     /// A control number ("12"), an off-screen control ("o3"), or none for
     /// the whole window (scroll only).
@@ -337,6 +340,12 @@ pub struct Act {
     /// Check everything, do nothing.
     #[serde(default)]
     pub dry_run: bool,
+    /// The text to set or type (set and type only).
+    #[serde(default)]
+    pub text: Option<String>,
+    /// The key to press, e.g. "ctrl+s" or "enter" (key only).
+    #[serde(default)]
+    pub keys: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -348,11 +357,17 @@ pub enum Verb {
     Collapse,
     Select,
     Scroll,
+    /// Replace a field's text (Value pattern).
+    Set,
+    /// Type into a field, key by key.
+    Type,
+    /// Press a key or a shortcut.
+    Key,
 }
 
 impl Verb {
-    /// Whether it changes something in the app, the way a click would.
-    /// Focus and scroll only move what's shown.
+    /// Whether it changes something in the app, the way a click or a
+    /// keystroke would. Focus and scroll only move what's shown.
     pub fn clicks(self) -> bool {
         !matches!(self, Verb::Focus | Verb::Scroll)
     }
@@ -386,6 +401,310 @@ pub struct Step {
     /// Bring the window back to the front before acting (after the user
     /// answered in agent-rs).
     pub refocus: bool,
+    /// What to set or type, line breaks as "\n".
+    pub text: Option<String>,
+    /// The key to press.
+    pub keys: Option<Keys>,
+}
+
+/// Characters typed or set in one action, at most.
+pub const MAX_TYPE: usize = 1000;
+
+/// A key with its modifiers, e.g. Ctrl+Shift+S.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Keys {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    /// One of KEY_NAMES, a letter or a digit, lower case.
+    pub key: String,
+}
+
+/// Keys that can be pressed by name, besides letters and digits.
+const KEY_NAMES: &[&str] = &[
+    "enter",
+    "tab",
+    "esc",
+    "backspace",
+    "delete",
+    "insert",
+    "home",
+    "end",
+    "pageup",
+    "pagedown",
+    "up",
+    "down",
+    "left",
+    "right",
+    "space",
+    "f1",
+    "f2",
+    "f3",
+    "f4",
+    "f5",
+    "f6",
+    "f7",
+    "f8",
+    "f9",
+    "f10",
+    "f11",
+    "f12",
+];
+
+impl Keys {
+    /// As shown to the user: "Ctrl+Shift+S", "Enter".
+    pub fn label(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if self.ctrl {
+            parts.push("Ctrl".into());
+        }
+        if self.alt {
+            parts.push("Alt".into());
+        }
+        if self.shift {
+            parts.push("Shift".into());
+        }
+        parts.push(match self.key.as_str() {
+            "esc" => "Esc".into(),
+            "pageup" => "Page Up".into(),
+            "pagedown" => "Page Down".into(),
+            k if k.len() == 1 => k.to_uppercase(),
+            k if k.starts_with('f') && k.len() > 1 => k.to_uppercase(),
+            k => {
+                let mut c = k.chars();
+                c.next()
+                    .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                    .unwrap_or_default()
+            }
+        });
+        parts.join("+")
+    }
+
+    /// Keys that send, delete or close: always worth a second look.
+    pub fn risky(&self) -> bool {
+        matches!(self.key.as_str(), "enter" | "delete")
+            || (self.alt && self.key == "f4")
+            || (self.ctrl && matches!(self.key.as_str(), "w" | "q" | "d"))
+    }
+}
+
+/// Read "ctrl+shift+s", "Enter" or "alt+f4". The Windows key and shortcuts
+/// that reach the whole system are refused.
+pub fn parse_keys(s: &str) -> Result<Keys, String> {
+    let mut k = Keys {
+        ctrl: false,
+        alt: false,
+        shift: false,
+        key: String::new(),
+    };
+    let lower = s.trim().to_lowercase();
+    if lower.is_empty() {
+        return Err("Name the key to press, e.g. \"enter\" or \"ctrl+s\".".into());
+    }
+    let parts: Vec<&str> = lower.split('+').map(str::trim).collect();
+    for (i, part) in parts.iter().enumerate() {
+        let last = i + 1 == parts.len();
+        match *part {
+            "ctrl" | "control" if !last => k.ctrl = true,
+            "alt" if !last => k.alt = true,
+            "shift" if !last => k.shift = true,
+            "win" | "windows" | "meta" | "super" | "cmd" | "start" => {
+                return Err("The Windows key isn't allowed: its shortcuts reach the whole system (Run, the Start menu, settings).".into())
+            }
+            p if last => {
+                k.key = match p {
+                    "return" => "enter".into(),
+                    "escape" => "esc".into(),
+                    "del" => "delete".into(),
+                    "ins" => "insert".into(),
+                    "pgup" | "page up" => "pageup".into(),
+                    "pgdn" | "page down" => "pagedown".into(),
+                    "spacebar" => "space".into(),
+                    "arrowup" => "up".into(),
+                    "arrowdown" => "down".into(),
+                    "arrowleft" => "left".into(),
+                    "arrowright" => "right".into(),
+                    p if p.chars().count() == 1 && p.chars().all(|c| c.is_ascii_alphanumeric()) => {
+                        p.into()
+                    }
+                    p if KEY_NAMES.contains(&p) => p.into(),
+                    _ => {
+                        return Err(format!(
+                            "\"{}\" isn't a key that can be pressed. Use a letter, a digit, or one of: {}.",
+                            clean(p, 20),
+                            KEY_NAMES.join(", ")
+                        ))
+                    }
+                }
+            }
+            _ => {
+                return Err(format!(
+                    "\"{}\" isn't a key. Write it like \"ctrl+s\" or \"alt+f4\".",
+                    clean(s, 30)
+                ))
+            }
+        }
+    }
+    let system = (k.ctrl && k.alt && k.key == "delete")
+        || (k.ctrl && k.shift && k.key == "esc")
+        || (k.ctrl && !k.alt && !k.shift && k.key == "esc")
+        || (k.alt && matches!(k.key.as_str(), "tab" | "esc"));
+    if system {
+        return Err(format!(
+            "{} reaches the whole system (switching windows, the Start menu or Task Manager), so it isn't allowed.",
+            k.label()
+        ));
+    }
+    Ok(k)
+}
+
+/// Text to set or type, checked: line breaks kept, other control characters
+/// refused.
+pub fn clean_input(text: &str, verb: Verb) -> Result<String, String> {
+    let t = text.replace("\r\n", "\n").replace('\r', "\n");
+    if verb == Verb::Type && t.is_empty() {
+        return Err("Give the text to type.".into());
+    }
+    if t.chars().count() > MAX_TYPE {
+        return Err(format!(
+            "That's {} characters; type at most {MAX_TYPE} at a time.",
+            t.chars().count()
+        ));
+    }
+    if t.chars().any(|c| c.is_control() && c != '\n' && c != '\t') {
+        return Err(
+            "The text has control characters in it. Only line breaks and tabs can be typed.".into(),
+        );
+    }
+    Ok(t)
+}
+
+/// Text as quoted for the main session: clipped, line breaks shown as \n.
+pub fn quoted(text: &str, max: usize) -> String {
+    let one = text.replace('\n', "\\n").replace('\t', "\\t");
+    let n = one.chars().count();
+    if n <= max {
+        format!("\"{one}\"")
+    } else {
+        let cut: String = one.chars().take(max).collect();
+        format!("\"{cut}...\" ({} characters)", text.chars().count())
+    }
+}
+
+/// Apps where nothing is typed or pressed: a terminal, PowerShell, Run or
+/// Start search would run it as a command. Commands go through the
+/// session's own shell tools, where Claude Code's permissions ask.
+const SHELL_APPS: &[&str] = &[
+    "windowsterminal",
+    "openconsole",
+    "conhost",
+    "cmd",
+    "powershell",
+    "powershell_ise",
+    "pwsh",
+    "wt",
+    "mintty",
+    "bash",
+    "wsl",
+    "wslhost",
+    "ubuntu",
+    "alacritty",
+    "wezterm-gui",
+    "searchhost",
+    "searchapp",
+    "startmenuexperiencehost",
+];
+
+/// Windows that are never acted on at all: UAC and Windows' own sign-in and
+/// security prompts.
+const SECURITY_APPS: &[&str] = &["consent", "credentialuibroker", "logonui", "sechealthui"];
+const SECURITY_TITLES: &[&str] = &["user account control", "windows security"];
+
+/// Text that would run something if Explorer's address bar or a Run box
+/// took it.
+pub fn shell_like(text: &str) -> bool {
+    let t = text.trim().to_lowercase();
+    const STARTS: &[&str] = &[
+        "cmd",
+        "powershell",
+        "pwsh",
+        "wsl",
+        "bash",
+        "wscript",
+        "cscript",
+        "mshta",
+        "rundll32",
+        "regsvr32",
+        "reg ",
+        "regedit",
+        "msiexec",
+        "certutil",
+        "bitsadmin",
+        "curl",
+        "wget",
+        "iex",
+        "invoke-",
+        "start-process",
+        "schtasks",
+        "taskkill",
+        "shutdown",
+        "net ",
+        "sc ",
+        "\\\\",
+        "shell:",
+        "file:",
+        "ms-settings:",
+        "control ",
+    ];
+    const HAS: &[&str] = &[
+        "&&",
+        "||",
+        " | ",
+        ".ps1",
+        ".bat",
+        ".cmd",
+        ".vbs",
+        ".exe",
+        ".msi",
+        ".lnk",
+        "%comspec%",
+        "$(",
+        "`",
+        "%temp%",
+        "%appdata%",
+    ];
+    STARTS.iter().any(|s| t.starts_with(s)) || HAS.iter().any(|h| t.contains(h))
+}
+
+/// Whether an action may go ahead in this window: never in a security
+/// prompt, no typing or keys in a shell, no command-like text in Explorer.
+pub fn allowed_in(
+    verb: Verb,
+    app: &str,
+    title: &str,
+    run_box: bool,
+    target: &str,
+    text: Option<&str>,
+) -> Result<(), String> {
+    let app = app.to_lowercase();
+    let title = title.trim().to_lowercase();
+    if SECURITY_APPS.contains(&app.as_str()) || SECURITY_TITLES.contains(&title.as_str()) {
+        return Err("That's a Windows security prompt (User Account Control, a sign-in box or Windows Security). It's yours to answer; agent-rs never acts there.".into());
+    }
+    if !matches!(verb, Verb::Set | Verb::Type | Verb::Key) {
+        return Ok(());
+    }
+    let target = target.to_lowercase();
+    let shell_target = ["terminal", "console", "powershell", "command prompt"]
+        .iter()
+        .any(|w| target.contains(w));
+    if run_box || SHELL_APPS.contains(&app.as_str()) || shell_target {
+        return Err("Typing into Run, a terminal, PowerShell or Start search isn't allowed: it would run as a command. Run commands with your own shell tool instead, where the user's permissions apply.".into());
+    }
+    if app == "explorer" && text.is_some_and(shell_like) {
+        return Err("That text looks like a command, and File Explorer's address bar would run it. Run commands with your own shell tool instead.".into());
+    }
+    Ok(())
 }
 
 pub fn parse_step(act: &Act) -> Result<Step, String> {
@@ -397,9 +716,12 @@ pub fn parse_step(act: &Act) -> Result<Step, String> {
         "collapse" | "close" => Verb::Collapse,
         "select" => Verb::Select,
         "scroll" => Verb::Scroll,
+        "set" | "set text" | "replace" => Verb::Set,
+        "type" | "write" => Verb::Type,
+        "key" | "keys" | "press key" | "shortcut" => Verb::Key,
         other => {
             return Err(format!(
-            "Unknown action \"{}\". Use focus, press, toggle, expand, collapse, select or scroll.",
+            "Unknown action \"{}\". Use focus, press, toggle, expand, collapse, select, scroll, set, type or key.",
             clean(other, 30)
         ))
         }
@@ -448,6 +770,7 @@ pub fn parse_step(act: &Act) -> Result<Step, String> {
             return Err("Say which way to scroll: up, down, left or right.".into())
         }
         (Verb::Scroll, _) => {}
+        (Verb::Key, Pick::Window) => {}
         (_, Pick::Off(n)) => {
             return Err(format!(
                 "o{n} is off screen. Scroll it into view first (scroll o{n}); you'll get a fresh list with its number."
@@ -456,12 +779,27 @@ pub fn parse_step(act: &Act) -> Result<Step, String> {
         (_, Pick::Window) => return Err("Name the control, by its number in the list.".into()),
         _ => {}
     }
+    let text = match verb {
+        Verb::Set | Verb::Type => Some(clean_input(
+            act.text.as_deref().ok_or("Give the text to set or type.")?,
+            verb,
+        )?),
+        _ => None,
+    };
+    let keys = match verb {
+        Verb::Key => Some(parse_keys(
+            act.keys.as_deref().or(act.text.as_deref()).unwrap_or(""),
+        )?),
+        _ => None,
+    };
     Ok(Step {
         verb,
         pick,
         dir: if verb == Verb::Scroll { dir } else { None },
         state,
         refocus: false,
+        text,
+        keys,
     })
 }
 
@@ -505,15 +843,19 @@ pub fn risky(words: &str) -> bool {
     RISKY.iter().any(|r| w.contains(&format!(" {r} ")))
 }
 
-/// What an action will do, in words, e.g. `press button "Send"`.
+/// What an action will do, in words, e.g. `press button "Send"`. `input` is
+/// the text (quoted, or "this") for set and type, the key's label for key.
 pub fn describe(
     verb: Verb,
     dir: Option<Dir>,
     role: &str,
     name: &str,
     state: Option<&str>,
+    input: &str,
 ) -> String {
-    let it = if name.is_empty() {
+    let it = if role.is_empty() && name.is_empty() {
+        "the window".to_string()
+    } else if name.is_empty() {
         format!("the unnamed {role}")
     } else {
         format!("{role} \"{name}\"")
@@ -539,6 +881,10 @@ pub fn describe(
         Verb::Scroll if dir.is_none() => format!("scroll {it} into view"),
         Verb::Scroll if role.is_empty() => format!("scroll the window {way}"),
         Verb::Scroll => format!("scroll {it} {way}"),
+        Verb::Set if input.is_empty() => format!("clear the text in {it}"),
+        Verb::Set => format!("replace the text in {it} with {input}"),
+        Verb::Type => format!("type {input} into {it}"),
+        Verb::Key => format!("press {input} in {it}"),
     }
 }
 
@@ -546,15 +892,20 @@ pub fn describe(
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Planned {
-    /// e.g. `press button "Send" in WhatsApp`.
+    /// e.g. `press button "Send" in WhatsApp`, with any text quoted.
     pub what: String,
+    /// The same, for the user's card: "type this into ...", the text
+    /// shown whole beside it.
+    pub asks: String,
     pub risky: bool,
     pub clicks: bool,
+    /// The exact text to set or type.
+    pub text: Option<String>,
 }
 
 impl Planned {
     pub fn question(&self) -> String {
-        let mut q = self.what.clone();
+        let mut q = self.asks.clone();
         if let Some(f) = q.get(..1) {
             q.replace_range(..1, &f.to_uppercase());
         }
@@ -731,7 +1082,12 @@ pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
         }
         Who::Session(app) => {
             if planned.clicks {
-                if !ask_user(app, &planned.question(), planned.risky)? {
+                if !ask_user(
+                    app,
+                    &planned.question(),
+                    planned.text.as_deref(),
+                    planned.risky,
+                )? {
                     if stopped() {
                         return Err(STOPPED_SAID.into());
                     }
@@ -804,6 +1160,8 @@ pub const ASK_SECONDS: u32 = 60;
 pub struct AskEvent {
     pub id: u64,
     pub question: String,
+    /// The exact text to be set or typed, shown whole under the question.
+    pub text: Option<String>,
     pub risky: bool,
     pub seconds: u32,
 }
@@ -819,7 +1177,12 @@ fn answer_pending(yes: bool) {
 }
 
 /// Ask the user in agent-rs, and wait for their answer. No answer is a no.
-fn ask_user(app: &tauri::AppHandle, question: &str, risky: bool) -> Result<bool, String> {
+fn ask_user(
+    app: &tauri::AppHandle,
+    question: &str,
+    text: Option<&str>,
+    risky: bool,
+) -> Result<bool, String> {
     use tauri::{Emitter, Manager};
     let (tx, rx) = std::sync::mpsc::channel();
     let id = NEXT_ASK.fetch_add(1, Ordering::SeqCst);
@@ -835,6 +1198,7 @@ fn ask_user(app: &tauri::AppHandle, question: &str, risky: bool) -> Result<bool,
         AskEvent {
             id,
             question: question.to_string(),
+            text: text.map(str::to_string),
             risky,
             seconds: ASK_SECONDS,
         },
@@ -939,7 +1303,13 @@ mod imp {
     };
     use windows::Win32::System::Threading::GetCurrentProcessId;
     use windows::Win32::UI::Accessibility::*;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+        KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
+        MAPVK_VK_TO_VSC, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
+        VK_F1, VK_HOME, VK_INSERT, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN,
+        VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
         GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindow,
         SetForegroundWindow,
@@ -963,6 +1333,9 @@ mod imp {
     const SETTLE: Duration = Duration::from_millis(350);
     /// Pages scrolled at most while bringing a control into view.
     const MAX_SCROLLS: u32 = 20;
+    /// Characters sent to the app at a time while typing; between batches
+    /// it checks Esc, the window in front and where the cursor is.
+    const TYPE_BATCH: usize = 16;
     /// Esc is watched this long after the last action.
     const WATCH_FOR: Duration = Duration::from_secs(300);
     /// Two Esc presses this close together stop screen actions.
@@ -1130,6 +1503,8 @@ mod imp {
         name: String,
         role: String,
         state: Option<String>,
+        /// Its text, as listed (never a password field's).
+        value: Option<String>,
         rect: Rect,
     }
 
@@ -1272,6 +1647,7 @@ mod imp {
                     name: c.name.clone(),
                     role: c.role.clone(),
                     state: c.state.clone(),
+                    value: c.value.clone(),
                     rect: c.rect,
                 })
                 .collect();
@@ -1388,6 +1764,16 @@ mod imp {
             if !info.enabled {
                 return Err("It's greyed out (disabled) now.".into());
             }
+            if matches!(step.verb, Verb::Set | Verb::Type) && on_screen {
+                let value = if info.password {
+                    None
+                } else {
+                    info.value.as_deref().map(|v| clean(v, MAX_VALUE))
+                };
+                if value != kept.value {
+                    return Err("Its text changed since that look.".into());
+                }
+            }
             if on_screen {
                 if info.offscreen {
                     return Err("It has scrolled out of view.".into());
@@ -1434,13 +1820,24 @@ mod imp {
             })
         }
 
-        /// The words an action is described with, and whether it fits the control.
-        fn what(&self, step: &Step, aim: &Aim) -> String {
+        /// The words an action is described with. `quote`: the text in
+        /// quotes (for the session), else "this" (the card shows it whole).
+        fn what(&self, step: &Step, aim: &Aim, quote: bool) -> String {
             let place = if self.last_app.is_empty() {
                 clean(&self.last_title, 60)
             } else {
                 self.last_app.clone()
             };
+            let input = match (&step.text, &step.keys) {
+                (Some(t), _) if t.is_empty() => String::new(),
+                (Some(t), _) if quote => quoted(t, 80),
+                (Some(_), _) => "this".into(),
+                (None, Some(k)) => k.label(),
+                _ => String::new(),
+            };
+            if aim.el.is_none() && step.verb == Verb::Key {
+                return format!("press {input} in {place}");
+            }
             format!(
                 "{} in {place}",
                 describe(
@@ -1448,8 +1845,23 @@ mod imp {
                     step.dir,
                     &aim.role,
                     &aim.name,
-                    aim.state.as_deref()
+                    aim.state.as_deref(),
+                    &input
                 )
+            )
+        }
+
+        /// Whether the action may go ahead in this window at all.
+        fn allowed(&self, step: &Step, aim: &Aim) -> Result<(), String> {
+            let run_box = class_of(self.last_window) == "#32770"
+                && self.last_title.trim().eq_ignore_ascii_case("run");
+            allowed_in(
+                step.verb,
+                &self.last_app,
+                &self.last_title,
+                run_box,
+                &aim.name,
+                step.text.as_deref(),
             )
         }
 
@@ -1459,6 +1871,7 @@ mod imp {
                 Err(r) => return self.stale(step, r).map(Err),
             };
             refuse_password(step, &aim)?;
+            self.allowed(step, &aim)?;
             if let Some(el) = &aim.el {
                 supports(el, step, &aim)?;
             } else if step.verb == Verb::Scroll {
@@ -1471,10 +1884,16 @@ mod imp {
                 .map(|b| b.to_string())
                 .unwrap_or_default();
             let words = format!("{} {help} {}", aim.name, self.last_title);
+            // A line break typed is Enter pressed, which sends in a chat box.
+            let sends = step.keys.as_ref().is_some_and(Keys::risky)
+                || (step.verb == Verb::Type
+                    && step.text.as_deref().is_some_and(|t| t.contains('\n')));
             Ok(Ok(Planned {
-                what: self.what(step, &aim),
-                risky: step.verb.clicks() && risky(&words),
+                what: self.what(step, &aim, true),
+                asks: self.what(step, &aim, false),
+                risky: step.verb.clicks() && (risky(&words) || sends),
                 clicks: step.verb.clicks(),
+                text: step.text.clone(),
             }))
         }
 
@@ -1484,7 +1903,8 @@ mod imp {
                 Err(r) => return self.stale(step, r),
             };
             refuse_password(step, &aim)?;
-            let what = self.what(step, &aim);
+            self.allowed(step, &aim)?;
+            let what = self.what(step, &aim, true);
             let h = HWND(self.last_window as isize as *mut _);
             if step.refocus {
                 // The user answered in agent-rs: put their window back in front.
@@ -1495,6 +1915,12 @@ mod imp {
             }
             let done = match (&aim.el, step.verb) {
                 (_, Verb::Scroll) => self.scroll(step, aim.el.as_ref()),
+                (Some(el), Verb::Set) => set_value(el, step.text.as_deref().unwrap_or("")),
+                (_, Verb::Type) => self.type_text(&aim, step.text.as_deref().unwrap_or("")),
+                (_, Verb::Key) => match &step.keys {
+                    Some(k) => self.press_keys(&aim, k),
+                    None => Err("There's no key to press.".into()),
+                },
                 (Some(el), verb) => act_on(el, verb),
                 (None, _) => Err("There's no control to act on.".into()),
             };
@@ -1542,6 +1968,130 @@ mod imp {
                 changes,
                 look: Some(look),
             })
+        }
+
+        /// Bring the window to the front and put the cursor in the control,
+        /// then check where keys would land.
+        fn ready_for_keys(&self, aim: &Aim) -> Result<(), String> {
+            let h = HWND(self.last_window as isize as *mut _);
+            unsafe {
+                if GetForegroundWindow() != h {
+                    let _ = SetForegroundWindow(h);
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                if GetForegroundWindow() != h {
+                    return Err(
+                        "its window wouldn't come to the front, so nothing was typed".into(),
+                    );
+                }
+                if let Some(el) = &aim.el {
+                    el.SetFocus().map_err(|e| {
+                        format!("the cursor couldn't be put in it ({})", e.message())
+                    })?;
+                    std::thread::sleep(Duration::from_millis(60));
+                }
+            }
+            self.keys_land(aim)?;
+            wait_for_modifiers()
+        }
+
+        /// Where keys would go right now: into the window in front, inside
+        /// the control (when one was named), never into a password field.
+        fn keys_land(&self, aim: &Aim) -> Result<(), String> {
+            let h = HWND(self.last_window as isize as *mut _);
+            unsafe {
+                if GetForegroundWindow() != h {
+                    return Err("another window came to the front".into());
+                }
+                let f = self
+                    .ua
+                    .GetFocusedElement()
+                    .map_err(|_| "it couldn't tell where the cursor is".to_string())?;
+                if f.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(true) {
+                    return Err(
+                        "the cursor is in a password field, which is the user's to type".into(),
+                    );
+                }
+                let Some(el) = &aim.el else {
+                    return Ok(());
+                };
+                let mut cur = Some(f);
+                for _ in 0..12 {
+                    let Some(c) = cur else { break };
+                    if self
+                        .ua
+                        .CompareElements(&c, el)
+                        .map(|b| b.as_bool())
+                        .unwrap_or(false)
+                    {
+                        return Ok(());
+                    }
+                    cur = self.walker.GetParentElement(&c).ok();
+                }
+                Err("the cursor isn't in it".into())
+            }
+        }
+
+        /// Type text key by key, in batches, checking between each.
+        fn type_text(&self, aim: &Aim, text: &str) -> Result<(), String> {
+            let chars: Vec<char> = text.chars().collect();
+            let total = chars.len();
+            let partly = |done: usize, why: String| {
+                if done == 0 {
+                    format!("{why}, so nothing was typed")
+                } else {
+                    format!("{why}, after {done} of {total} characters were typed")
+                }
+            };
+            self.ready_for_keys(aim).map_err(|e| partly(0, e))?;
+            let mut done = 0;
+            for batch in chars.chunks(TYPE_BATCH) {
+                if stopped() {
+                    return Err(partly(done, "the user pressed Esc twice".into()));
+                }
+                self.keys_land(aim).map_err(|e| partly(done, e))?;
+                wait_for_modifiers().map_err(|e| partly(done, e))?;
+                let mut inputs = Vec::with_capacity(batch.len() * 4);
+                for &c in batch {
+                    match c {
+                        '\n' => tap(&mut inputs, VK_RETURN, false),
+                        '\t' => tap(&mut inputs, VK_TAB, false),
+                        c => {
+                            let mut buf = [0u16; 2];
+                            for &u in c.encode_utf16(&mut buf).iter() {
+                                inputs.push(unicode(u, false));
+                                inputs.push(unicode(u, true));
+                            }
+                        }
+                    }
+                }
+                send(&inputs).map_err(|e| partly(done, e))?;
+                done += batch.len();
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            Ok(())
+        }
+
+        /// Press a key with its modifiers.
+        fn press_keys(&self, aim: &Aim, k: &Keys) -> Result<(), String> {
+            let (vk, extended) = vk_of(&k.key)?;
+            self.ready_for_keys(aim)
+                .map_err(|e| format!("{e}, so no key was pressed"))?;
+            let mods: Vec<VIRTUAL_KEY> =
+                [(k.ctrl, VK_CONTROL), (k.alt, VK_MENU), (k.shift, VK_SHIFT)]
+                    .into_iter()
+                    .filter_map(|(on, vk)| on.then_some(vk))
+                    .collect();
+            let mut inputs = Vec::new();
+            for m in &mods {
+                inputs.push(key(*m, false, false));
+            }
+            inputs.push(key(vk, false, extended));
+            inputs.push(key(vk, true, extended));
+            for m in mods.iter().rev() {
+                inputs.push(key(*m, true, false));
+            }
+            send(&inputs)
         }
 
         /// The nearest area that scrolls the given way: the control itself or
@@ -1780,6 +2330,7 @@ mod imp {
                                     name,
                                     role: role.into(),
                                     state: st,
+                                    value: None,
                                     rect: info.rect,
                                 });
                                 offscreen.push(format!("o{} {l}", kept_off.len()));
@@ -1942,12 +2493,22 @@ mod imp {
         let toggle = has::<IUIAutomationTogglePattern>(el, UIA_TogglePatternId);
         let expand = has::<IUIAutomationExpandCollapsePattern>(el, UIA_ExpandCollapsePatternId);
         let select = has::<IUIAutomationSelectionItemPattern>(el, UIA_SelectionItemPatternId);
+        let settable = unsafe {
+            el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                .and_then(|p| p.CurrentIsReadOnly())
+        }
+        .is_ok_and(|ro| !ro.as_bool());
+        let typable = settable
+            || matches!(aim.role.as_str(), "text field" | "document" | "dropdown")
+            || unsafe { el.CurrentIsKeyboardFocusable() }.is_ok_and(|b| b.as_bool());
         let ok = match step.verb {
-            Verb::Focus | Verb::Scroll => true,
+            Verb::Focus | Verb::Scroll | Verb::Key => true,
             Verb::Press => press,
             Verb::Toggle => toggle,
             Verb::Expand | Verb::Collapse => expand,
             Verb::Select => select,
+            Verb::Set => settable,
+            Verb::Type => typable,
         };
         if ok {
             return Ok(());
@@ -1964,6 +2525,12 @@ mod imp {
         }
         if select {
             can.push("select");
+        }
+        if settable {
+            can.push("set its text");
+        }
+        if typable {
+            can.push("type");
         }
         can.push("focus");
         Err(format!(
@@ -2019,9 +2586,128 @@ mod imp {
                     )
                     .and_then(|p| p.Select())
                     .map_err(e),
-                Verb::Scroll => Err("Scrolling goes another way.".into()),
+                Verb::Scroll | Verb::Set | Verb::Type | Verb::Key => {
+                    Err("That action goes another way.".into())
+                }
             }
         }
+    }
+
+    /// Replace a field's text through its Value pattern.
+    fn set_value(el: &IUIAutomationElement, text: &str) -> Result<(), String> {
+        unsafe {
+            let p = el
+                .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                .map_err(|_| "it doesn't take text directly; type into it instead".to_string())?;
+            if p.CurrentIsReadOnly().map(|b| b.as_bool()).unwrap_or(true) {
+                return Err("it's read-only".into());
+            }
+            p.SetValue(&windows::core::BSTR::from(text))
+                .map_err(|e| e.message().to_string())
+        }
+    }
+
+    /// Wait (a second at most) for Ctrl, Alt and the Windows key to be let go,
+    /// so typed letters don't turn into shortcuts.
+    fn wait_for_modifiers() -> Result<(), String> {
+        let held = || {
+            [VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
+                .iter()
+                .any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } as u16 & 0x8000 != 0)
+        };
+        for _ in 0..20 {
+            if !held() {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Err("Ctrl, Alt or the Windows key is held down".into())
+    }
+
+    fn key(vk: VIRTUAL_KEY, up: bool, extended: bool) -> INPUT {
+        let mut flags = KEYBD_EVENT_FLAGS(0);
+        if up {
+            flags |= KEYEVENTF_KEYUP;
+        }
+        if extended {
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        }
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: unsafe { MapVirtualKeyW(vk.0 as u32, MAPVK_VK_TO_VSC) } as u16,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }
+    }
+
+    fn tap(inputs: &mut Vec<INPUT>, vk: VIRTUAL_KEY, extended: bool) {
+        inputs.push(key(vk, false, extended));
+        inputs.push(key(vk, true, extended));
+    }
+
+    /// One UTF-16 unit, typed as itself whatever the keyboard layout.
+    fn unicode(unit: u16, up: bool) -> INPUT {
+        let mut flags = KEYEVENTF_UNICODE;
+        if up {
+            flags |= KEYEVENTF_KEYUP;
+        }
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(0),
+                    wScan: unit,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        }
+    }
+
+    fn send(inputs: &[INPUT]) -> Result<(), String> {
+        let sent = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
+        if sent as usize != inputs.len() {
+            return Err("Windows didn't take the keystrokes (a window running as administrator may be in front)".into());
+        }
+        Ok(())
+    }
+
+    /// A key's virtual-key code, and whether it's an extended key.
+    fn vk_of(name: &str) -> Result<(VIRTUAL_KEY, bool), String> {
+        let c = name.as_bytes();
+        if c.len() == 1 && c[0].is_ascii_alphanumeric() {
+            return Ok((VIRTUAL_KEY(c[0].to_ascii_uppercase() as u16), false));
+        }
+        if let Some(n) = name.strip_prefix('f').and_then(|n| n.parse::<u16>().ok()) {
+            if (1..=12).contains(&n) {
+                return Ok((VIRTUAL_KEY(VK_F1.0 + n - 1), false));
+            }
+        }
+        Ok(match name {
+            "enter" => (VK_RETURN, false),
+            "tab" => (VK_TAB, false),
+            "esc" => (VK_ESCAPE, false),
+            "backspace" => (VK_BACK, false),
+            "space" => (VK_SPACE, false),
+            "delete" => (VK_DELETE, true),
+            "insert" => (VK_INSERT, true),
+            "home" => (VK_HOME, true),
+            "end" => (VK_END, true),
+            "pageup" => (VK_PRIOR, true),
+            "pagedown" => (VK_NEXT, true),
+            "up" => (VK_UP, true),
+            "down" => (VK_DOWN, true),
+            "left" => (VK_LEFT, true),
+            "right" => (VK_RIGHT, true),
+            other => return Err(format!("\"{other}\" isn't a key that can be pressed.")),
+        })
     }
 
     /// A window's class name, e.g. "Chrome_WidgetWin_1".
@@ -2381,6 +3067,8 @@ mod tests {
             state: state.into(),
             direction: dir.map(str::to_string),
             dry_run: false,
+            text: None,
+            keys: None,
         }
     }
 
@@ -2427,7 +3115,7 @@ mod tests {
 
     #[test]
     fn actions_are_described_plainly() {
-        let d = |v, dir, role, name, st| describe(v, dir, role, name, st);
+        let d = |v, dir, role, name, st| describe(v, dir, role, name, st, "");
         assert_eq!(
             d(Verb::Toggle, None, "toggle", "Bluetooth", Some("off")),
             "turn on toggle \"Bluetooth\""
@@ -2446,10 +3134,225 @@ mod tests {
         );
         let p = Planned {
             what: "press button \"Send\" in WhatsApp".into(),
+            asks: "press button \"Send\" in WhatsApp".into(),
             risky: true,
             clicks: true,
+            text: None,
         };
         assert_eq!(p.question(), "Press button \"Send\" in WhatsApp?");
+        assert_eq!(
+            describe(Verb::Type, None, "text field", "Message", None, "this"),
+            "type this into text field \"Message\""
+        );
+        assert_eq!(
+            describe(Verb::Set, None, "text field", "Search", None, "\"cats\""),
+            "replace the text in text field \"Search\" with \"cats\""
+        );
+        assert_eq!(
+            describe(Verb::Set, None, "text field", "Search", None, ""),
+            "clear the text in text field \"Search\""
+        );
+        assert_eq!(
+            describe(Verb::Key, None, "document", "Text editor", None, "Ctrl+S"),
+            "press Ctrl+S in document \"Text editor\""
+        );
+    }
+
+    fn typed(action: &str, target: Option<&str>, text: Option<&str>, keys: Option<&str>) -> Act {
+        Act {
+            text: text.map(str::to_string),
+            keys: keys.map(str::to_string),
+            ..act(action, target, "s5", None)
+        }
+    }
+
+    #[test]
+    fn typing_steps_carry_their_text_or_key() {
+        let s = parse_step(&typed("type", Some("3"), Some("hi\r\nthere"), None)).unwrap();
+        assert_eq!((s.verb, s.pick), (Verb::Type, Pick::Control(3)));
+        assert_eq!(s.text.as_deref(), Some("hi\nthere"));
+        let s = parse_step(&typed("set", Some("2"), Some(""), None)).unwrap();
+        assert_eq!((s.verb, s.text.as_deref()), (Verb::Set, Some("")));
+        let s = parse_step(&typed("key", None, None, Some("Ctrl+S"))).unwrap();
+        assert_eq!((s.verb, s.pick), (Verb::Key, Pick::Window));
+        assert_eq!(s.keys.unwrap().label(), "Ctrl+S");
+        for bad in [
+            typed("type", Some("3"), None, None),
+            typed("type", Some("3"), Some(""), None),
+            typed("type", None, Some("hi"), None),
+            typed("set", None, Some("hi"), None),
+            typed("type", Some("o2"), Some("hi"), None),
+            typed("type", Some("3"), Some("bell\u{7}"), None),
+            typed("type", Some("3"), Some(&"x".repeat(MAX_TYPE + 1)), None),
+            typed("key", None, None, None),
+            typed("key", None, None, Some("win+r")),
+        ] {
+            assert!(parse_step(&bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn keys_parse_and_system_shortcuts_are_refused() {
+        let k = parse_keys("ctrl+shift+s").unwrap();
+        assert_eq!(k.label(), "Ctrl+Shift+S");
+        assert!(!k.risky());
+        assert_eq!(parse_keys("Return").unwrap().label(), "Enter");
+        assert_eq!(parse_keys("pgdn").unwrap().label(), "Page Down");
+        assert_eq!(parse_keys("alt+F4").unwrap().label(), "Alt+F4");
+        assert!(parse_keys("enter").unwrap().risky());
+        assert!(parse_keys("ctrl+enter").unwrap().risky());
+        assert!(parse_keys("alt+f4").unwrap().risky());
+        assert!(parse_keys("delete").unwrap().risky());
+        assert!(!parse_keys("tab").unwrap().risky());
+        for bad in [
+            "",
+            "win+r",
+            "meta+x",
+            "ctrl+alt+del",
+            "ctrl+shift+esc",
+            "ctrl+esc",
+            "alt+tab",
+            "ctrl",
+            "ctrl+banana",
+            "f13",
+            "s+ctrl",
+        ] {
+            assert!(parse_keys(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn typed_text_is_quoted_short() {
+        assert_eq!(quoted("hi\nthere", 80), "\"hi\\nthere\"");
+        let long = "a".repeat(100);
+        assert_eq!(
+            quoted(&long, 10),
+            format!("\"{}...\" (100 characters)", "a".repeat(10))
+        );
+    }
+
+    #[test]
+    fn shells_and_security_prompts_take_no_typing() {
+        let ok = |v, app, title, run, target, text| allowed_in(v, app, title, run, target, text);
+        // Security prompts: nothing at all.
+        assert!(ok(
+            Verb::Press,
+            "consent",
+            "User Account Control",
+            false,
+            "Yes",
+            None
+        )
+        .is_err());
+        assert!(ok(
+            Verb::Focus,
+            "CredentialUIBroker",
+            "Windows Security",
+            false,
+            "",
+            None
+        )
+        .is_err());
+        // Shells: clicks fine, typing and keys not.
+        assert!(ok(
+            Verb::Press,
+            "WindowsTerminal",
+            "PowerShell",
+            false,
+            "New tab",
+            None
+        )
+        .is_ok());
+        assert!(ok(
+            Verb::Type,
+            "WindowsTerminal",
+            "PowerShell",
+            false,
+            "",
+            Some("dir")
+        )
+        .is_err());
+        assert!(ok(Verb::Key, "cmd", "Command Prompt", false, "", None).is_err());
+        assert!(ok(
+            Verb::Type,
+            "explorer",
+            "Run",
+            true,
+            "Open:",
+            Some("notepad")
+        )
+        .is_err());
+        assert!(ok(Verb::Type, "SearchHost", "Search", false, "", Some("cmd")).is_err());
+        // VS Code's own terminal, by the field's name.
+        assert!(ok(
+            Verb::Type,
+            "Code",
+            "main.rs",
+            false,
+            "Terminal 1, powershell",
+            Some("ls")
+        )
+        .is_err());
+        // Explorer: words fine, commands not.
+        assert!(ok(
+            Verb::Type,
+            "explorer",
+            "Downloads",
+            false,
+            "Address",
+            Some("Pictures")
+        )
+        .is_ok());
+        assert!(ok(
+            Verb::Type,
+            "explorer",
+            "Downloads",
+            false,
+            "Address",
+            Some("powershell -c x")
+        )
+        .is_err());
+        assert!(ok(
+            Verb::Set,
+            "explorer",
+            "Downloads",
+            false,
+            "Search",
+            Some("a.exe")
+        )
+        .is_err());
+        // Anywhere else, typing is fine (it still asks first).
+        assert!(ok(
+            Verb::Type,
+            "Notepad",
+            "Untitled",
+            false,
+            "Text editor",
+            Some("cmd && del")
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn commands_look_like_commands() {
+        for t in [
+            "cmd /c dir",
+            "PowerShell -enc AAA",
+            "\\\\server\\share",
+            "a && b",
+            "run.ps1",
+            "iex (x)",
+        ] {
+            assert!(shell_like(t), "{t}");
+        }
+        for t in [
+            "Pictures",
+            "hello there",
+            "Command line tips.docx",
+            "netflix",
+        ] {
+            assert!(!shell_like(t), "{t}");
+        }
     }
 
     #[test]

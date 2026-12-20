@@ -214,8 +214,8 @@ export function SettingsDialog({ onClose, onAgents }: { onClose: () => void; onA
           <Toggle
             checked={s.screenActions ?? false}
             onChange={(v) => setS({ ...s, screenActions: v })}
-            label="Let the main session press and scroll there too"
-            hint="It can press buttons, flip switches, open menus and scroll, through Windows' accessibility tree. It asks you here before every click; focus and scroll don't ask. It never types. Press Esc twice to stop it."
+            label="Let the main session press, scroll and type there too"
+            hint="It can press buttons, flip switches, open menus and scroll, through Windows' accessibility tree. It can also type and press keys. It asks you here before every click and all typing, showing the exact text; focus and scroll don't ask. It never types into password fields, terminals, PowerShell or the Run box. Press Esc twice to stop it."
           />
         )}
       </fieldset>

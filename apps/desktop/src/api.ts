@@ -327,13 +327,17 @@ export type ScreenLook = {
 
 /** One action on a control from a screen look. */
 export type ScreenAct = {
-  action: "focus" | "press" | "toggle" | "expand" | "collapse" | "select" | "scroll";
-  /** "12", "o3", or null for the window (scroll only). */
+  action: "focus" | "press" | "toggle" | "expand" | "collapse" | "select" | "scroll" | "set" | "type" | "key";
+  /** "12", "o3", or null for the window (scroll, or key into what has focus). */
   target: string | null;
   /** The look's state id, e.g. "s4". */
   state: string;
   direction: "up" | "down" | "left" | "right" | null;
   dryRun: boolean;
+  /** For set and type: the exact text ("\n" presses Enter when typed). */
+  text?: string | null;
+  /** For key: e.g. "enter" or "ctrl+s". */
+  keys?: string | null;
 };
 
 /** What an action did, with the window after it. */
@@ -348,7 +352,8 @@ export type ScreenActResult = {
 };
 
 /** The main session wants to click: the user says yes or no. */
-export type ScreenAsk = { id: number; question: string; risky: boolean; seconds: number };
+/** `text`: the exact text to set or type, shown whole under the question. */
+export type ScreenAsk = { id: number; question: string; text: string | null; risky: boolean; seconds: number };
 
 /** Text read from a picture on this computer. */
 export type PictureText = { body: string; source: "ocr" | "window"; coverage: number; words: number };
