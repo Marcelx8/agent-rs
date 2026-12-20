@@ -184,6 +184,16 @@ pub fn for_model(look: &Look) -> String {
     )
 }
 
+/// Whether a Chromium window (Edge, Chrome, and Electron apps such as Slack,
+/// VS Code or Obsidian) hasn't shown its page yet. Chromium builds a page's
+/// accessibility tree only once a screen reader asks for it, so the first
+/// look finds the browser's own buttons and no page, or an empty one. Any
+/// page with something in it is enough: an empty frame inside a full page
+/// doesn't count.
+pub fn page_not_ready(class: &str, documents: u32, filled: u32) -> bool {
+    class.starts_with("Chrome_WidgetWin") && (documents == 0 || filled == 0)
+}
+
 /// What to look at.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Target {
@@ -253,13 +263,17 @@ mod imp {
     use windows::Win32::System::Threading::GetCurrentProcessId;
     use windows::Win32::UI::Accessibility::*;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindow,
+        GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindow,
     };
 
     const MAX_ELEMENTS: u32 = 1500;
     const BUDGET: Duration = Duration::from_millis(1500);
     const MAX_DEPTH: u32 = 30;
     const WAIT: Duration = Duration::from_secs(6);
+    /// How long to wait for a browser's page to show up in the tree, and how
+    /// often to look again meanwhile.
+    const PAGE_WAIT: Duration = Duration::from_millis(1000);
+    const PAGE_POLL: Duration = Duration::from_millis(100);
 
     type Reply = Sender<Result<Look, String>>;
 
@@ -381,6 +395,77 @@ mod imp {
 
         fn look(&mut self, target: Target) -> Result<Look, String> {
             let started = Instant::now();
+            let mut w = self.walk(target, started)?;
+            // Chromium builds a page's tree only once something asks for it:
+            // wait for it rather than hand back an empty page. Keep to the
+            // window found first, even if another comes to the front.
+            let pinned = Target {
+                window: Some(w.window_id),
+                within: None,
+            };
+            while target.within.is_none()
+                && page_not_ready(&class_of(w.window_id), w.documents, w.filled)
+                && started.elapsed() < PAGE_WAIT
+            {
+                std::thread::sleep(PAGE_POLL);
+                w = self.walk(pinned, started)?;
+            }
+            let Walk {
+                window_id,
+                title,
+                app,
+                controls,
+                elements,
+                text,
+                seen,
+                capped,
+                ..
+            } = w;
+            // The same window showing the same list keeps its state id.
+            let mut h = DefaultHasher::new();
+            window_id.hash(&mut h);
+            target.within.hash(&mut h);
+            for c in &controls {
+                line(c).hash(&mut h);
+            }
+            text.hash(&mut h);
+            let hash = h.finish();
+            if hash != self.last_hash || window_id != self.last_window || self.counter == 0 {
+                self.counter += 1;
+            }
+            self.last_hash = hash;
+            // Control numbers always mean the list just shown.
+            self.elements = elements;
+            self.last_window = window_id;
+            let state = format!("s{}", self.counter);
+            let list = render(
+                &title,
+                &app,
+                &state,
+                target.within,
+                &controls,
+                &text,
+                seen,
+                capped,
+            );
+            Ok(Look {
+                tokens: tokens(&list),
+                state,
+                window_id,
+                title,
+                app,
+                controls,
+                text,
+                seen,
+                capped,
+                within: target.within,
+                ms: started.elapsed().as_millis() as u32,
+                list,
+            })
+        }
+
+        /// One walk of the window (or of a control from the last look).
+        fn walk(&self, target: Target, started: Instant) -> Result<Walk, String> {
             let (root, window_id) = match target.within {
                 Some(n) => {
                     let el = self
@@ -425,6 +510,8 @@ mod imp {
             let mut text: Vec<String> = Vec::new();
             let mut seen = 0u32;
             let mut capped = false;
+            let mut documents = 0u32;
+            let mut filled = 0u32;
             let mut stack: Vec<(IUIAutomationElement, u32)> = Vec::new();
             if let Ok(c) = unsafe {
                 self.walker
@@ -482,57 +569,56 @@ mod imp {
                         elements.push(el.clone());
                     }
                 }
+                let is_document = info.kind == UIA_DocumentControlTypeId;
+                if is_document {
+                    documents += 1;
+                }
                 if depth < MAX_DEPTH {
                     if let Ok(c) =
                         unsafe { self.walker.GetFirstChildElementBuildCache(&el, &self.cache) }
                     {
+                        if is_document {
+                            filled += 1;
+                        }
                         stack.push((c, depth + 1));
                     }
                 }
             }
-
-            // The same window showing the same list keeps its state id.
-            let mut h = DefaultHasher::new();
-            window_id.hash(&mut h);
-            target.within.hash(&mut h);
-            for c in &controls {
-                line(c).hash(&mut h);
-            }
-            text.hash(&mut h);
-            let hash = h.finish();
-            if hash != self.last_hash || window_id != self.last_window || self.counter == 0 {
-                self.counter += 1;
-            }
-            self.last_hash = hash;
-            // Control numbers always mean the list just shown.
-            self.elements = elements;
-            self.last_window = window_id;
-            let state = format!("s{}", self.counter);
-            let list = render(
-                &title,
-                &app,
-                &state,
-                target.within,
-                &controls,
-                &text,
-                seen,
-                capped,
-            );
-            Ok(Look {
-                tokens: tokens(&list),
-                state,
+            Ok(Walk {
                 window_id,
                 title,
                 app,
                 controls,
+                elements,
                 text,
                 seen,
                 capped,
-                within: target.within,
-                ms: started.elapsed().as_millis() as u32,
-                list,
+                documents,
+                filled,
             })
         }
+    }
+
+    /// What one walk found.
+    struct Walk {
+        window_id: i64,
+        title: String,
+        app: String,
+        controls: Vec<Control>,
+        elements: Vec<IUIAutomationElement>,
+        text: Vec<String>,
+        seen: u32,
+        capped: bool,
+        /// Web pages (UIA documents) seen, and how many of them had anything in them.
+        documents: u32,
+        filled: u32,
+    }
+
+    /// A window's class name, e.g. "Chrome_WidgetWin_1".
+    fn class_of(id: i64) -> String {
+        let mut buf = [0u16; 128];
+        let n = unsafe { GetClassNameW(HWND(id as isize as *mut _), &mut buf) };
+        String::from_utf16_lossy(&buf[..n.max(0) as usize])
     }
 
     struct Info {
@@ -806,5 +892,19 @@ mod tests {
         assert_eq!(imp::role(UIA_TreeControlTypeId, false), Some("tree"));
         assert_eq!(imp::role(UIA_TableControlTypeId, false), Some("table"));
         assert_eq!(imp::role(UIA_PaneControlTypeId, false), None);
+    }
+
+    #[test]
+    fn a_browser_waits_for_its_page_and_nothing_else_does() {
+        // Edge's first look: its own buttons, no page yet.
+        assert!(page_not_ready("Chrome_WidgetWin_1", 0, 0));
+        // The page is there but still empty.
+        assert!(page_not_ready("Chrome_WidgetWin_1", 1, 0));
+        // A full page with an empty frame (an ad slot) inside it is ready.
+        assert!(!page_not_ready("Chrome_WidgetWin_1", 2, 1));
+        assert!(!page_not_ready("Chrome_WidgetWin_1", 1, 1));
+        // Other apps never wait, page or not.
+        assert!(!page_not_ready("CabinetWClass", 0, 0));
+        assert!(!page_not_ready("ApplicationFrameWindow", 0, 0));
     }
 }

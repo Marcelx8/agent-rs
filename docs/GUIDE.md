@@ -337,7 +337,7 @@ agent-rs can read a window as a short list of its buttons, fields, checkboxes, t
 - **Long lists** stop at 80 controls. Type a control's number and press **Look inside** (the main session passes `within`) to list what's inside it, such as a long file list.
 - **Password fields** are listed by name only. agent-rs never reads what's in them, here or in a window capture.
 - Each look gets a state number (`s7`). It only changes when the list does. Later, a click will have to name the state it was planned on, so nothing is pressed on an old picture.
-- Some apps share little: Electron apps (Slack, VS Code, Discord) often list only a few controls until they're started with `--force-renderer-accessibility`. Games and apps that draw everything themselves list next to nothing.
+- Browsers and Electron apps (Edge, Chrome, Slack, VS Code, Obsidian) build their page's list only once something asks for it, so the first look at one waits up to a second for the page to appear. They don't need `--force-renderer-accessibility`. Games, and apps that draw everything themselves (Minecraft, the Warp terminal), list next to nothing.
 
 ## Voice commands
 
