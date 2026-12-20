@@ -732,6 +732,9 @@ pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
         Who::Session(app) => {
             if planned.clicks {
                 if !ask_user(app, &planned.question(), planned.risky)? {
+                    if stopped() {
+                        return Err(STOPPED_SAID.into());
+                    }
                     return Ok(ActResult::said(
                         format!(
                             "The user said no (or didn't answer within a minute), so nothing was done: {}. Ask them what they'd like instead.",
