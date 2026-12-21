@@ -47,6 +47,7 @@ A session is like a terminal tab: one agent, one folder, one conversation.
 - **Ctrl+T** opens a new session in the folder you used last, straight away.
 - **Ctrl+N** (or the **+** beside Sessions) lets you choose the folder, the agent and the model.
 - **Ctrl+1** to **Ctrl+9** switch by place in the list.
+- **Ctrl+K** finds anything: see **One box for everything**.
 
 Anything you've typed and not sent stays with its session: switch away and back, or close the app, and it's still in the box.
 
@@ -539,18 +540,28 @@ Or, in Terminal: `xattr -dr com.apple.quarantine /Applications/agent-rs.app`. Yo
 
 ### What's different on a Mac
 
-- **Shortcuts use ⌘**: ⌘M main session, ⌘T and ⌘N new sessions, ⌘1 to ⌘9 switch, ⌘B and ⌘I panels, ⌘/ shortcuts, ⌘Enter sends. Ctrl keeps its usual text-editing meaning in the message box. Window > Minimize has no shortcut, so ⌘M can open the main session.
+- **Shortcuts use ⌘**: ⌘K finds anything, ⌘M main session, ⌘T and ⌘N new sessions, ⌘1 to ⌘9 switch, ⌘B and ⌘I panels, ⌘/ shortcuts, ⌘Enter sends. Ctrl keeps its usual text-editing meaning in the message box. Window > Minimize has no shortcut, so ⌘M can open the main session.
 - **Finding the agents:** agent-rs reads the PATH your login shell sets (zsh by default), and also looks in the usual install folders (Homebrew, `~/.local/bin`, `~/.claude/local`, npm, bun, volta). If an agent still isn't found, open its row in **Agents** and give its full path (`which claude` in Terminal shows it).
 - **Quitting** (⌘Q or closing the window) ends every session and anything those sessions started.
 - **Microphone:** macOS asks once, the first time you click the mic. If you said no, turn agent-rs on in **System Settings > Privacy & Security > Microphone** and restart the app.
 - **Your data** lives in `~/Library/Application Support/dev.marcel.agent-rs`. Use FileVault for disk encryption.
 - WSL is Windows only, so there's no "where sessions run" choice.
 
+## One box for everything
+
+Press **Ctrl+K**, or click **Find or do something** at the top of the session list. Type a few letters, move with the up and down arrows, and press Enter. Esc closes it.
+
+- **Sessions:** the ones waiting on you come first, then the ones you used last. Archived sessions show up when you type part of their name.
+- **Actions:** start a session, open the main session, end or archive the one you're in, show or hide the panels, turn the companion on or off, and open the guide, the agents or screen reading. The shortcut for each is beside it.
+- **Settings:** type a setting's name or an everyday word, like "dark" or "mic", and Enter opens Settings with that one highlighted.
+
+A question about acting on your screen always shows above the box, and Esc answers it first. In a **Terminal** session that has the keyboard, Ctrl+K goes to the terminal: click the box in the session list instead.
+
 ## Settings
 
 Open it with **Ctrl+,** or the sliders button at the bottom of the session list. The sections are on the left, and it opens on the one you used last. Every change is saved as you make it: a switch or a choice at once, a text field when you press Enter or leave it. The bottom of the window says **Saved**, and **Undo last change** takes changes back one at a time until you close Settings. If a change can't be saved, it goes back to how it was and says why, with **Try again**. The **Agents** window still has its own **Save changes**.
 
-**Find a setting** (**Ctrl+F**) searches every section by name and by everyday words, like "mic", "wake" or "dark". Press Enter to go to the first match.
+**Find a setting** (**Ctrl+F**) searches every section by name and by everyday words, like "mic", "wake" or "dark". Press Enter to go to the first match. **Ctrl+K** finds settings too, from anywhere in the app.
 
 - **General:** the theme (light, dark, or follow the system), and **Send with Enter** (the default: Enter sends and Shift+Enter starts a new line; turn it off to send with Ctrl+Enter).
 - **Replies:** how long answers are, reactions, pushing back, and the preferences it keeps. See **How the AI talks to you**.

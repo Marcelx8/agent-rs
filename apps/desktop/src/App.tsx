@@ -1,19 +1,34 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
-import { boot, freshSettings, getState, requestSignIn, retrySettings, selectTask, toggleContext, toggleRail, useApp } from "./state";
+import {
+  boot,
+  closeScreen,
+  freshSettings,
+  getState,
+  openScreen,
+  requestSignIn,
+  retrySettings,
+  selectTask,
+  showPreview,
+  toggleContext,
+  toggleRail,
+  useApp,
+} from "./state";
 import { Rail } from "./components/Rail";
 import { TaskView } from "./components/TaskView";
 import { NewTask } from "./components/NewTask";
 import { AgentMark } from "./components/AgentMark";
 import { ContextPanel } from "./components/ContextPanel";
 import { ScreenAsk } from "./components/ScreenAsk";
+import { FindBox, askingYes, type Action } from "./components/FindBox";
+import { startCompanion, stopCompanion, useCompanionOn } from "./companion";
 import { CommandPill } from "./components/CommandPill";
 import { startVoiceCommands } from "./commands";
 import { Button, Dialog } from "./components/ui";
 import type { SectionId } from "./components/settingsIndex";
 import { AGENTS, api } from "./api";
 import { AGENT_INFO, statusLine } from "./agents";
-import { Keyboard, Network, Plus } from "lucide-react";
-import { MOD, hasMod, shortcut } from "./platform";
+import { Archive, ArchiveRestore, Blocks, BookOpen, CircleStop, Keyboard, Network, Orbit, PanelLeft, PanelRight, Plus, ScanEye, Settings2 } from "lucide-react";
+import { MOD, hasMod, isMac, shortcut } from "./platform";
 
 // Loaded the first time they open, to keep start-up light.
 const SettingsDialog = lazy(() => import("./components/SettingsDialog").then((m) => ({ default: m.SettingsDialog })));
@@ -25,6 +40,7 @@ const GuideDialog = lazy(() => import("./components/GuideDialog").then((m) => ({
 type DialogName = "new" | "settings" | "agents" | "shortcuts" | "guide";
 
 const SHORTCUTS: [string[], string][] = [
+  [[MOD, "K"], "Find a session, an action or a setting"],
   [[MOD, "M"], "Open the main session"],
   [[MOD, "T"], "New session in the folder you used last"],
   [[MOD, "N"], "New session, choosing folder and agent"],
@@ -78,9 +94,10 @@ export default function App() {
   const screenOpen = useApp((s) => s.screen.open);
   const theme = useTheme(pref);
   const [dialog, setDialog] = useState<DialogName | null>(null);
-  const [section, setSection] = useState<SectionId | undefined>();
-  const openSettings = (at?: SectionId) => {
-    setSection(at);
+  const [finding, setFinding] = useState(false);
+  const [goto, setGoto] = useState<{ section?: SectionId; find?: { label: string } }>({});
+  const openSettings = (section?: SectionId, label?: string) => {
+    setGoto({ section, find: label ? { label } : undefined });
     setDialog("settings");
   };
   const statuses = useApp((s) => s.agents);
@@ -112,8 +129,15 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // Settings is in front: a shortcut mustn't act on what's behind it.
-      if (!hasMod(e) || dialog === "settings") return;
+      if (e.defaultPrevented || !hasMod(e)) return;
+      if (e.key.toLowerCase() === "k" && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        // A yes card comes first.
+        if (!askingYes()) setFinding(true);
+        return;
+      }
+      // What you're looking at in front comes first: the others act on what's behind it.
+      if (dialog === "settings" || finding) return;
       if (e.key.toLowerCase() === "t") {
         e.preventDefault();
         void quickSession();
@@ -145,7 +169,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [order, dialog]);
+  }, [order, dialog, finding]);
 
   /** Like a new terminal tab: a Claude chat in the last folder, no questions. */
   async function quickSession() {
@@ -187,7 +211,50 @@ export default function App() {
   const task = selected ? tasks[selected] : undefined;
   const contextOpen = useApp((s) => s.contextOpen);
   const preview = useApp((s) => s.preview);
+  const railOpen = useApp((s) => s.railOpen);
+  const state = useApp((s) => (selected ? s.live[selected]?.state : undefined));
   const saving = useApp((s) => s.save.status);
+  const companionOn = useCompanionOn();
+
+  /** Close what is open over the sessions, before the Ctrl+K box goes somewhere else. */
+  const clear = () => {
+    showPreview(null);
+    closeScreen();
+  };
+
+  const act = (what: () => Promise<unknown>) => () => void what().catch((e) => setQuickError(String(e)));
+  const actions = useMemo<Action[]>(() => {
+    const list: (Action | false | undefined)[] = [
+      task?.role !== "main" && { id: "main", label: "Open the main session", words: "coordinator", icon: <Network />, keys: shortcut("M"), run: () => void openMain() },
+      { id: "quick", label: "New session in the folder you used last", words: "start create chat", icon: <Plus />, keys: shortcut("T"), run: () => void quickSession() },
+      { id: "new", label: "New session, choosing folder and agent", words: "start create chat terminal claude codex gemini", icon: <Plus />, keys: shortcut("N"), run: () => setDialog("new") },
+      task && task.mode === "chat" && !task.archived && state !== "stopped" && {
+        id: "end", label: `End "${task.name}"`, words: "stop session this", icon: <CircleStop />, run: act(() => api.stop(task.id)),
+      },
+      task && task.role !== "main" && {
+        id: "archive",
+        label: `${task.archived ? "Restore" : "Archive"} "${task.name}"`,
+        words: "hide session this unarchive",
+        icon: task.archived ? <ArchiveRestore /> : <Archive />,
+        run: act(() => api.archiveTask(task.id, !task.archived)),
+      },
+      { id: "rail", label: `${railOpen ? "Hide" : "Show"} the session list`, words: "sidebar panel left toggle", icon: <PanelLeft />, keys: shortcut("B"), run: () => toggleRail() },
+      task && { id: "details", label: `${contextOpen ? "Hide" : "Show"} the details panel`, words: "context sidebar right toggle", icon: <PanelRight />, keys: shortcut("I"), run: () => toggleContext() },
+      !isMac && {
+        id: "companion",
+        label: companionOn ? "Turn the companion off" : "Turn the companion on",
+        words: "orb float hands-free voice listen",
+        icon: <Orbit />,
+        run: act(async () => (companionOn ? stopCompanion() : startCompanion())),
+      },
+      { id: "screen", label: "Screen reading", words: "look windows buttons accessibility routines", icon: <ScanEye />, run: () => openScreen() },
+      { id: "agents", label: "Agents and sign-in", words: "login account claude codex gemini model", icon: <Blocks />, run: () => setDialog("agents") },
+      { id: "settings", label: "Settings", words: "preferences options", icon: <Settings2 />, keys: shortcut(","), run: () => openSettings() },
+      { id: "guide", label: "Guide", words: "help docs manual how", icon: <BookOpen />, run: () => setDialog("guide") },
+      { id: "shortcuts", label: "Keyboard shortcuts", words: "keys help", icon: <Keyboard />, keys: shortcut("/"), run: () => setDialog("shortcuts") },
+    ];
+    return list.filter((a): a is Action => !!a);
+  }, [task, state, railOpen, contextOpen, companionOn]);
 
   if (bootError) return <p className="p-6 text-err">agent-rs couldn't start: {bootError}</p>;
   if (!ready) return null;
@@ -201,6 +268,7 @@ export default function App() {
         onShortcuts={() => setDialog("shortcuts")}
         onGuide={() => setDialog("guide")}
         onMain={openMain}
+        onFind={() => setFinding(true)}
       />
       {task ? (
         <>
@@ -262,7 +330,7 @@ export default function App() {
       <CommandPill onSettings={() => openSettings("commands")} />
       {dialog === "new" && <NewTask onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} />}
       <Suspense fallback={null}>
-        {dialog === "settings" && <SettingsDialog section={section} onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} onMain={openMain} />}
+        {dialog === "settings" && <SettingsDialog {...goto} onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} onMain={openMain} />}
         {dialog === "agents" && (
           <AgentsDialog
             onClose={() => {
@@ -278,6 +346,20 @@ export default function App() {
         {screenOpen && <ScreenDialog />}
         {preview && <PreviewModal preview={preview} />}
       </Suspense>
+      {finding && (
+        <FindBox
+          actions={actions}
+          onSetting={(at, label) => {
+            clear();
+            openSettings(at, label);
+          }}
+          onLeave={() => {
+            clear();
+            setDialog(null);
+          }}
+          onClose={() => setFinding(false)}
+        />
+      )}
       {/* After the dialogs, so a yes the screen is waiting for is never under one. */}
       <ScreenAsk />
       <div className="fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2">

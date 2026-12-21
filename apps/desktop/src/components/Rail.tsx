@@ -10,6 +10,7 @@ import {
   PanelLeftOpen,
   Plus,
   ScanEye,
+  Search,
   Settings2,
   SquareTerminal,
 } from "lucide-react";
@@ -36,6 +37,7 @@ interface Props {
   onShortcuts: () => void;
   onGuide: () => void;
   onMain: () => void;
+  onFind: () => void;
 }
 
 function useLanes() {
@@ -67,7 +69,7 @@ export function Rail(props: Props) {
   );
 }
 
-function Full({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain }: Props) {
+function Full({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain, onFind }: Props) {
   const statuses = useApp((s) => s.agents);
   const checking = useApp((s) => s.checkingAgents);
   const selected = useApp((s) => s.selected);
@@ -86,6 +88,18 @@ function Full({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain }: Pro
         <IconButton label="Hide the session list" onClick={() => toggleRail(false)}>
           <PanelLeftClose />
         </IconButton>
+      </div>
+
+      <div className="px-3 pb-2">
+        <button
+          type="button"
+          onClick={onFind}
+          className="w-full h-8 flex items-center gap-2 rounded-lg border border-line bg-base px-2.5 text-[13px] text-muted hover:text-text hover:border-muted transition-colors"
+        >
+          <Search className="size-3.5 shrink-0" />
+          <span className="flex-1 truncate text-left">Find or do something</span>
+          <kbd className="!text-[10.5px]">{MOD} K</kbd>
+        </button>
       </div>
 
       <div className="px-3 pb-3">
@@ -301,7 +315,7 @@ function SessionItem({ t, i, selected, fromMain }: { t: Task; i: number; selecte
 }
 
 /** The session list folded away: one icon per session, in its colour. */
-function Strip({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain }: Props) {
+function Strip({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain, onFind }: Props) {
   const selected = useApp((s) => s.selected);
   const live = useApp((s) => s.live);
   const { main, active, asks } = useLanes();
@@ -309,6 +323,9 @@ function Strip({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain }: Pr
     <aside className="w-[56px] flex-none flex flex-col items-center gap-1 bg-panel border-r border-line py-3 min-h-0">
       <IconButton label="Show the session list" onClick={() => toggleRail(true)}>
         <PanelLeftOpen />
+      </IconButton>
+      <IconButton label={`Find or do something (${shortcut("K")})`} onClick={onFind}>
+        <Search />
       </IconButton>
       <CompanionButton />
       <ConnectionsButton onAgents={onAgents} onSettings={() => onSettings("local")} />
