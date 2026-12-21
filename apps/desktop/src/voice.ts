@@ -57,6 +57,19 @@ export function usePlayerFor(key: string): { phase: Player["phase"]; at: number;
 }
 
 let ctx: AudioContext | null = null;
+/** Hears what's being played, for the companion orb. It changes nothing in the sound. */
+let ear: AnalyserNode | null = null;
+const samples = new Float32Array(512);
+
+/** How loud the voice is right now, 0-1. */
+export function loudness(): number {
+  if (!ear || player.phase !== "playing") return 0;
+  ear.getFloatTimeDomainData(samples);
+  let sum = 0;
+  for (const v of samples) sum += v * v;
+  return Math.min(1, Math.sqrt(sum / samples.length) * 5);
+}
+
 let source: AudioBufferSourceNode | null = null;
 /** Bumped on every start or stop, so a run that was replaced stops itself. */
 let run = 0;
@@ -140,6 +153,11 @@ function playBuffer(buf: AudioBuffer): Promise<void> {
     g.gain.setValueAtTime(1, end - f);
     g.gain.linearRampToValueAtTime(0, end);
     s.connect(g).connect(c.destination);
+    if (!ear) {
+      ear = c.createAnalyser();
+      ear.fftSize = samples.length;
+    }
+    g.connect(ear);
     s.onended = () => {
       g.disconnect();
       if (source === s) source = null;

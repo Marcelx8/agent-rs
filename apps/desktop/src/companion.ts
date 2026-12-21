@@ -13,8 +13,9 @@
 
 import { emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
-import { api } from "./api";
+import { api, on as onEvent, type ScreenAsk } from "./api";
 import { ASK_MS, getPill, onPill, openMic, prepareQuick, run, setPttHandler, showPill, waitingAnswer, type Mic } from "./commands";
+import type { Phase } from "./orb/field";
 import { getState } from "./state";
 import * as voice from "./voice";
 import { needModel } from "./voiceModels";
@@ -22,8 +23,8 @@ import { meant, stopWords, wakeLoose, wakeSplit, words } from "./wake";
 
 /** What the orb shows. */
 export interface OrbState {
-  phase: "starting" | "listening" | "awake" | "hearing" | "thinking" | "speaking" | "paused" | "error";
-  /** 0-1, the mic's loudness. */
+  phase: Phase;
+  /** 0-1, how loud you are, or the voice while it answers. */
   level: number;
   /** A line by the orb: what was heard, or what's being said. */
   caption: string;
@@ -57,6 +58,11 @@ let lastClip: { seq: number; secs: number; acted: boolean } | null = null;
 let chain: Promise<void> = Promise.resolve();
 /** Whether the orb has said the mic is too loud (once per run). */
 let toldClipping = false;
+/** The yes card for a screen action that's up in the main window, if any. */
+let screenAsk = 0;
+/** Until when the orb shows that screen actions were stopped. */
+let stoppedUntil = 0;
+const STOPPED_MS = 6000;
 const unlisten: UnlistenFn[] = [];
 const subs = new Set<() => void>();
 const changed = () => subs.forEach((f) => f());
@@ -118,10 +124,20 @@ function phase(): OrbState["phase"] {
   if (!mic) return paused ? "paused" : "starting";
   const p = voice.getPlayer();
   if (p.phase === "playing") return "speaking";
+  if (screenAsk) return "asking";
+  if (Date.now() < stoppedUntil) return "stopped";
   if (working > 0 || p.phase === "loading" || getPill().phase === "thinking") return "thinking";
   if (speech) return "hearing";
+  // Its own question, or a session that waits for your OK while nothing else goes on.
+  if (waitingAnswer()) return "asking";
   if (Date.now() < awakeUntil || settings().mode === "open") return "awake";
-  return "listening";
+  return needsYou() ? "asking" : "listening";
+}
+
+/** Whether a session is waiting for you to allow something. */
+function needsYou(): boolean {
+  const st = getState();
+  return Object.values(st.live).some((l) => l.pending.length > 0 && st.tasks[l.taskId] && !st.tasks[l.taskId].archived);
 }
 
 let lastPush = 0;
@@ -138,7 +154,7 @@ function push() {
   const p = voice.getPlayer();
   const words = p.phase === "playing" && p.line ? p.line : Date.now() < captionUntil ? caption : "";
   const s = settings();
-  const state: OrbState = { phase: phase(), level: mic ? level : 0, caption: failed || words, mode: s.mode, wakeWord: s.wakeWord, theme: document.documentElement.dataset.theme ?? "dark" };
+  const state: OrbState = { phase: phase(), level: p.phase === "playing" ? voice.loudness() : mic ? level : 0, caption: failed || words, mode: s.mode, wakeWord: s.wakeWord, theme: document.documentElement.dataset.theme ?? "dark" };
   void emitTo("companion", "companion-state", state).catch(() => {});
 }
 
@@ -148,6 +164,7 @@ export async function startCompanion() {
   on = true;
   paused = false;
   failed = "";
+  screenAsk = stoppedUntil = 0;
   changed();
   unlisten.push(
     await listen<Heard>("heard", ({ payload }) => {
@@ -172,6 +189,23 @@ export async function startCompanion() {
     await listen<{ id: number; error: string }>("heard-error", ({ payload }) => {
       clog(`typing out failed: ${payload.error}`);
       if (payload.id === listenId) say(payload.error);
+    }),
+    // The card itself is in the main window; the orb says that it's there.
+    await onEvent<ScreenAsk>("screen-ask", (a) => {
+      screenAsk = a.id;
+      stoppedUntil = 0;
+      say("I need your yes in agent-rs before I go on.", a.seconds * 1000);
+    }),
+    await onEvent<number>("screen-ask-done", (id) => {
+      if (screenAsk !== id) return;
+      screenAsk = 0;
+      captionUntil = 0;
+      push();
+    }),
+    await onEvent("screen-stopped", () => {
+      screenAsk = 0;
+      stoppedUntil = Date.now() + STOPPED_MS;
+      say("Stopped. I won't act on your screen until you message the main session.", STOPPED_MS);
     }),
     await listen("companion-ended", () => void stopCompanion()),
     await listen("companion-pause", () => void (paused ? resumeMic() : pauseMic())),

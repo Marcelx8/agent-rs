@@ -406,7 +406,9 @@ With **Read the answer as it's written** on, the reply to a spoken message is re
 A small round agent that floats over every other app and listens without a key, like Skydive. Turn it on with the **orbit** button at the top of the session list. agent-rs then minimises itself into the orb, in the bottom-right corner of your screen.
 
 - **Click the orb** to bring agent-rs back and end companion mode. **Drag it** to move it. Everything around the orb lets clicks through to the app underneath.
-- Its ring shows what it's doing: it pulses with your voice while **listening**, spins while **thinking**, and shows a wave while **speaking**. What it heard and what it's answering show in a bubble beside it.
+- The particles inside it show what it's doing. They drift slowly while it **waits for the wake words**, gather into a shell when it's **listening**, and ripple with your voice as you speak. They circle in tilted rings while it's **thinking** and run as a wave while it's **speaking**. One amber ring with a question mark means it **needs your yes**. Settled grey dust means **paused**, and a still red core means it **stopped acting on your screen**.
+- What it heard and what it's answering show in a bubble beside it.
+- It moves with fewer frames after a minute of waiting and stops drawing while it's paused. If Windows' **Animation effects** are off, each state is a still picture.
 - Hover over the orb for the **pause** button, which closes the mic until you click it again.
 - Your push-to-talk key still works. In companion mode it wakes the orb instead of opening the bar at the top.
 - If the orb doesn't appear within 10 seconds, agent-rs closes it, comes back and says why. What happened is written to `companion.log` in `%LOCALAPPDATA%\dev.marcel.agent-rs\logs`: the mic's loudness every 15 seconds, when it hears speech, what Whisper typed out, whether the wake words were found, where the request went and what came back.

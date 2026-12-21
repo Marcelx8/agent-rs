@@ -4,23 +4,13 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
-import { Mic, MicOff, Pause } from "lucide-react";
+import { Mic, MicOff, OctagonX, Pause, TriangleAlert } from "lucide-react";
 import { api } from "../api";
 import type { OrbState } from "../companion";
+import { OrbCanvas } from "../orb/OrbCanvas";
+import { BEAD, SIZE } from "../orb/paint";
 
 const START: OrbState = { phase: "starting", level: 0, caption: "", mode: "wake", wakeWord: "Hey Claude", theme: "dark" };
-
-/** The lamp colour for each state, from the app's own palette. */
-const LAMP: Record<OrbState["phase"], string> = {
-  starting: "var(--c-muted)",
-  listening: "var(--c-muted)",
-  awake: "var(--c-accent)",
-  hearing: "var(--c-run)",
-  thinking: "var(--c-wait)",
-  speaking: "var(--c-accent)",
-  paused: "var(--c-muted)",
-  error: "var(--c-err)",
-};
 
 const WORDS: Record<OrbState["phase"], string> = {
   starting: "Starting the mic",
@@ -29,7 +19,9 @@ const WORDS: Record<OrbState["phase"], string> = {
   hearing: "Hearing you",
   thinking: "Working on it",
   speaking: "Answering",
+  asking: "Waiting for your answer",
   paused: "Paused",
+  stopped: "Stopped acting on your screen",
   error: "Something went wrong",
 };
 
@@ -66,22 +58,25 @@ export function Orb() {
     return () => window.removeEventListener("resize", send);
   }, []);
 
-  const lamp = LAMP[s.phase];
-  const pulse = s.phase === "hearing" ? 1 + s.level * 0.5 : s.phase === "awake" ? 1.08 : 1;
   const label = `${WORDS[s.phase]}. Click to open agent-rs, drag to move.`;
 
   return (
     <div className="h-full w-full relative select-none" style={{ fontFamily: "var(--font-sans)" }}>
       <div
         aria-live="polite"
-        className={`absolute right-[96px] bottom-[26px] max-w-[260px] rounded-2xl rounded-br-md bg-panel/95 border border-line px-3.5 py-2 text-[13px] leading-snug text-text shadow-[var(--c-shadow)] transition-opacity duration-500 ${
+        className={`absolute right-[118px] bottom-[38px] max-w-[254px] text-balance rounded-2xl rounded-br-md bg-panel/95 border border-line px-3.5 py-2 text-[13px] leading-snug text-text shadow-[var(--c-shadow)] transition-opacity duration-500 ${
           s.caption ? "opacity-100" : "opacity-0"
         }`}
       >
         <span className="line-clamp-4">{s.caption || shown}</span>
       </div>
 
-      <div ref={orb} className="group absolute right-4 bottom-4 size-[68px]">
+      {/* The drawing is bigger than the bead, for its glow. Only the bead takes clicks. */}
+      <div aria-hidden className="absolute right-0 bottom-0 pointer-events-none">
+        <OrbCanvas phase={s.phase} level={s.level} />
+      </div>
+
+      <div ref={orb} className="group absolute" style={{ right: SIZE / 2 - BEAD, bottom: SIZE / 2 - BEAD, width: BEAD * 2, height: BEAD * 2 }}>
         <button
           type="button"
           aria-label={label}
@@ -103,34 +98,9 @@ export function Orb() {
             down.current = null;
             if (d && !d.dragged) void api.companionHide();
           }}
-          className="relative grid place-items-center size-full rounded-full bg-panel border border-line shadow-[var(--c-shadow)] outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          className="relative grid place-items-center size-full rounded-full outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-transparent"
         >
-          {/* The lamp: a ring in the state's colour, swelling with your voice. */}
-          <span
-            aria-hidden
-            className={`absolute inset-[5px] rounded-full transition-[transform,opacity,box-shadow] duration-150 ${
-              s.phase === "listening" || s.phase === "paused" || s.phase === "starting" ? "opacity-60" : "opacity-100"
-            }`}
-            style={{
-              border: `2px solid ${lamp}`,
-              transform: `scale(${pulse})`,
-              boxShadow: s.phase === "listening" || s.phase === "paused" ? "none" : `0 0 18px -2px ${lamp}`,
-            }}
-          />
-          {s.phase === "thinking" && (
-            <svg aria-hidden className="absolute inset-[5px] animate-spin [animation-duration:1.4s]" viewBox="0 0 58 58">
-              <circle cx="29" cy="29" r="28" fill="none" stroke={lamp} strokeWidth="3" strokeLinecap="round" strokeDasharray="40 140" />
-            </svg>
-          )}
-          <span aria-hidden className="relative" style={{ color: lamp }}>
-            {s.phase === "speaking" ? (
-              <Wave />
-            ) : s.phase === "paused" || s.phase === "error" ? (
-              <MicOff className="size-6" />
-            ) : (
-              <Mic className="size-6" />
-            )}
-          </span>
+          <Glyph phase={s.phase} />
         </button>
         {s.phase !== "error" && (
           <button
@@ -138,7 +108,7 @@ export function Orb() {
             aria-label={s.phase === "paused" ? "Start listening again" : "Pause listening"}
             title={s.phase === "paused" ? "Start listening again" : "Pause listening"}
             onClick={() => void emitTo("main", "companion-pause").catch(() => {})}
-            className={`absolute -top-1 -left-1 grid place-items-center size-6 rounded-full bg-raised border border-line text-muted hover:text-text transition-opacity ${
+            className={`absolute top-0 left-0 grid place-items-center size-6 rounded-full bg-raised border border-line text-muted hover:text-text transition-opacity ${
               s.phase === "paused" ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
             }`}
           >
@@ -150,17 +120,12 @@ export function Orb() {
   );
 }
 
-/** Bars moving while the answer is read out. */
-function Wave() {
-  return (
-    <span className="flex items-center gap-[3px] h-6">
-      {[0, 1, 2, 3].map((i) => (
-        <span
-          key={i}
-          className="w-[3px] rounded-full bg-current animate-pulse"
-          style={{ height: `${[10, 20, 14, 18][i]}px`, animationDelay: `${i * 120}ms`, animationDuration: "700ms" }}
-        />
-      ))}
-    </span>
-  );
+/** A sign in the middle for the states that colour alone shouldn't carry. */
+function Glyph({ phase }: { phase: OrbState["phase"] }) {
+  const at = "relative size-6 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]";
+  if (phase === "asking") return <span aria-hidden className={`${at} grid place-items-center text-[22px] font-semibold leading-none text-[#f2b84b]`}>?</span>;
+  if (phase === "paused") return <MicOff aria-hidden className={`${at} text-[#b6bfd2]`} />;
+  if (phase === "stopped") return <OctagonX aria-hidden className={`${at} text-[#f0847b]`} />;
+  if (phase === "error") return <TriangleAlert aria-hidden className={`${at} text-[#f0847b]`} />;
+  return null;
 }
