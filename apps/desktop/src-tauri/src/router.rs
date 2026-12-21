@@ -92,6 +92,11 @@ pub enum Intent {
     Replay {
         said: String,
     },
+    /// A task on the screen in several steps ("turn on Bluetooth", "reply
+    /// thanks to Mom on WhatsApp"), for the hands planner.
+    Plan {
+        text: String,
+    },
     /// A command that named something that isn't open.
     Unclear {
         reason: String,
@@ -133,6 +138,7 @@ pub async fn route_command(
     };
     let s = core.settings();
     let replays = s.screen_reading && s.screen_actions && s.screen_routines;
+    let plans = s.screen_reading && s.screen_actions && s.screen_planner && !s.local_only;
     // Windows and apps are listed only when a command needs them.
     let said = normalize(&text);
     let opening = opens_app(&said).is_some() || (companion && open_lead(&said).is_some());
@@ -174,6 +180,15 @@ pub async fn route_command(
     }
     if let Some(r) = close_match(&said) {
         return Ok(r);
+    }
+    if plans && screen_task(&said) {
+        return Ok(routed(
+            Intent::Plan {
+                text: text.trim().to_string(),
+            },
+            "match",
+            0.8,
+        ));
     }
     let url = crate::local::base_url(&core);
     if !url.is_empty() && word_count(&said) <= 12 {
@@ -265,6 +280,48 @@ fn replay_match(said: &str, routines: &[String]) -> Option<Routed> {
         .iter()
         .find(|r| normalize(r) == said)
         .map(|r| routed(Intent::Replay { said: r.clone() }, "match", 0.95))
+}
+
+/// Words that ask for something done on the screen in a few steps, rather
+/// than a question: they start with a doing word ("turn on", "toggle",
+/// "reply", "click"), or name Settings without asking about it. "Open X",
+/// "switch to X" and the other commands are matched before this.
+pub fn screen_task(said: &str) -> bool {
+    const LEADS: &[&str] = &[
+        "turn ",
+        "switch on ",
+        "switch off ",
+        "enable ",
+        "disable ",
+        "toggle ",
+        "click ",
+        "press ",
+        "tap ",
+        "select ",
+        "scroll ",
+        "type ",
+        "reply ",
+        "mute ",
+        "unmute ",
+        "expand ",
+        "collapse ",
+        "uncheck ",
+        "tick ",
+        "untick ",
+    ];
+    const QUESTIONS: &[&str] = &[
+        "what", "how", "why", "when", "where", "who", "which", "is ", "are ", "can ", "could ",
+        "does ", "do ", "should ", "tell ", "explain ",
+    ];
+    let w = said.trim();
+    if w.split_whitespace().count() < 2 {
+        return false;
+    }
+    if QUESTIONS.iter().any(|q| w.starts_with(q)) {
+        return false;
+    }
+    LEADS.iter().any(|l| w.starts_with(l))
+        || ((w.starts_with("set ") || w.starts_with("change ")) && w.contains(" in settings"))
 }
 
 fn routed(intent: Intent, tier: &'static str, confidence: f32) -> Routed {
@@ -1277,6 +1334,33 @@ mod tests {
         assert!(replay_match(&normalize("turn bluetooth on"), &kept).is_none());
         assert!(replay_match(&normalize("turn bluetooth"), &kept).is_none());
         assert!(replay_match("", &kept).is_none());
+    }
+
+    #[test]
+    fn screen_tasks_are_doing_words_not_questions() {
+        for yes in [
+            "turn on bluetooth",
+            "turn bluetooth off",
+            "reply thanks to mom on whatsapp",
+            "toggle dark mode",
+            "click the send button",
+            "set night light to on in settings",
+            "switch off wifi",
+        ] {
+            assert!(screen_task(&normalize(yes)), "{yes}");
+        }
+        for no in [
+            "what is bluetooth",
+            "how do i turn on bluetooth",
+            "turn",
+            "write a poem about bluetooth",
+            "open whatsapp",
+            "tell me a joke",
+            "can you turn on bluetooth",
+            "check the weather",
+        ] {
+            assert!(!screen_task(&normalize(no)), "{no}");
+        }
     }
 
     fn task(id: &str, name: &str) -> Task {

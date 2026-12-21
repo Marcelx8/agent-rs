@@ -13,6 +13,7 @@ mod hands;
 mod listen;
 mod local;
 mod mcp;
+mod planner;
 mod preview;
 mod pty;
 mod router;
@@ -842,6 +843,8 @@ pub fn run() {
             hands::screen_routines,
             hands::screen_forget_routine,
             hands::screen_replay,
+            planner::screen_plan,
+            planner::screen_plan_warm,
             hands::screen_resume,
             capture::capture_window,
             capture::read_image_text,

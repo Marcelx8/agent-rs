@@ -217,6 +217,12 @@ pub struct Settings {
     /// Each run still asks the user first.
     #[serde(default = "yes")]
     pub screen_routines: bool,
+    /// Send spoken screen tasks ("turn on Bluetooth", "reply thanks to Mom
+    /// on WhatsApp") to the hands planner, a warm Haiku session that writes
+    /// one step per line. Needs screen_reading and screen_actions. Each task
+    /// asks once first; typing and risky steps ask again.
+    #[serde(default = "yes")]
+    pub screen_planner: bool,
 }
 
 /// How pictures are prepared before they go to a session.
@@ -401,6 +407,7 @@ impl Default for Settings {
             screen_reading: false,
             screen_actions: false,
             screen_routines: true,
+            screen_planner: true,
         }
     }
 }

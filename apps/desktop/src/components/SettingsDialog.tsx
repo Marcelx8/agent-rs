@@ -226,6 +226,14 @@ export function SettingsDialog({ onClose, onAgents }: { onClose: () => void; onA
             hint="When you ask for something you'll repeat (like turning Bluetooth off), the main session can keep the steps under your words. Saying them again by voice runs the steps here, with no model call, and still asks you once. Steps that type or that send, delete or pay are never kept. See and forget them in the Screen reading panel."
           />
         )}
+        {s.screenReading && s.screenActions && (
+          <Toggle
+            checked={s.screenPlanner ?? true}
+            onChange={(v) => setS({ ...s, screenPlanner: v })}
+            label="Do spoken screen tasks with the hands planner"
+            hint="Voice commands like “turn on Bluetooth” or “reply thanks to Mom on WhatsApp” go to a small Haiku session that works one step at a time, instead of to the main session. It asks you once before it starts. After that it clicks without asking, but it still asks before it types, presses keys, or does anything that sends, deletes or pays. It stops after 15 steps, a minute of its own work, or 20,000 tokens. Touching the mouse or keys stops it. Off: these commands go to the main session."
+          />
+        )}
       </fieldset>
 
       <div className="rounded-lg border border-line px-3 py-2.5 flex items-center gap-3">

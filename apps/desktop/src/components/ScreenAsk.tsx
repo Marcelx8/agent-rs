@@ -66,7 +66,11 @@ export function ScreenAsk() {
     const typing = ask.text != null;
     const chain = ask.steps != null && ask.steps.length > 0;
     const Icon = chain ? ListOrdered : typing ? Keyboard : MousePointerClick;
-    const lead = ask.routine
+    const lead = ask.planner
+      ? ask.start
+        ? "Voice task for the screen"
+        : `For your voice task “${ask.planner}”`
+      : ask.routine
       ? "Your remembered steps"
       : chain
         ? `The main session wants to do ${ask.steps?.length} steps on your screen`
@@ -108,6 +112,11 @@ export function ScreenAsk() {
             {chain && (
               <p className="text-[12px] text-muted mt-1">
                 One yes covers every step. Keep your hands off the mouse and keys until it's done: touching them pauses it.
+              </p>
+            )}
+            {ask.start && (
+              <p className="text-[12px] text-muted mt-1">
+                After this yes it clicks on its own, one step at a time. It asks again before it types, presses keys, or does anything that sends, deletes or pays. Touching the mouse or keys stops it.
               </p>
             )}
             {typing && ask.text?.includes("\n") && (

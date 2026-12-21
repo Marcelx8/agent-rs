@@ -9,7 +9,7 @@
 
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
-import { api, type AppOption, type Intent, type Task } from "./api";
+import { api, type AppOption, type Intent, type PlanStep, type Task } from "./api";
 import { getState, openScreen, selectTask } from "./state";
 import { parseReply } from "./session";
 import * as voice from "./voice";
@@ -423,6 +423,26 @@ async function act(intent: Intent, heard: string, current: string | null, tier: 
       if (opts.companion) void voice.play(`replay:${Date.now()}`, r.said);
       return settle({ phase: r.done ? "done" : "error", text: r.said }, 6000);
     }
+    case "plan": {
+      // A screen task in a few steps: the hands planner (Haiku) writes one
+      // step per line and each runs as it's written. The card asks once.
+      setPill({ phase: "thinking", level: 0, speech: false, text: `Working on "${intent.text}"…` });
+      const off = listen<PlanStep>("screen-plan-step", ({ payload: p }) => {
+        opts.log?.(`planner ${p.n}: ${p.line} -> ${p.said}`);
+        setPill({ phase: "thinking", level: 0, speech: false, text: `Step ${p.n}: ${p.line}` });
+      });
+      let r;
+      try {
+        r = await api.screenPlan(intent.text);
+      } catch (e) {
+        if (opts.companion) void voice.play(`plan:${Date.now()}`, String(e));
+        return settle({ phase: "error", text: String(e) }, 6000);
+      } finally {
+        void off.then((f) => f());
+      }
+      if (opts.companion) void voice.play(`plan:${Date.now()}`, r.said);
+      return settle({ phase: r.done ? "done" : "error", text: r.said }, 6000);
+    }
     case "openApp": {
       if (intent.confirm) {
         // Only a guess: ask first, and open on a yes.
@@ -544,6 +564,8 @@ export async function prepareQuick(): Promise<string | null> {
 export function warmQuick() {
   const t = Object.values(getState().tasks).find((t) => !t.archived && (t.role === "quick" || t.name === QUICK_NAME));
   if (t?.role === "quick") void api.warmSession(t.id).catch(() => {});
+  // The hands planner too, when it's on (it checks the settings itself).
+  void api.screenPlanWarm().catch(() => {});
 }
 
 // ---- The hotkey ----

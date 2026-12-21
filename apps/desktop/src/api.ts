@@ -142,6 +142,8 @@ export interface Settings {
   screenActions: boolean;
   /** Keep finished screen steps the user named, to run again by voice. */
   screenRoutines: boolean;
+  /** Spoken screen tasks go to the hands planner (Haiku, one step per line). */
+  screenPlanner: boolean;
 }
 
 export interface ImageSettings {
@@ -288,6 +290,7 @@ export type Intent =
   | { kind: "openWhat" }
   | { kind: "look" }
   | { kind: "replay"; said: string }
+  | { kind: "plan"; text: string }
   | { kind: "quick"; text: string }
   | { kind: "prompt"; text: string }
   | { kind: "unclear"; reason: string };
@@ -365,6 +368,12 @@ export type ScreenActResult = {
   look: ScreenLook | null;
 };
 
+/** How a planner task went. */
+export type PlanRun = { done: boolean; said: string; steps: string[] };
+
+/** One planner step as it runs. */
+export type PlanStep = { n: number; line: string; said: string };
+
 /** The main session wants to click: the user says yes or no. */
 /** `text`: the exact text to set or type, shown whole under the question. */
 /** `steps`: a chain's steps in order. `routine`: the words of remembered steps being run. */
@@ -374,6 +383,10 @@ export type ScreenAsk = {
   text: string | null;
   steps: string[] | null;
   routine: string | null;
+  /** The voice planner's task, in the user's words, when it asks. */
+  planner: string | null;
+  /** The planner's first question, before it starts on the task. */
+  start: boolean;
   risky: boolean;
   seconds: number;
 };
@@ -437,6 +450,10 @@ export const api = {
   screenRoutines: () => invoke<Routine[]>("screen_routines"),
   screenForgetRoutine: (said: string) => invoke<void>("screen_forget_routine", { said }),
   screenReplay: (said: string) => invoke<{ done: boolean; said: string }>("screen_replay", { said }),
+  /** A spoken screen task for the hands planner: asks once, then runs its steps. */
+  screenPlan: (goal: string) => invoke<PlanRun>("screen_plan", { goal }),
+  /** Start the planner's session ahead of the first task. */
+  screenPlanWarm: () => invoke<void>("screen_plan_warm"),
   captureWindow: (id: number, readText: boolean, marks: boolean) => invoke<WindowCapture>("capture_window", { id, readText, marks }),
   /** Windows' OCR on RGBA pixels; null where it isn't available. */
   readImageText: (rgba: Uint8Array, w: number, h: number) =>

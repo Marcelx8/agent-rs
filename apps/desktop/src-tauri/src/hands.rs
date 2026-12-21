@@ -1230,13 +1230,19 @@ pub enum Who<'a> {
         app: &'a tauri::AppHandle,
         said: &'a str,
     },
+    /// The voice planner, after the user said yes to its goal: plain clicks
+    /// go ahead, but typing, keys and anything risky still ask.
+    Planner {
+        app: &'a tauri::AppHandle,
+        goal: &'a str,
+    },
 }
 
 impl Who<'_> {
     fn asker(&self) -> Option<&tauri::AppHandle> {
         match self {
             Who::Panel { .. } => None,
-            Who::Session(app) | Who::Replay { app, .. } => Some(app),
+            Who::Session(app) | Who::Replay { app, .. } | Who::Planner { app, .. } => Some(app),
         }
     }
 }
@@ -1297,6 +1303,8 @@ pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
                         text: planned.text.clone(),
                         steps: None,
                         routine: None,
+                        planner: None,
+                        start: false,
                         risky: planned.risky,
                     },
                 )? {
@@ -1313,6 +1321,35 @@ pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
                 }
                 step.refocus = true;
             }
+        }
+        Who::Planner { app, goal } => {
+            if planner_asks(&step, &planned)
+                && !ask_user(
+                    app,
+                    Ask {
+                        question: planned.question(),
+                        text: planned.text.clone(),
+                        steps: None,
+                        routine: None,
+                        planner: Some(goal.to_string()),
+                        start: false,
+                        risky: planned.risky,
+                    },
+                )?
+            {
+                if stopped() {
+                    return Err(stopped_said());
+                }
+                return Ok(ActResult::said(
+                    format!(
+                        "{PLANNER_NO} (or didn't answer within a minute), so nothing was done: {}.",
+                        planned.what
+                    ),
+                    &step.state,
+                ));
+            }
+            // Its steps may land in a window behind agent-rs.
+            step.refocus = true;
         }
     }
     if !panel && stopped() {
@@ -1340,6 +1377,9 @@ fn chain(act: &Act, who: Who) -> Result<ActResult, String> {
     let Some(app) = who.asker() else {
         return Err("Chains come from the main session or a remembered routine.".into());
     };
+    if matches!(who, Who::Planner { .. }) {
+        return Err("The planner runs one step per line, not chains.".into());
+    }
     if stopped() {
         return Err(stopped_said());
     }
@@ -1409,6 +1449,8 @@ fn chain(act: &Act, who: Who) -> Result<ActResult, String> {
                 text: None,
                 steps: Some(lines.clone()),
                 routine: replay.clone(),
+                planner: None,
+                start: false,
                 risky: risky_all,
             },
         )?;
@@ -1762,6 +1804,10 @@ pub struct AskEvent {
     pub steps: Option<Vec<String>>,
     /// The words of a remembered routine being run.
     pub routine: Option<String>,
+    /// The voice planner's goal, in the user's words, when it asks.
+    pub planner: Option<String>,
+    /// The planner's first question, before it starts on the goal.
+    pub start: bool,
     pub risky: bool,
     pub seconds: u32,
 }
@@ -1772,12 +1818,68 @@ struct Ask {
     text: Option<String>,
     steps: Option<Vec<String>>,
     routine: Option<String>,
+    planner: Option<String>,
+    start: bool,
     risky: bool,
 }
 
 type Pending = (u64, std::sync::mpsc::Sender<bool>);
 static PENDING: std::sync::Mutex<Option<Pending>> = std::sync::Mutex::new(None);
 static NEXT_ASK: AtomicU64 = AtomicU64::new(1);
+/// How a planner step the user turned down begins.
+pub const PLANNER_NO: &str = "The user said no";
+/// Time spent waiting for the user's answers, in all, so the planner's time
+/// limit counts only its own work.
+static ASK_WAITED_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Milliseconds spent waiting for answers so far.
+pub fn ask_waited_ms() -> u64 {
+    ASK_WAITED_MS.load(Ordering::SeqCst)
+}
+
+/// Ask once before the voice planner starts on the user's words. No answer
+/// is a no.
+pub fn ask_goal(app: &tauri::AppHandle, goal: &str) -> Result<bool, String> {
+    ask_user(
+        app,
+        Ask {
+            question: format!("Work on your screen for \"{}\"?", clean(goal, 120)),
+            text: None,
+            steps: None,
+            routine: None,
+            planner: Some(goal.to_string()),
+            start: true,
+            risky: false,
+        },
+    )
+}
+
+/// Whether a planner step asks on its own, after the yes to the goal:
+/// anything it types or keys in, and anything that looks risky.
+pub fn planner_asks(step: &Step, planned: &Planned) -> bool {
+    planned.risky
+        || planned.text.is_some()
+        || matches!(step.verb, Verb::Set | Verb::Type | Verb::Key)
+}
+
+/// A watch on the user's mouse and keys; it ends when dropped.
+pub(crate) type HandsWatch = imp::HandsOff;
+
+/// Watch the user's mouse and keys between the planner's steps, while the
+/// model writes the next one. Touching them stops it, as during an action.
+pub(crate) fn watch_hands() -> HandsWatch {
+    imp::hands_off(false)
+}
+
+/// Whether the user took over during a watch; tells the app if so.
+pub(crate) fn took_back(watch: &HandsWatch) -> bool {
+    if watch.took_over() {
+        say_stopped();
+        true
+    } else {
+        false
+    }
+}
 
 fn answer_pending(yes: bool) {
     if let Some((_, tx)) = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take() {
@@ -1805,6 +1907,8 @@ fn ask_user(app: &tauri::AppHandle, ask: Ask) -> Result<bool, String> {
             text: ask.text,
             steps: ask.steps,
             routine: ask.routine,
+            planner: ask.planner,
+            start: ask.start,
             risky: ask.risky,
             seconds: ASK_SECONDS,
         },
@@ -1814,9 +1918,11 @@ fn ask_user(app: &tauri::AppHandle, ask: Ask) -> Result<bool, String> {
         let _ = w.show();
         let _ = w.set_focus();
     }
+    let asked_at = std::time::Instant::now();
     let yes = rx
         .recv_timeout(std::time::Duration::from_secs(ASK_SECONDS as u64))
         .unwrap_or(false);
+    ASK_WAITED_MS.fetch_add(asked_at.elapsed().as_millis() as u64, Ordering::SeqCst);
     {
         let mut p = PENDING.lock().unwrap_or_else(|e| e.into_inner());
         if p.as_ref().is_some_and(|(i, _)| *i == id) {
