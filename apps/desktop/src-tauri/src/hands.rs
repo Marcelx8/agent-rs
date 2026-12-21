@@ -283,14 +283,37 @@ pub fn look(target: Target) -> Result<Look, String> {
     imp::look(target)
 }
 
+/// Which window (title, app) the words mean: an app or title of exactly that
+/// name first ("Code" is VS Code, not a page about code), then part of a
+/// title, then part of an app's name. The front-most of equals wins.
+pub fn best_window(list: &[(&str, &str)], words: &str) -> Option<usize> {
+    let want = words.trim().to_lowercase();
+    if want.is_empty() {
+        return None;
+    }
+    let low: Vec<(String, String)> = list
+        .iter()
+        .map(|(t, a)| (t.trim().to_lowercase(), a.to_lowercase()))
+        .collect();
+    low.iter()
+        .position(|(t, a)| *a == want || *t == want)
+        .or_else(|| low.iter().position(|(t, _)| t.contains(&want)))
+        .or_else(|| low.iter().position(|(_, a)| a.contains(&want)))
+}
+
 /// A window by part of its title or app name, for the main session's tool.
 pub fn find_window(words: &str) -> Result<i64, String> {
-    let want = words.trim().to_lowercase();
+    let find = |list: &[crate::capture::WindowInfo]| {
+        let names: Vec<(&str, &str)> = list
+            .iter()
+            .map(|w| (w.title.as_str(), w.app.as_str()))
+            .collect();
+        best_window(&names, words).map(|i| list[i].id)
+    };
     let list = crate::capture::list_windows_now()?;
-    list.iter()
-        .find(|w| w.title.to_lowercase().contains(&want) || w.app.to_lowercase() == want)
-        .or_else(|| list.iter().find(|w| w.app.to_lowercase().contains(&want)))
-        .map(|w| w.id)
+    find(&list)
+        // A dialog an action just opened, such as Save As.
+        .or_else(|| find(&crate::capture::list_dialogs_now().ok()?))
         .ok_or_else(|| {
             let names: Vec<String> = list
                 .iter()
@@ -606,6 +629,12 @@ pub fn clean_input(text: &str, verb: Verb) -> Result<String, String> {
             "The text has control characters in it. Only line breaks and tabs can be typed.".into(),
         );
     }
+    // Direction overrides can make the card show other words than the ones typed.
+    if t.chars()
+        .any(|c| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
+    {
+        return Err("The text has hidden characters that change its reading direction, so the user couldn't check it. Leave them out.".into());
+    }
     Ok(t)
 }
 
@@ -640,6 +669,26 @@ const SHELL_APPS: &[&str] = &[
     "ubuntu",
     "alacritty",
     "wezterm-gui",
+    "warp",
+    "hyper",
+    "tabby",
+    "conemu",
+    "conemu64",
+    "conemuc",
+    "conemuc64",
+    "cmder",
+    "putty",
+    "kitty",
+    "git-bash",
+    "ghostty",
+    "rio",
+    "mobaxterm",
+    "securecrt",
+    "debian",
+    "kali",
+    "powertoys.powerlauncher",
+    "microsoft.cmdpal.ui",
+    "flow.launcher",
     "searchhost",
     "searchapp",
     "startmenuexperiencehost",
@@ -706,6 +755,16 @@ pub fn shell_like(text: &str) -> bool {
     STARTS.iter().any(|s| t.starts_with(s)) || HAS.iter().any(|h| t.contains(h))
 }
 
+/// Whether the cursor is in a terminal inside another app (VS Code's, a web
+/// console), by its focused element's class and name.
+pub fn terminal_focus(class: &str, name: &str) -> bool {
+    let class = class.to_lowercase();
+    ["xterm", "termcontrol", "consolewindowclass"]
+        .iter()
+        .any(|c| class.contains(c))
+        || name.trim().to_lowercase().starts_with("terminal")
+}
+
 /// Whether an action may go ahead in this window: never in a security
 /// prompt, no typing or keys in a shell, no command-like text in Explorer.
 pub fn allowed_in(
@@ -723,6 +782,9 @@ pub fn allowed_in(
     }
     if !matches!(verb, Verb::Set | Verb::Type | Verb::Key) {
         return Ok(());
+    }
+    if app.is_empty() {
+        return Err("agent-rs couldn't tell which app that window belongs to, so it won't type or press keys there.".into());
     }
     let target = target.to_lowercase();
     let shell_target = ["terminal", "console", "powershell", "command prompt"]
@@ -869,7 +931,8 @@ pub fn describe_named(step: &Step) -> String {
     };
     let input = match (&step.text, &step.keys) {
         (Some(t), _) if t.is_empty() => String::new(),
-        (Some(t), _) => quoted(t, 300),
+        // Whole: this is the line the user says yes to.
+        (Some(t), _) => quoted(t, usize::MAX),
         (None, Some(k)) => k.label(),
         _ => String::new(),
     };
@@ -1009,6 +1072,9 @@ pub struct Planned {
     pub place: String,
     /// The window's title.
     pub title: String,
+    /// The window's id: a chain stays in the window the user said yes to.
+    #[serde(skip)]
+    pub window: i64,
     /// The control's role and name, as the look listed them (empty for the
     /// window itself).
     pub role: String,
@@ -1256,7 +1322,7 @@ pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
         return imp::perform(&step);
     }
     // Moving the mouse or pressing a key while it acts hands control back.
-    let watch = imp::hands_off();
+    let watch = imp::hands_off(true);
     let mut r = imp::perform(&step)?;
     if watch.took_over() {
         say_stopped();
@@ -1356,7 +1422,7 @@ fn chain(act: &Act, who: Who) -> Result<ActResult, String> {
             ));
         }
     }
-    let watch = imp::hands_off();
+    let watch = imp::hands_off(false);
     let mut said: Vec<String> = Vec::new();
     let mut last: Option<ActResult> = None;
     let mut kept: Vec<agent_store::RoutineStep> = Vec::new();
@@ -1440,6 +1506,12 @@ fn chain(act: &Act, who: Who) -> Result<ActResult, String> {
                 break;
             }
         };
+        if plan.window != first_plan.window {
+            stop = Some(format!(
+                "Step {n}: another window was looked at meanwhile, so it wasn't done. The user said yes to {place}."
+            ));
+            break;
+        }
         if plan.risky && !risky_all {
             stop = Some(format!(
                 "Step {n} ({}) turned out to need more care than the question showed, so it wasn't done. Ask the user about it on its own.",
@@ -1503,7 +1575,14 @@ fn chain(act: &Act, who: Who) -> Result<ActResult, String> {
         Some(why) => {
             text.push_str(&format!("\nStopped: {why}"));
         }
-        None => text.push_str(&format!("\nAll {total} steps done.")),
+        None => {
+            text.push_str(&format!("\nAll {total} steps done."));
+            // Taken over during the last step: don't go on to anything else.
+            if stopped() {
+                text.push(' ');
+                text.push_str(&stopped_said());
+            }
+        }
     }
     let mut out = last.unwrap_or_else(|| ActResult::said(String::new(), &first.state));
     out.before = first.state.clone();
@@ -1905,7 +1984,7 @@ mod imp {
         }
     }
 
-    pub fn hands_off() -> HandsOff {
+    pub fn hands_off(_: bool) -> HandsOff {
         HandsOff
     }
 
@@ -1924,7 +2003,7 @@ mod imp {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
     use std::sync::mpsc::{channel, Sender};
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
     use windows::core::Interface;
     use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -1964,6 +2043,8 @@ mod imp {
     const OFFSCREEN_BUDGET: Duration = Duration::from_millis(500);
     /// How long an action may take, its fresh look included.
     const ACT_WAIT: Duration = Duration::from_secs(12);
+    /// The same for typing, which goes in batches with a check before each.
+    const TYPE_WAIT: Duration = Duration::from_secs(30);
     /// Time for the app to show what an action did, before the fresh look.
     const SETTLE: Duration = Duration::from_millis(350);
     /// Pages scrolled at most while bringing a control into view.
@@ -1991,9 +2072,12 @@ mod imp {
     }
 
     type Reply = Sender<Result<Out, String>>;
+    /// Set when whoever asked stopped waiting: the job must not act any more.
+    type GivenUp = Arc<AtomicBool>;
+    type Queued = (Job, Reply, GivenUp);
 
     /// The hands actor's queue. Recreated if the thread ever dies.
-    static ACTOR: Mutex<Option<Sender<(Job, Reply)>>> = Mutex::new(None);
+    static ACTOR: Mutex<Option<Sender<Queued>>> = Mutex::new(None);
 
     pub fn look(target: Target) -> Result<Look, String> {
         match run(Job::Look(target), WAIT)? {
@@ -2013,7 +2097,12 @@ mod imp {
 
     /// Check an action again and do it.
     pub fn perform(step: &Step) -> Result<ActResult, String> {
-        match run(Job::Perform(step.clone()), ACT_WAIT)? {
+        let wait = if step.verb == Verb::Type {
+            TYPE_WAIT
+        } else {
+            ACT_WAIT
+        };
+        match run(Job::Perform(step.clone()), wait)? {
             Out::Done(r) => Ok(r),
             _ => Err("The screen reader answered out of turn.".into()),
         }
@@ -2041,6 +2130,10 @@ mod imp {
     static FROM_X: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
     static FROM_Y: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
     static SINCE_MS: AtomicU64 = AtomicU64::new(0);
+    /// The watch is for one action, not a chain.
+    static SINGLE: AtomicBool = AtomicBool::new(false);
+    /// That one action has been done.
+    static ACTED: AtomicBool = AtomicBool::new(false);
     static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 
     fn now_ms() -> u64 {
@@ -2056,6 +2149,12 @@ mod imp {
 
     fn past_grace() -> bool {
         now_ms().saturating_sub(SINCE_MS.load(Ordering::SeqCst)) > GRACE_MS
+    }
+
+    /// Whether the user's input counts as taking over: not in the first
+    /// moments, and not once a single action is done and only being read back.
+    fn counts() -> bool {
+        past_grace() && !ACTED.load(Ordering::SeqCst)
     }
 
     /// Watches the user's own keys and mouse (never what agent-rs sends,
@@ -2083,8 +2182,12 @@ mod imp {
         }
     }
 
-    pub fn hands_off() -> HandsOff {
+    /// Start watching. `single`: for one action, so the watch ends once it's
+    /// done; a chain is watched to its last step.
+    pub fn hands_off(single: bool) -> HandsOff {
         TOOK.store(0, Ordering::SeqCst);
+        SINGLE.store(single, Ordering::SeqCst);
+        ACTED.store(false, Ordering::SeqCst);
         if HOOKED.swap(true, Ordering::SeqCst) {
             return HandsOff { thread: None };
         }
@@ -2105,8 +2208,10 @@ mod imp {
                 let module = GetModuleHandleW(None).ok().map(|m| HINSTANCE(m.0));
                 let keys = SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), module, 0).ok();
                 let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(on_mouse), module, 0).ok();
-                let _ = tx.send(GetCurrentThreadId());
-                while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
+                // Nobody waiting any more: take the hooks straight off again.
+                if tx.send(GetCurrentThreadId()).is_ok() {
+                    while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
+                }
                 if let Some(k) = keys {
                     let _ = UnhookWindowsHookEx(k);
                 }
@@ -2132,7 +2237,7 @@ mod imp {
     }
 
     unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
-        if code == HC_ACTION as i32 && past_grace() {
+        if code == HC_ACTION as i32 && counts() {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
             let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
             if down && (k.flags.0 & LLKHF_INJECTED.0) == 0 {
@@ -2143,10 +2248,17 @@ mod imp {
     }
 
     unsafe extern "system" fn on_mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
-        if code == HC_ACTION as i32 && past_grace() {
+        if code == HC_ACTION as i32 {
             let m = &*(l.0 as *const MSLLHOOKSTRUCT);
             if m.flags & LLMHF_INJECTED == 0 {
                 match w.0 as u32 {
+                    // Still letting go of the Yes button: measure from where
+                    // the mouse ends up, not from where it was pressed.
+                    WM_MOUSEMOVE if !past_grace() => {
+                        FROM_X.store(m.pt.x, Ordering::SeqCst);
+                        FROM_Y.store(m.pt.y, Ordering::SeqCst);
+                    }
+                    _ if !counts() => {}
                     WM_MOUSEMOVE => {
                         let dx = (m.pt.x - FROM_X.load(Ordering::SeqCst)).abs();
                         let dy = (m.pt.y - FROM_Y.load(Ordering::SeqCst)).abs();
@@ -2165,7 +2277,9 @@ mod imp {
 
     fn run(job: Job, wait: Duration) -> Result<Out, String> {
         let (tx, rx) = channel();
-        let mut job = Some((job, tx));
+        let given_up: GivenUp = Arc::default();
+        let acts = matches!(job, Job::Perform(_));
+        let mut job = Some((job, tx, given_up.clone()));
         for _ in 0..2 {
             let sender = {
                 let mut a = ACTOR.lock().unwrap_or_else(|e| e.into_inner());
@@ -2187,7 +2301,13 @@ mod imp {
             return Err("The screen reader couldn't start.".into());
         }
         rx.recv_timeout(wait).map_err(|_| {
-            "The window took too long to answer. Try again, or pick another window.".to_string()
+            given_up.store(true, Ordering::SeqCst);
+            if acts {
+                "The window took too long to answer. The action was called off, but part of it may have happened: look at the window before trying anything again."
+            } else {
+                "The window took too long to answer. Try again, or pick another window."
+            }
+            .to_string()
         })?
     }
 
@@ -2245,8 +2365,8 @@ mod imp {
         }
     }
 
-    fn spawn() -> Result<Sender<(Job, Reply)>, String> {
-        let (tx, rx) = channel::<(Job, Reply)>();
+    fn spawn() -> Result<Sender<Queued>, String> {
+        let (tx, rx) = channel::<Queued>();
         std::thread::Builder::new()
             .name("agentrs-hands".into())
             .spawn(move || {
@@ -2256,13 +2376,17 @@ mod imp {
                 let mut actor = match Actor::new() {
                     Ok(a) => a,
                     Err(e) => {
-                        for (_, reply) in rx {
+                        for (_, reply, _) in rx {
                             let _ = reply.send(Err(e.clone()));
                         }
                         return;
                     }
                 };
-                for (job, reply) in rx {
+                for (job, reply, given_up) in rx {
+                    if given_up.load(Ordering::SeqCst) {
+                        continue;
+                    }
+                    actor.given_up = given_up;
                     let out =
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match job {
                             Job::Look(t) => actor.look(t).map(Out::Look),
@@ -2317,6 +2441,8 @@ mod imp {
         last_within: Option<u32>,
         last_hash: u64,
         counter: u64,
+        /// Whether whoever asked for the job at hand has stopped waiting.
+        given_up: GivenUp,
     }
 
     impl Actor {
@@ -2369,6 +2495,7 @@ mod imp {
                     last_within: None,
                     last_hash: 0,
                     counter: 0,
+                    given_up: GivenUp::default(),
                 })
             }
         }
@@ -2477,6 +2604,17 @@ mod imp {
                 .and_then(|w| unsafe { w.CachedBoundingRectangle() })
                 .map(|r| (r.left, r.top))
                 .unwrap_or_default()
+        }
+
+        /// Why the action at hand must not go on, if it mustn't.
+        fn halted(&self) -> Option<&'static str> {
+            if stopped() {
+                Some(stop_why())
+            } else if self.given_up.load(Ordering::SeqCst) {
+                Some("it took too long")
+            } else {
+                None
+            }
         }
 
         /// Is the action's target still what the look showed? The reason if not.
@@ -2604,10 +2742,12 @@ mod imp {
             })
         }
 
-        /// The words an action is described with. `quote`: the text in
-        /// quotes (for the session), else "this" (the card shows it whole).
+        /// The app an action happens in. Store apps (Settings, Calculator)
+        /// all run in the same frame app, so those go by their title.
         fn place(&self) -> String {
-            if self.last_app.is_empty() {
+            if self.last_app.is_empty()
+                || self.last_app.eq_ignore_ascii_case("applicationframehost")
+            {
                 clean(&self.last_title, 60)
             } else {
                 self.last_app.clone()
@@ -2656,12 +2796,17 @@ mod imp {
             Ok(step)
         }
 
-        fn what(&self, step: &Step, aim: &Aim, quote: bool) -> String {
+        /// The words an action is described with. `quote`: the text in
+        /// quotes, up to that many characters; else "this" (the card shows
+        /// it whole).
+        fn what(&self, step: &Step, aim: &Aim, quote: Option<usize>) -> String {
             let place = self.place();
             let input = match (&step.text, &step.keys) {
                 (Some(t), _) if t.is_empty() => String::new(),
-                (Some(t), _) if quote => quoted(t, 80),
-                (Some(_), _) => "this".into(),
+                (Some(t), _) => match quote {
+                    Some(max) => quoted(t, max),
+                    None => "this".into(),
+                },
                 (None, Some(k)) => k.label(),
                 _ => String::new(),
             };
@@ -2683,8 +2828,10 @@ mod imp {
 
         /// Whether the action may go ahead in this window at all.
         fn allowed(&self, step: &Step, aim: &Aim) -> Result<(), String> {
+            // Explorer's own dialogs too: Run has another title in other languages.
             let run_box = class_of(self.last_window) == "#32770"
-                && self.last_title.trim().eq_ignore_ascii_case("run");
+                && (self.last_title.trim().eq_ignore_ascii_case("run")
+                    || self.last_app.eq_ignore_ascii_case("explorer"));
             allowed_in(
                 step.verb,
                 &self.last_app,
@@ -2718,15 +2865,17 @@ mod imp {
             let sends = step.keys.as_ref().is_some_and(Keys::risky)
                 || (step.verb == Verb::Type
                     && step.text.as_deref().is_some_and(|t| t.contains('\n')));
-            let what = self.what(step, &aim, true);
             let place = self.place();
-            let does = what
+            // A chain's card shows this line: the text whole, never clipped.
+            let whole = self.what(step, &aim, Some(usize::MAX));
+            let does = whole
                 .strip_suffix(&format!(" in {place}"))
-                .unwrap_or(&what)
+                .unwrap_or(&whole)
                 .to_string();
             Ok(Ok(Planned {
-                asks: self.what(step, &aim, false),
-                what,
+                asks: self.what(step, &aim, None),
+                what: self.what(step, &aim, Some(80)),
+                window: self.last_window,
                 does,
                 place,
                 title: self.last_title.clone(),
@@ -2753,7 +2902,7 @@ mod imp {
             };
             refuse_password(step, &aim)?;
             self.allowed(step, &aim)?;
-            let what = self.what(step, &aim, true);
+            let what = self.what(step, &aim, Some(80));
             let h = HWND(self.last_window as isize as *mut _);
             if step.refocus {
                 // The user answered in agent-rs: put their window back in front.
@@ -2762,6 +2911,14 @@ mod imp {
                 }
                 std::thread::sleep(Duration::from_millis(80));
             }
+            if let Some(why) = self.halted() {
+                return Ok(ActResult::said(
+                    format!("Not done: {what}, because {why}."),
+                    &step.state,
+                ));
+            }
+            // What was in front before, so only a change counts below.
+            let front_was = unsafe { GetForegroundWindow() };
             let done = match (&aim.el, step.verb) {
                 (_, Verb::Scroll) => self.scroll(step, aim.el.as_ref()),
                 (Some(el), Verb::Set) => set_value(el, step.text.as_deref().unwrap_or("")),
@@ -2779,19 +2936,31 @@ mod imp {
                     &step.state,
                 ));
             }
+            if SINGLE.load(Ordering::SeqCst) {
+                ACTED.store(true, Ordering::SeqCst);
+            }
             std::thread::sleep(SETTLE);
             let old = self.last_list.clone();
             let was_within = self.last_within.is_some();
-            let look = self.look(Target {
+            let mut said = format!("Done: {what}.");
+            // It's done either way: an action can close its own window.
+            let look = match self.look(Target {
                 window: Some(self.last_window),
                 within: None,
-            })?;
-            let changes = if was_within {
-                None
-            } else {
-                changes(&old, &look.list)
+            }) {
+                Ok(l) => Some(l),
+                Err(e) => {
+                    said.push_str(&format!(
+                        " The window can't be read now ({}): look again before the next action, and don't repeat this one.",
+                        e.trim_end_matches('.')
+                    ));
+                    None
+                }
             };
-            let mut said = format!("Done: {what}.");
+            let changes = match &look {
+                Some(l) if !was_within => changes(&old, &l.list),
+                _ => None,
+            };
             let mut front_changed = false;
             // A dialog or another window may have opened in front.
             let fg = unsafe { GetForegroundWindow() };
@@ -2800,6 +2969,7 @@ mod imp {
             let front = fg.0 as isize as i64;
             if !fg.0.is_null()
                 && front != self.last_window
+                && fg != front_was
                 && pid != unsafe { GetCurrentProcessId() }
             {
                 let (title, _) = names_of(front);
@@ -2817,7 +2987,7 @@ mod imp {
                 confirm: None,
                 before: step.state.clone(),
                 changes,
-                look: Some(look),
+                look,
                 front_changed,
                 routine: None,
             })
@@ -2865,6 +3035,12 @@ mod imp {
                         "the cursor is in a password field, which is the user's to type".into(),
                     );
                 }
+                let words = |b: windows::core::Result<windows::core::BSTR>| {
+                    b.map(|b| b.to_string()).unwrap_or_default()
+                };
+                if terminal_focus(&words(f.CurrentClassName()), &words(f.CurrentName())) {
+                    return Err("the cursor is in a terminal, where it would run as a command (use your own shell tool for commands)".into());
+                }
                 let Some(el) = &aim.el else {
                     return Ok(());
                 };
@@ -2899,8 +3075,8 @@ mod imp {
             self.ready_for_keys(aim).map_err(|e| partly(0, e))?;
             let mut done = 0;
             for batch in chars.chunks(TYPE_BATCH) {
-                if stopped() {
-                    return Err(partly(done, stop_why().into()));
+                if let Some(why) = self.halted() {
+                    return Err(partly(done, why.into()));
                 }
                 self.keys_land(aim).map_err(|e| partly(done, e))?;
                 wait_for_modifiers().map_err(|e| partly(done, e))?;
@@ -3002,8 +3178,8 @@ mod imp {
                             ScrollAmount_LargeIncrement
                         };
                         for _ in 0..MAX_SCROLLS {
-                            if stopped() {
-                                return Err(format!("it stopped: {}", stop_why()));
+                            if let Some(why) = self.halted() {
+                                return Err(format!("it stopped: {why}"));
                             }
                             let before = p.CurrentVerticalScrollPercent().unwrap_or(-1.0);
                             p.Scroll(ScrollAmount_NoAmount, amount)
@@ -3738,11 +3914,9 @@ mod imp {
     }
 
     fn names_of(id: i64) -> (String, String) {
-        crate::capture::list_windows_now()
-            .ok()
-            .and_then(|l| l.into_iter().find(|w| w.id == id))
-            .map(|w| (w.title, w.app))
-            .unwrap_or_default()
+        // Straight from the window: the window list leaves out dialogs that
+        // belong to another window, such as Run and sign-in boxes.
+        crate::capture::names_of_window(id)
     }
 }
 
@@ -4056,6 +4230,7 @@ mod tests {
             does: "press button \"Send\"".into(),
             place: "WhatsApp".into(),
             title: "WhatsApp".into(),
+            window: 7,
             role: "button".into(),
             name: "Send".into(),
         };
@@ -4251,6 +4426,49 @@ mod tests {
             Some("cmd && del")
         )
         .is_ok());
+    }
+
+    #[test]
+    fn no_typing_where_the_app_is_unknown_or_the_cursor_is_in_a_terminal() {
+        assert!(allowed_in(Verb::Type, "", "", false, "Open:", Some("hi")).is_err());
+        assert!(allowed_in(Verb::Key, "", "", false, "", None).is_err());
+        assert!(allowed_in(Verb::Press, "", "", false, "OK", None).is_ok());
+        assert!(allowed_in(Verb::Type, "Warp", "~", false, "", Some("ls")).is_err());
+        assert!(terminal_focus(
+            "xterm-helper-textarea",
+            "Terminal 1, powershell"
+        ));
+        assert!(terminal_focus("TermControl", ""));
+        assert!(!terminal_focus("Edit", "Message"));
+        assert!(!terminal_focus("", "Editor content"));
+    }
+
+    #[test]
+    fn the_card_shows_all_the_text() {
+        let long = "a".repeat(MAX_TYPE);
+        let mut a = named("type", "Message", Some("text field"));
+        a.text = Some(long.clone());
+        assert!(describe_named(&parse_step(&a).unwrap()).contains(&long));
+        // Characters that would show other words than the ones typed.
+        assert!(clean_input("pay \u{202E}001 to Sam", Verb::Type).is_err());
+        assert!(clean_input("héllo 👩\u{200D}💻", Verb::Type).is_ok());
+    }
+
+    #[test]
+    fn windows_match_an_exact_name_first() {
+        let list = [
+            ("How to code - Chrome", "chrome"),
+            ("main.rs - agent-rs - Visual Studio Code", "Code"),
+            ("Settings help - Chrome", "chrome"),
+            ("Settings", "ApplicationFrameHost"),
+        ];
+        assert_eq!(best_window(&list, "code"), Some(1));
+        assert_eq!(best_window(&list, "Settings"), Some(3));
+        assert_eq!(best_window(&list, "help"), Some(2));
+        assert_eq!(best_window(&list, "frame"), Some(3));
+        assert_eq!(best_window(&list, "chrome"), Some(0));
+        assert_eq!(best_window(&list, "slack"), None);
+        assert_eq!(best_window(&list, " "), None);
     }
 
     #[test]

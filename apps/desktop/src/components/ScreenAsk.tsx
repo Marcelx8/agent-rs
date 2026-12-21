@@ -120,10 +120,11 @@ export function ScreenAsk() {
         </div>
         <div className="flex items-center justify-end gap-2 mt-3">
           <span className="text-[12px] text-muted mr-auto">No answer in {left} s counts as no. Esc says no.</span>
-          {/* A risky click, or typing (you may be typing here yourself),
-              waits for a deliberate press, not a stray Enter. */}
+          {/* A risky click, typing (you may be typing here yourself) or a
+              chain, whose steps can type too, waits for a deliberate press,
+              not a stray Enter. */}
           <Button onClick={() => answer(false)}>No</Button>
-          <Button autoFocus={!ask.risky && !typing} tone={ask.risky ? "danger" : "primary"} onClick={() => answer(true)}>
+          <Button autoFocus={!ask.risky && !typing && !chain} tone={ask.risky ? "danger" : "primary"} onClick={() => answer(true)}>
             Yes, do it
           </Button>
         </div>

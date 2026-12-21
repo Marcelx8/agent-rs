@@ -73,6 +73,18 @@ pub(crate) fn list_windows_now() -> Result<Vec<WindowInfo>, String> {
     imp::list_windows()
 }
 
+/// Open dialogs that belong to another window (Save As, a confirm box), which
+/// the list above leaves out.
+pub(crate) fn list_dialogs_now() -> Result<Vec<WindowInfo>, String> {
+    imp::list_dialogs()
+}
+
+/// Any window's title and app, listed or not. Empty where they can't be read.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn names_of_window(id: i64) -> (String, String) {
+    imp::names(id)
+}
+
 /// Bring an open window to the front.
 pub async fn focus_window(id: i64) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || imp::focus(id))
@@ -152,6 +164,12 @@ mod imp {
 
     pub fn list_windows() -> Result<Vec<WindowInfo>, String> {
         Err(ONLY.into())
+    }
+    pub fn list_dialogs() -> Result<Vec<WindowInfo>, String> {
+        Err(ONLY.into())
+    }
+    pub fn names(_: i64) -> (String, String) {
+        Default::default()
     }
     pub fn focus(_: i64) -> Result<(), String> {
         Err(ONLY.into())
@@ -268,6 +286,11 @@ mod imp {
         }
     }
 
+    pub fn names(id: i64) -> (String, String) {
+        let h = HWND(id as isize as *mut _);
+        (title_of(h), app_of(pid_of(h)))
+    }
+
     fn cloaked(h: HWND) -> bool {
         let mut v = 0u32;
         unsafe {
@@ -282,14 +305,12 @@ mod imp {
         }
     }
 
-    /// A window that belongs in the list.
-    fn listable(h: HWND, own: u32) -> bool {
+    /// A window that belongs in the list; `owned`: in the list of dialogs.
+    fn listable(h: HWND, own: u32, owned: bool) -> bool {
         unsafe {
             IsWindowVisible(h).as_bool()
                 && GetWindowTextLengthW(h) > 0
-                && GetWindow(h, GW_OWNER)
-                    .map(|o| o.0.is_null())
-                    .unwrap_or(true)
+                && GetWindow(h, GW_OWNER).is_ok_and(|o| !o.0.is_null()) == owned
                 && (GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0) == 0
                 && !cloaked(h)
                 && pid_of(h) != own
@@ -297,6 +318,14 @@ mod imp {
     }
 
     pub fn list_windows() -> Result<Vec<WindowInfo>, String> {
+        list(false)
+    }
+
+    pub fn list_dialogs() -> Result<Vec<WindowInfo>, String> {
+        list(true)
+    }
+
+    fn list(owned: bool) -> Result<Vec<WindowInfo>, String> {
         unsafe extern "system" fn each(h: HWND, out: LPARAM) -> BOOL {
             let list = unsafe { &mut *(out.0 as *mut Vec<HWND>) };
             list.push(h);
@@ -310,7 +339,7 @@ mod imp {
         let own = unsafe { GetCurrentProcessId() };
         Ok(all
             .into_iter()
-            .filter(|h| listable(*h, own))
+            .filter(|h| listable(*h, own, owned))
             .map(|h| WindowInfo {
                 id: h.0 as isize as i64,
                 title: title_of(h),

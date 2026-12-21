@@ -416,7 +416,8 @@ async fn complete(
         return Err(format!("llama-server answered {code}: {msg}"));
     }
     let mut resp = resp;
-    let mut buf = String::new();
+    // Bytes, not text: a chunk can end in the middle of a letter like "ë".
+    let mut buf: Vec<u8> = Vec::new();
     let mut reply = Reply {
         text: String::new(),
         calls: Vec::new(),
@@ -467,9 +468,10 @@ async fn complete(
         if cancel.load(Ordering::SeqCst) {
             break;
         }
-        buf.push_str(&String::from_utf8_lossy(&chunk));
-        while let Some(i) = buf.find('\n') {
-            let line: String = buf.drain(..=i).collect();
+        buf.extend_from_slice(&chunk);
+        while let Some(i) = buf.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = buf.drain(..=i).collect();
+            let line = String::from_utf8_lossy(&line);
             let Some(data) = line.trim().strip_prefix("data:") else {
                 continue;
             };

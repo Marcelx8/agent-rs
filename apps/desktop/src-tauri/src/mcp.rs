@@ -702,7 +702,11 @@ pub fn main_args(
             SERVER: {
                 "type": "http",
                 "url": format!("http://127.0.0.1:{port}/mcp"),
-                "headers": { "Authorization": auth }
+                "headers": { "Authorization": auth },
+                // Claude Code gives up on a tool call after 60 seconds by
+                // default. Screen actions wait that long for the user's yes
+                // alone, and would still act after it had given up.
+                "timeout": 300_000
             }
         }
     });
