@@ -87,6 +87,11 @@ pub enum Intent {
     },
     /// Read the window behind agent-rs as a list of its controls (read only).
     Look,
+    /// Words the user taught for remembered screen steps: run them again
+    /// here, asking once, with no model call.
+    Replay {
+        said: String,
+    },
     /// A command that named something that isn't open.
     Unclear {
         reason: String,
@@ -118,13 +123,16 @@ pub async fn route_command(
     core: State<'_, Arc<Core>>,
 ) -> Result<Routed, String> {
     let companion = companion.unwrap_or(false);
-    let (tasks, heard): (Vec<Task>, BTreeMap<String, String>) = {
+    let (tasks, heard, routines): (Vec<Task>, BTreeMap<String, String>, Vec<String>) = {
         let store = core.store.lock().unwrap();
         (
             store.tasks().into_iter().filter(|t| !t.archived).collect(),
             store.heard_names().clone(),
+            store.routines().iter().map(|r| r.said.clone()).collect(),
         )
     };
+    let s = core.settings();
+    let replays = s.screen_reading && s.screen_actions && s.screen_routines;
     // Windows and apps are listed only when a command needs them.
     let said = normalize(&text);
     let opening = opens_app(&said).is_some() || (companion && open_lead(&said).is_some());
@@ -157,6 +165,11 @@ pub async fn route_command(
             if let Some(r) = app_miss(&said, &live) {
                 return Ok(r);
             }
+        }
+    }
+    if replays {
+        if let Some(r) = replay_match(&said, &routines) {
+            return Ok(r);
         }
     }
     if let Some(r) = close_match(&said) {
@@ -240,6 +253,18 @@ struct Live<'a> {
     /// Apps opened by voice lately, oldest first, once per opening.
     recent: &'a [String],
     current: Option<&'a str>,
+}
+
+/// The user's own words for remembered screen steps, said again exactly
+/// (after the usual clean-up: case, "please", wake words).
+fn replay_match(said: &str, routines: &[String]) -> Option<Routed> {
+    if said.is_empty() {
+        return None;
+    }
+    routines
+        .iter()
+        .find(|r| normalize(r) == said)
+        .map(|r| routed(Intent::Replay { said: r.clone() }, "match", 0.95))
 }
 
 fn routed(intent: Intent, tier: &'static str, confidence: f32) -> Routed {
@@ -1238,6 +1263,21 @@ Use \"none\" when the words are a request for the assistant rather than a comman
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remembered_words_replay_only_when_said_exactly() {
+        let kept = vec!["turn bluetooth off".to_string()];
+        let r = replay_match(&normalize("Hey Claude, turn Bluetooth off please"), &kept).unwrap();
+        assert_eq!(
+            r.intent,
+            Intent::Replay {
+                said: "turn bluetooth off".into()
+            }
+        );
+        assert!(replay_match(&normalize("turn bluetooth on"), &kept).is_none());
+        assert!(replay_match(&normalize("turn bluetooth"), &kept).is_none());
+        assert!(replay_match("", &kept).is_none());
+    }
 
     fn task(id: &str, name: &str) -> Task {
         serde_json::from_value(json!({

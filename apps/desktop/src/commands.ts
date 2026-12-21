@@ -409,6 +409,20 @@ async function act(intent: Intent, heard: string, current: string | null, tier: 
       if (opts.companion) void voice.play(`look:${Date.now()}`, text);
       return settle({ phase: "done", text }, 5000);
     }
+    case "replay": {
+      // Remembered screen steps: run here, no model call. The card in the
+      // main window still asks once.
+      setPill({ phase: "thinking", level: 0, speech: false, text: `Running "${intent.said}"…` });
+      let r;
+      try {
+        r = await api.screenReplay(intent.said);
+      } catch (e) {
+        if (opts.companion) void voice.play(`replay:${Date.now()}`, String(e));
+        return settle({ phase: "error", text: String(e) }, 6000);
+      }
+      if (opts.companion) void voice.play(`replay:${Date.now()}`, r.said);
+      return settle({ phase: r.done ? "done" : "error", text: r.said }, 6000);
+    }
     case "openApp": {
       if (intent.confirm) {
         // Only a guess: ask first, and open on a yes.

@@ -212,6 +212,11 @@ pub struct Settings {
     /// click still asks the user first.
     #[serde(default)]
     pub screen_actions: bool,
+    /// Remember screen steps the main session finished for a request, so the
+    /// same words said again by voice run them here, without a model call.
+    /// Each run still asks the user first.
+    #[serde(default = "yes")]
+    pub screen_routines: bool,
 }
 
 /// How pictures are prepared before they go to a session.
@@ -395,6 +400,7 @@ impl Default for Settings {
             images: ImageSettings::default(),
             screen_reading: false,
             screen_actions: false,
+            screen_routines: true,
         }
     }
 }
@@ -435,6 +441,40 @@ fn least_used(tasks: &[Task]) -> u8 {
     (0..COLORS).min_by_key(|c| n[*c as usize]).unwrap_or(0)
 }
 
+/// Screen steps remembered for a request, run again when the same words
+/// are said by voice. Controls are found by role and name, never by number.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Routine {
+    /// The request, as the router compares it (lower case, no punctuation).
+    pub said: String,
+    /// The app whose window the steps run in, e.g. "Settings".
+    pub app: String,
+    pub steps: Vec<RoutineStep>,
+    /// When it was remembered, in milliseconds since 1970.
+    pub made: u64,
+    /// How often it ran to the end since.
+    #[serde(default)]
+    pub runs: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineStep {
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keys: Option<String>,
+}
+
+/// Routines kept at most; the oldest goes first.
+pub const MAX_ROUTINES: usize = 50;
+
 pub struct Store {
     dir: PathBuf,
     tasks: Vec<Task>,
@@ -443,6 +483,8 @@ pub struct Store {
     /// ("water" -> "WhatsApp"), learnt when the user says yes to "Open
     /// WhatsApp?".
     heard: std::collections::BTreeMap<String, String>,
+    /// Remembered screen steps, oldest first.
+    routines: Vec<Routine>,
     /// Files that couldn't be read on open and were set aside, so the app can
     /// say so instead of refusing to start.
     recovered: Vec<String>,
@@ -513,11 +555,13 @@ impl Store {
             read_json_or_set_aside::<Settings>(&dir.join("settings.json"), &mut recovered)?
                 .migrate();
         let heard = read_json_or_set_aside(&dir.join("heard-names.json"), &mut recovered)?;
+        let routines = read_json_or_set_aside(&dir.join("screen-routines.json"), &mut recovered)?;
         Ok(Store {
             dir,
             tasks,
             settings,
             heard,
+            routines,
             recovered,
         })
     }
@@ -592,6 +636,51 @@ impl Store {
     pub fn forget_heard(&mut self) -> Result<()> {
         self.heard.clear();
         write_atomic(&self.dir.join("heard-names.json"), b"{}")?;
+        Ok(())
+    }
+
+    /// Remembered screen steps, oldest first.
+    pub fn routines(&self) -> &[Routine] {
+        &self.routines
+    }
+
+    fn save_routines(&self) -> Result<()> {
+        write_atomic(
+            &self.dir.join("screen-routines.json"),
+            &serde_json::to_vec_pretty(&self.routines)?,
+        )?;
+        Ok(())
+    }
+
+    /// Keep a routine, in place of one for the same words.
+    pub fn remember_routine(&mut self, r: Routine) -> Result<()> {
+        if r.said.trim().is_empty() || r.steps.is_empty() {
+            return Ok(());
+        }
+        self.routines.retain(|o| o.said != r.said);
+        while self.routines.len() >= MAX_ROUTINES {
+            self.routines.remove(0);
+        }
+        self.routines.push(r);
+        self.save_routines()
+    }
+
+    /// Count a run that went to the end.
+    pub fn routine_ran(&mut self, said: &str) -> Result<()> {
+        if let Some(r) = self.routines.iter_mut().find(|r| r.said == said) {
+            r.runs = r.runs.saturating_add(1);
+            self.save_routines()?;
+        }
+        Ok(())
+    }
+
+    /// Forget one routine.
+    pub fn forget_routine(&mut self, said: &str) -> Result<()> {
+        let before = self.routines.len();
+        self.routines.retain(|r| r.said != said);
+        if self.routines.len() != before {
+            self.save_routines()?;
+        }
         Ok(())
     }
 
@@ -1111,6 +1200,45 @@ mod tests {
             s.heard_names().get("water").map(String::as_str),
             Some("WhatsApp")
         );
+    }
+
+    #[test]
+    fn routines_are_kept_replaced_and_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path()).unwrap();
+        let r = |said: &str, name: &str| Routine {
+            said: said.into(),
+            app: "Settings".into(),
+            steps: vec![RoutineStep {
+                action: "toggle".into(),
+                role: Some("toggle".into()),
+                name: Some(name.into()),
+                direction: None,
+                keys: None,
+            }],
+            made: 1,
+            runs: 0,
+        };
+        s.remember_routine(r("turn bluetooth off", "Bluetooth"))
+            .unwrap();
+        s.remember_routine(r("turn bluetooth off", "Bluetooth 2"))
+            .unwrap();
+        s.routine_ran("turn bluetooth off").unwrap();
+        let mut s = Store::open(dir.path()).unwrap();
+        assert_eq!(s.routines().len(), 1);
+        assert_eq!(
+            s.routines()[0].steps[0].name.as_deref(),
+            Some("Bluetooth 2")
+        );
+        assert_eq!(s.routines()[0].runs, 1);
+        for i in 0..MAX_ROUTINES + 3 {
+            s.remember_routine(r(&format!("r{i}"), "x")).unwrap();
+        }
+        assert_eq!(s.routines().len(), MAX_ROUTINES);
+        assert_eq!(s.routines()[0].said, "r3");
+        s.forget_routine("r3").unwrap();
+        assert_eq!(s.routines()[0].said, "r4");
+        assert!(s.settings().screen_routines);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { MousePointerClick, RefreshCw, ScanEye } from "lucide-react";
-import { api, type ScreenAct, type ScreenActResult, type ScreenLook, type WindowInfo } from "../api";
+import { MousePointerClick, RefreshCw, ScanEye, X } from "lucide-react";
+import { api, type Routine, type ScreenAct, type ScreenActResult, type ScreenLook, type WindowInfo } from "../api";
 import { closeScreen, openScreen, useApp } from "../state";
 import { Button, Dialog, inputClass } from "./ui";
 
@@ -84,7 +84,67 @@ export function ScreenDialog() {
       ) : (
         !error && <p className="text-[13px] text-muted">Pick a window and press Look.</p>
       )}
+      <Remembered />
     </Dialog>
+  );
+}
+
+/** Steps the main session kept under the user's words, run again by voice. */
+function Remembered() {
+  const [list, setList] = useState<Routine[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = () =>
+    api
+      .screenRoutines()
+      .then(setList)
+      .catch(() => setList([]));
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const forget = async (said: string) => {
+    setError(null);
+    try {
+      await api.screenForgetRoutine(said);
+      await load();
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  if (!list) return null;
+  return (
+    <section aria-labelledby="remembered-h" className="space-y-1.5">
+      <h3 id="remembered-h" className="text-[13px] font-medium">
+        Remembered steps
+      </h3>
+      {list.length === 0 ? (
+        <p className="text-[12px] text-muted">
+          None yet. When the main session finishes a few screen steps you'll want again, it can keep them under your words;
+          saying those words by voice then runs them here, asking you once.
+        </p>
+      ) : (
+        <ul className="divide-y divide-line rounded-md border border-line">
+          {list.map((r) => (
+            <li key={r.said} className="flex items-center gap-2 px-2.5 py-1.5">
+              <div className="flex-1 min-w-0">
+                <p className="text-[13px] truncate">"{r.said}"</p>
+                <p className="text-[12px] text-muted truncate">
+                  {r.app}, {r.steps.length} {r.steps.length === 1 ? "step" : "steps"}
+                  {r.runs > 0 ? `, run ${r.runs} ${r.runs === 1 ? "time" : "times"}` : ""}
+                </p>
+              </div>
+              <Button small tone="quiet" onClick={() => void forget(r.said)} aria-label={`Forget "${r.said}"`}>
+                <X />
+                Forget
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && <p className="text-[12px] text-err">{error}</p>}
+    </section>
   );
 }
 

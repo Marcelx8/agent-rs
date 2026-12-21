@@ -332,7 +332,9 @@ pub struct Act {
     /// the whole window (scroll only).
     #[serde(default)]
     pub target: Option<String>,
-    /// The state the action was planned on ("s7").
+    /// The state the action was planned on ("s7"). Inside `steps`, left out:
+    /// the chain's own state counts.
+    #[serde(default)]
     pub state: String,
     /// up, down, left or right (scroll only).
     #[serde(default)]
@@ -346,7 +348,33 @@ pub struct Act {
     /// The key to press, e.g. "ctrl+s" or "enter" (key only).
     #[serde(default)]
     pub keys: Option<String>,
+    /// The control by its name instead of its number: found in the fresh
+    /// list when the step runs. What later steps of a chain use.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Its role ("button", "toggle"), when the name alone isn't enough.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// A chain: these steps in order, asked about once, each run on the
+    /// list the step before it left. The fields above are then unused but
+    /// `state` (for the first step) and `dry_run`.
+    #[serde(default)]
+    pub steps: Vec<Act>,
+    /// For a chain: the user's own words for the request it carries out, so
+    /// saying them again by voice runs the same steps without a model call.
+    #[serde(default)]
+    pub remember: Option<String>,
 }
+
+/// A control named rather than numbered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Named {
+    pub role: Option<String>,
+    pub name: String,
+}
+
+/// Steps in one chain, at most.
+pub const MAX_STEPS: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verb {
@@ -405,6 +433,8 @@ pub struct Step {
     pub text: Option<String>,
     /// The key to press.
     pub keys: Option<Keys>,
+    /// Found by name when it runs; `pick` is filled in then.
+    pub named: Option<Named>,
 }
 
 /// Characters typed or set in one action, at most.
@@ -735,7 +765,30 @@ pub fn parse_step(act: &Act) -> Result<Step, String> {
     }
     let t = act.target.as_deref().map(str::trim).unwrap_or("");
     let t = t.trim_start_matches('#');
-    let pick = if t.is_empty() {
+    let named = match act.name.as_deref().map(str::trim) {
+        Some(n) if !n.is_empty() => {
+            if !t.is_empty() {
+                return Err("Give the control's number or its name, not both.".into());
+            }
+            let role = act
+                .role
+                .as_deref()
+                .map(|r| r.trim().to_lowercase())
+                .filter(|r| !r.is_empty());
+            if role.as_deref().is_some_and(|r| r.chars().count() > 20) {
+                return Err("A role is one or two words, e.g. \"button\" or \"toggle\".".into());
+            }
+            Some(Named {
+                role,
+                name: clean(n, MAX_NAME),
+            })
+        }
+        _ => None,
+    };
+    let pick = if named.is_some() {
+        // Found by name when the step runs.
+        Pick::Control(u32::MAX)
+    } else if t.is_empty() {
         Pick::Window
     } else if let Some(n) = t
         .strip_prefix(['o', 'O'])
@@ -765,6 +818,7 @@ pub fn parse_step(act: &Act) -> Result<Step, String> {
         }),
     };
     match (verb, pick) {
+        _ if named.is_some() => {}
         (Verb::Scroll, Pick::Off(_)) => {}
         (Verb::Scroll, _) if dir.is_none() => {
             return Err("Say which way to scroll: up, down, left or right.".into())
@@ -800,7 +854,55 @@ pub fn parse_step(act: &Act) -> Result<Step, String> {
         refocus: false,
         text,
         keys,
+        named,
     })
+}
+
+/// A step's words before its control is found: by the name it was given.
+pub fn describe_named(step: &Step) -> String {
+    let (role, name) = match &step.named {
+        Some(n) => (
+            n.role.clone().unwrap_or_else(|| "control".into()),
+            n.name.clone(),
+        ),
+        None => (String::new(), String::new()),
+    };
+    let input = match (&step.text, &step.keys) {
+        (Some(t), _) if t.is_empty() => String::new(),
+        (Some(t), _) => quoted(t, 300),
+        (None, Some(k)) => k.label(),
+        _ => String::new(),
+    };
+    if step.named.is_none() && step.verb == Verb::Key {
+        return format!("press {input}");
+    }
+    describe(step.verb, step.dir, &role, &name, None, &input)
+}
+
+/// Whether a step not yet found looks risky from what's known of it: its
+/// name, the window's title, the key, a line break typed.
+pub fn looks_risky(step: &Step, title: &str) -> bool {
+    let name = step.named.as_ref().map(|n| n.name.as_str()).unwrap_or("");
+    step.verb.clicks()
+        && (risky(&format!("{name} {title}"))
+            || step.keys.as_ref().is_some_and(Keys::risky)
+            || (step.verb == Verb::Type && step.text.as_deref().is_some_and(|t| t.contains('\n'))))
+}
+
+/// The word an action goes by in a routine.
+pub fn verb_word(v: Verb) -> &'static str {
+    match v {
+        Verb::Focus => "focus",
+        Verb::Press => "press",
+        Verb::Toggle => "toggle",
+        Verb::Expand => "expand",
+        Verb::Collapse => "collapse",
+        Verb::Select => "select",
+        Verb::Scroll => "scroll",
+        Verb::Set => "set",
+        Verb::Type => "type",
+        Verb::Key => "key",
+    }
 }
 
 /// Words that make an action worth a second look: it sends, deletes, pays
@@ -901,6 +1003,16 @@ pub struct Planned {
     pub clicks: bool,
     /// The exact text to set or type.
     pub text: Option<String>,
+    /// The step alone, without "in <app>".
+    pub does: String,
+    /// The app (or the window's title) it happens in.
+    pub place: String,
+    /// The window's title.
+    pub title: String,
+    /// The control's role and name, as the look listed them (empty for the
+    /// window itself).
+    pub role: String,
+    pub name: String,
 }
 
 impl Planned {
@@ -931,6 +1043,12 @@ pub struct ActResult {
     pub changes: Option<Vec<String>>,
     /// The window after the action (or now, when the action was out of date).
     pub look: Option<Look>,
+    /// Another window came to the front: a chain stops there.
+    #[serde(skip)]
+    pub front_changed: bool,
+    /// Steps to remember for the request, after a chain ran to the end.
+    #[serde(skip)]
+    pub routine: Option<agent_store::Routine>,
 }
 
 impl ActResult {
@@ -942,6 +1060,8 @@ impl ActResult {
             before: before.to_string(),
             changes: None,
             look: None,
+            front_changed: false,
+            routine: None,
         }
     }
 }
@@ -1038,18 +1158,39 @@ pub enum Who<'a> {
     Panel { confirmed: bool },
     /// The main session: every click waits for the user's yes.
     Session(&'a tauri::AppHandle),
+    /// A remembered routine, said again by voice: asks once, like the
+    /// main session.
+    Replay {
+        app: &'a tauri::AppHandle,
+        said: &'a str,
+    },
+}
+
+impl Who<'_> {
+    fn asker(&self) -> Option<&tauri::AppHandle> {
+        match self {
+            Who::Panel { .. } => None,
+            Who::Session(app) | Who::Replay { app, .. } => Some(app),
+        }
+    }
 }
 
 /// Check an action against the latest look, ask the user where it clicks,
 /// then do it. Blocks: up to a minute while the user decides.
 pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
+    if !act.steps.is_empty() {
+        return chain(act, who);
+    }
     let mut step = parse_step(act)?;
+    if step.named.is_some() {
+        step = imp::resolve(step)?;
+    }
     let panel = matches!(who, Who::Panel { .. });
     if panel {
         // The user acting from the panel is their own go-ahead.
         resume();
     } else if stopped() {
-        return Err(STOPPED_SAID.into());
+        return Err(stopped_said());
     }
     imp::arm();
     let planned = match imp::prepare(&step)? {
@@ -1058,8 +1199,9 @@ pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
     };
     if act.dry_run {
         let ask = match &who {
-            Who::Session(_) if planned.clicks => " The user would be asked first.",
             Who::Panel { .. } if planned.clicks && planned.risky => " You'd be asked first.",
+            Who::Panel { .. } => "",
+            _ if planned.clicks => " The user would be asked first.",
             _ => "",
         };
         return Ok(ActResult::said(
@@ -1080,16 +1222,20 @@ pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
                 return Ok(r);
             }
         }
-        Who::Session(app) => {
+        Who::Session(app) | Who::Replay { app, .. } => {
             if planned.clicks {
                 if !ask_user(
                     app,
-                    &planned.question(),
-                    planned.text.as_deref(),
-                    planned.risky,
+                    Ask {
+                        question: planned.question(),
+                        text: planned.text.clone(),
+                        steps: None,
+                        routine: None,
+                        risky: planned.risky,
+                    },
                 )? {
                     if stopped() {
-                        return Err(STOPPED_SAID.into());
+                        return Err(stopped_said());
                     }
                     return Ok(ActResult::said(
                         format!(
@@ -1104,9 +1250,343 @@ pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
         }
     }
     if !panel && stopped() {
-        return Err(STOPPED_SAID.into());
+        return Err(stopped_said());
     }
-    imp::perform(&step)
+    if panel {
+        return imp::perform(&step);
+    }
+    // Moving the mouse or pressing a key while it acts hands control back.
+    let watch = imp::hands_off();
+    let mut r = imp::perform(&step)?;
+    if watch.took_over() {
+        say_stopped();
+        r.said.push(' ');
+        r.said.push_str(&stopped_said());
+    }
+    Ok(r)
+}
+
+/// Run a chain: every step checked for sense, the user asked once for all
+/// of them, then each step found by name in the list the step before it
+/// left. Stops at the first step that's out of date, missing, riskier than
+/// asked, or when another window comes to the front, and says how far it got.
+fn chain(act: &Act, who: Who) -> Result<ActResult, String> {
+    let Some(app) = who.asker() else {
+        return Err("Chains come from the main session or a remembered routine.".into());
+    };
+    if stopped() {
+        return Err(stopped_said());
+    }
+    if act.steps.len() > MAX_STEPS {
+        return Err(format!(
+            "That's {} steps; a chain has at most {MAX_STEPS}. Split it.",
+            act.steps.len()
+        ));
+    }
+    let mut steps = Vec::with_capacity(act.steps.len());
+    for (i, a) in act.steps.iter().enumerate() {
+        let mut a = a.clone();
+        a.state = act.state.clone();
+        let st = parse_step(&a).map_err(|e| format!("Step {}: {e}", i + 1))?;
+        if i > 0 && st.named.is_none() && st.pick != Pick::Window {
+            return Err(format!(
+                "Step {}: after the first step, name the control (its name, and its role if the name isn't unique) instead of a number: numbers change after every step.",
+                i + 1
+            ));
+        }
+        steps.push(st);
+    }
+    imp::arm();
+    // The first step is checked against the look it was planned on.
+    let first = if steps[0].named.is_some() {
+        imp::resolve(steps[0].clone()).map_err(|e| format!("Step 1: {e}"))?
+    } else {
+        steps[0].clone()
+    };
+    let first_plan = match imp::prepare(&first)? {
+        Ok(p) => p,
+        Err(stale) => return Ok(stale),
+    };
+    let place = first_plan.place.clone();
+    let mut lines = vec![format!("1. {}", first_plan.does)];
+    let mut risky_all = first_plan.risky;
+    let mut clicks = first_plan.clicks;
+    for (i, st) in steps.iter().enumerate().skip(1) {
+        lines.push(format!("{}. {}", i + 1, describe_named(st)));
+        risky_all |= looks_risky(st, &first_plan.title);
+        clicks |= st.verb.clicks();
+    }
+    if act.dry_run {
+        return Ok(ActResult::said(
+            format!(
+                "Dry run: step 1 checks out against {}; later steps are found by name as they run. I'd do, in {place}:\n{}\n{} Nothing was done.",
+                first.state,
+                lines.join("\n"),
+                if clicks { "The user would be asked first, once." } else { "Nothing in it asks." }
+            ),
+            &first.state,
+        ));
+    }
+    let replay = match who {
+        Who::Replay { said, .. } => Some(said.to_string()),
+        _ => None,
+    };
+    if clicks {
+        let question = match &replay {
+            Some(said) => format!("Run your remembered steps for \"{said}\" in {place}?"),
+            None => format!("Do these {} steps in {place}?", steps.len()),
+        };
+        let yes = ask_user(
+            app,
+            Ask {
+                question,
+                text: None,
+                steps: Some(lines.clone()),
+                routine: replay.clone(),
+                risky: risky_all,
+            },
+        )?;
+        if !yes {
+            if stopped() {
+                return Err(stopped_said());
+            }
+            return Ok(ActResult::said(
+                "The user said no (or didn't answer within a minute), so none of the steps were done. Ask them what they'd like instead.".into(),
+                &first.state,
+            ));
+        }
+    }
+    let watch = imp::hands_off();
+    let mut said: Vec<String> = Vec::new();
+    let mut last: Option<ActResult> = None;
+    let mut kept: Vec<agent_store::RoutineStep> = Vec::new();
+    let mut typed = false;
+    let mut nameless = false;
+    let total = steps.len();
+    let mut stop: Option<String> = None;
+    for (i, st) in steps.into_iter().enumerate() {
+        let n = i + 1;
+        if stopped() {
+            stop = Some(stopped_said());
+            break;
+        }
+        let mut st = if i == 0 {
+            first.clone()
+        } else if st.named.is_some() {
+            match imp::resolve(st.clone()) {
+                Ok(s) => s,
+                Err(e) => {
+                    stop = Some(format!("Step {n}: {e}"));
+                    break;
+                }
+            }
+        } else {
+            // The window itself: plan on the list the last step left.
+            let mut s = st;
+            if let Some(l) = last.as_ref().and_then(|r| r.look.as_ref()) {
+                s.state = l.state.clone();
+            }
+            s
+        };
+        // Named, but out of view: bring it in first.
+        if let Pick::Off(o) = st.pick {
+            if st.verb == Verb::Scroll && st.dir.is_none() {
+                // Scrolling it into view is the step itself.
+            } else {
+                let into_view = Step {
+                    verb: Verb::Scroll,
+                    pick: Pick::Off(o),
+                    dir: None,
+                    state: st.state.clone(),
+                    refocus: false,
+                    text: None,
+                    keys: None,
+                    named: None,
+                };
+                let r = match imp::perform(&into_view) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        stop = Some(format!("Step {n}: {e}"));
+                        break;
+                    }
+                };
+                if !r.done {
+                    stop = Some(format!("Step {n}: {}", r.said));
+                    last = Some(r);
+                    break;
+                }
+                last = Some(r);
+                match imp::resolve(st.clone()) {
+                    Ok(s) => st = s,
+                    Err(e) => {
+                        stop = Some(format!("Step {n}: {e}"));
+                        break;
+                    }
+                }
+            }
+        } else if st.verb == Verb::Scroll && st.dir.is_none() && st.named.is_some() {
+            said.push(format!("{n}. Already in view: {}.", describe_named(&st)));
+            continue;
+        }
+        let plan = match imp::prepare(&st) {
+            Ok(Ok(p)) => p,
+            Ok(Err(stale)) => {
+                stop = Some(format!("Step {n}: {}", stale.said));
+                last = Some(stale);
+                break;
+            }
+            Err(e) => {
+                stop = Some(format!("Step {n}: {e}"));
+                break;
+            }
+        };
+        if plan.risky && !risky_all {
+            stop = Some(format!(
+                "Step {n} ({}) turned out to need more care than the question showed, so it wasn't done. Ask the user about it on its own.",
+                plan.does
+            ));
+            break;
+        }
+        st.refocus = clicks;
+        let r = match imp::perform(&st) {
+            Ok(r) => r,
+            Err(e) => {
+                stop = Some(format!("Step {n}: {e}"));
+                break;
+            }
+        };
+        said.push(format!("{n}. {}", r.said));
+        typed |= matches!(st.verb, Verb::Set | Verb::Type);
+        // A control with no name can't be found again by name.
+        nameless |= !plan.role.is_empty() && plan.name.is_empty();
+        kept.push(agent_store::RoutineStep {
+            action: verb_word(st.verb).into(),
+            role: (!plan.role.is_empty()).then(|| plan.role.clone()),
+            name: (!plan.name.is_empty()).then(|| plan.name.clone()),
+            direction: st.dir.map(|d| {
+                match d {
+                    Dir::Up => "up",
+                    Dir::Down => "down",
+                    Dir::Left => "left",
+                    Dir::Right => "right",
+                }
+                .to_string()
+            }),
+            keys: st.keys.as_ref().map(Keys::label),
+        });
+        let (done, front) = (r.done, r.front_changed);
+        last = Some(r);
+        if !done {
+            stop = Some(format!("Step {n} wasn't done, so the rest weren't tried."));
+            break;
+        }
+        if front && n < total {
+            stop = Some(format!(
+                "Another window came to the front after step {n}, so steps {} to {total} weren't tried.",
+                n + 1
+            ));
+            break;
+        }
+    }
+    if watch.took_over() {
+        say_stopped();
+    }
+    let finished = stop.is_none()
+        && kept.len()
+            + said
+                .iter()
+                .filter(|l| l.contains("Already in view"))
+                .count()
+            == total;
+    let mut text = said.join("\n");
+    match &stop {
+        Some(why) => {
+            text.push_str(&format!("\nStopped: {why}"));
+        }
+        None => text.push_str(&format!("\nAll {total} steps done.")),
+    }
+    let mut out = last.unwrap_or_else(|| ActResult::said(String::new(), &first.state));
+    out.before = first.state.clone();
+    // The list may have moved a lot over several steps: send it whole.
+    out.changes = None;
+    out.done = finished;
+    if finished {
+        let words = act
+            .remember
+            .as_deref()
+            .map(crate::router::normalize)
+            .filter(|w| !w.is_empty() && w.split_whitespace().count() <= 12);
+        if let (Some(words), None) = (words, &replay) {
+            if !typed && !risky_all && !nameless && !kept.is_empty() {
+                out.routine = Some(agent_store::Routine {
+                    said: words,
+                    app: first_plan.place.clone(),
+                    steps: kept,
+                    made: std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as u64)
+                        .unwrap_or(0),
+                    runs: 0,
+                });
+            } else {
+                text.push_str(" Not remembered for next time: steps that type, need extra care, or use a control with no name are always planned fresh.");
+            }
+        }
+    }
+    out.said = text;
+    Ok(out)
+}
+
+/// Run a remembered routine: find its window, look, and run its steps as a
+/// chain, asking once.
+pub fn replay(routine: &agent_store::Routine, app: &tauri::AppHandle) -> Result<ActResult, String> {
+    let window = find_window(&routine.app).map_err(|_| {
+        format!(
+            "{} isn't open. Open it and say it again.",
+            clean(&routine.app, 40)
+        )
+    })?;
+    let look = self::look(Target {
+        window: Some(window),
+        within: None,
+    })?;
+    let steps = routine
+        .steps
+        .iter()
+        .map(|s| Act {
+            action: s.action.clone(),
+            target: None,
+            state: String::new(),
+            direction: s.direction.clone(),
+            dry_run: false,
+            text: None,
+            keys: s.keys.clone(),
+            name: s.name.clone(),
+            role: s.role.clone(),
+            steps: Vec::new(),
+            remember: None,
+        })
+        .collect();
+    let act = Act {
+        action: String::new(),
+        target: None,
+        state: look.state.clone(),
+        direction: None,
+        dry_run: false,
+        text: None,
+        keys: None,
+        name: None,
+        role: None,
+        steps,
+        remember: None,
+    };
+    chain(
+        &act,
+        Who::Replay {
+            app,
+            said: &routine.said,
+        },
+    )
 }
 
 fn planned_target(step: &Step) -> String {
@@ -1130,17 +1610,54 @@ fn fence(body: &str, ms: u32) -> String {
 
 // --- Stopping: Esc twice ----------------------------------------------------
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 
 static STOPPED: AtomicBool = AtomicBool::new(false);
-const STOPPED_SAID: &str = "The user pressed Esc twice to stop screen actions. Don't act on the screen again until they ask you to.";
+/// Why screen actions stopped: Esc twice, or the user took over.
+static STOP_REASON: AtomicU8 = AtomicU8::new(STOP_ESC);
+pub const STOP_ESC: u8 = 1;
+pub const STOP_MOUSE: u8 = 2;
+pub const STOP_KEY: u8 = 3;
 
 pub fn stopped() -> bool {
     STOPPED.load(Ordering::SeqCst)
 }
 
+/// What stopped screen actions, as part of a sentence.
+pub fn stop_why() -> &'static str {
+    why_for(STOP_REASON.load(Ordering::SeqCst))
+}
+
+pub fn why_for(reason: u8) -> &'static str {
+    match reason {
+        STOP_MOUSE => "the user moved the mouse",
+        STOP_KEY => "the user pressed a key",
+        _ => "the user pressed Esc twice",
+    }
+}
+
+/// What the main session is told once screen actions are stopped.
+pub fn stopped_said() -> String {
+    stopped_said_for(STOP_REASON.load(Ordering::SeqCst))
+}
+
+pub fn stopped_said_for(reason: u8) -> String {
+    match reason {
+        STOP_MOUSE | STOP_KEY => format!(
+            "Screen actions paused: {} while agent-rs was acting, which hands control back to them. Don't act on the screen again until they ask you to.",
+            why_for(reason)
+        ),
+        _ => "The user pressed Esc twice to stop screen actions. Don't act on the screen again until they ask you to.".into(),
+    }
+}
+
 /// Stop every screen action, and answer no to one that's waiting.
 pub fn stop() {
+    stop_for(STOP_ESC);
+}
+
+pub fn stop_for(reason: u8) {
+    STOP_REASON.store(reason, Ordering::SeqCst);
     STOPPED.store(true, Ordering::SeqCst);
     answer_pending(false);
 }
@@ -1162,8 +1679,21 @@ pub struct AskEvent {
     pub question: String,
     /// The exact text to be set or typed, shown whole under the question.
     pub text: Option<String>,
+    /// A chain's steps, one line each, shown in order.
+    pub steps: Option<Vec<String>>,
+    /// The words of a remembered routine being run.
+    pub routine: Option<String>,
     pub risky: bool,
     pub seconds: u32,
+}
+
+/// What one question shows.
+struct Ask {
+    question: String,
+    text: Option<String>,
+    steps: Option<Vec<String>>,
+    routine: Option<String>,
+    risky: bool,
 }
 
 type Pending = (u64, std::sync::mpsc::Sender<bool>);
@@ -1177,12 +1707,7 @@ fn answer_pending(yes: bool) {
 }
 
 /// Ask the user in agent-rs, and wait for their answer. No answer is a no.
-fn ask_user(
-    app: &tauri::AppHandle,
-    question: &str,
-    text: Option<&str>,
-    risky: bool,
-) -> Result<bool, String> {
+fn ask_user(app: &tauri::AppHandle, ask: Ask) -> Result<bool, String> {
     use tauri::{Emitter, Manager};
     let (tx, rx) = std::sync::mpsc::channel();
     let id = NEXT_ASK.fetch_add(1, Ordering::SeqCst);
@@ -1197,9 +1722,11 @@ fn ask_user(
         "screen-ask",
         AskEvent {
             id,
-            question: question.to_string(),
-            text: text.map(str::to_string),
-            risky,
+            question: ask.question,
+            text: ask.text,
+            steps: ask.steps,
+            routine: ask.routine,
+            risky: ask.risky,
             seconds: ASK_SECONDS,
         },
     );
@@ -1258,12 +1785,99 @@ pub fn set_app(app: &tauri::AppHandle) {
     let _ = APP.set(app.clone());
 }
 
-/// Tell the app that Esc twice stopped screen actions.
+/// Tell the app that screen actions stopped, and why: "esc", "mouse" or
+/// "key".
 fn say_stopped() {
     use tauri::Emitter;
     if let Some(app) = APP.get() {
-        let _ = app.emit("screen-stopped", ());
+        let why = match STOP_REASON.load(Ordering::SeqCst) {
+            STOP_MOUSE => "mouse",
+            STOP_KEY => "key",
+            _ => "esc",
+        };
+        let _ = app.emit("screen-stopped", why);
     }
+}
+
+/// Remembered routines, oldest first.
+#[tauri::command]
+pub fn screen_routines(
+    core: tauri::State<'_, std::sync::Arc<crate::Core>>,
+) -> Vec<agent_store::Routine> {
+    core.store.lock().unwrap().routines().to_vec()
+}
+
+/// Forget one remembered routine.
+#[tauri::command]
+pub fn screen_forget_routine(
+    said: String,
+    core: tauri::State<'_, std::sync::Arc<crate::Core>>,
+) -> Result<(), String> {
+    core.store
+        .lock()
+        .unwrap()
+        .forget_routine(&said)
+        .map_err(|e| e.to_string())
+}
+
+/// What a routine said again by voice came to.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Replayed {
+    pub done: bool,
+    /// One short sentence for the voice bar.
+    pub said: String,
+}
+
+/// Run the routine remembered for these words (the voice router found it).
+#[tauri::command]
+pub async fn screen_replay(
+    app: tauri::AppHandle,
+    said: String,
+    core: tauri::State<'_, std::sync::Arc<crate::Core>>,
+) -> Result<Replayed, String> {
+    let s = core.settings();
+    if !s.screen_reading || !s.screen_actions || !s.screen_routines {
+        return Err("Remembered steps need screen reading, screen actions and remembered steps on in Settings.".into());
+    }
+    let routine = core
+        .store
+        .lock()
+        .unwrap()
+        .routines()
+        .iter()
+        .find(|r| r.said == said)
+        .cloned()
+        .ok_or("There are no remembered steps for that any more.")?;
+    set_app(&app);
+    resume();
+    let a = app.clone();
+    let r = tauri::async_runtime::spawn_blocking(move || replay(&routine, &a))
+        .await
+        .map_err(|e| e.to_string())??;
+    if r.done {
+        let _ = core.store.lock().unwrap().routine_ran(&said);
+        return Ok(Replayed {
+            done: true,
+            said: format!("Done: {said}."),
+        });
+    }
+    let why = r
+        .said
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("it didn't finish")
+        .trim_start_matches("Stopped: ")
+        .to_string();
+    Ok(Replayed {
+        done: false,
+        said: if r.said.starts_with("The user said no") {
+            "Nothing done.".into()
+        } else {
+            format!("The remembered steps didn't finish: {why}")
+        },
+    })
 }
 
 #[cfg(not(windows))]
@@ -1278,6 +1892,22 @@ mod imp {
     }
 
     pub fn arm() {}
+
+    pub fn resolve(_: Step) -> Result<Step, String> {
+        Err("Screen actions work on Windows only.".into())
+    }
+
+    pub struct HandsOff;
+
+    impl HandsOff {
+        pub fn took_over(&self) -> bool {
+            false
+        }
+    }
+
+    pub fn hands_off() -> HandsOff {
+        HandsOff
+    }
 
     pub fn prepare(_: &Step) -> Result<Result<Planned, ActResult>, String> {
         Err(WINDOWS_ONLY.into())
@@ -1297,11 +1927,12 @@ mod imp {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
     use windows::core::Interface;
-    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
     };
-    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
     use windows::Win32::UI::Accessibility::*;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
@@ -1311,8 +1942,12 @@ mod imp {
         VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindow,
-        SetForegroundWindow,
+        CallNextHookEx, GetClassNameW, GetCursorPos, GetForegroundWindow, GetMessageW,
+        GetWindowThreadProcessId, IsIconic, IsWindow, PeekMessageW, PostThreadMessageW,
+        SetForegroundWindow, SetWindowsHookExW, UnhookWindowsHookEx, HC_ACTION, KBDLLHOOKSTRUCT,
+        LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, WH_KEYBOARD_LL,
+        WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+        WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_XBUTTONDOWN,
     };
 
     const MAX_ELEMENTS: u32 = 1500;
@@ -1345,12 +1980,14 @@ mod imp {
         Look(Target),
         Prepare(Step),
         Perform(Step),
+        Resolve(Step),
     }
 
     enum Out {
         Look(Look),
         Planned(Result<Planned, ActResult>),
         Done(ActResult),
+        Resolved(Step),
     }
 
     type Reply = Sender<Result<Out, String>>;
@@ -1380,6 +2017,150 @@ mod imp {
             Out::Done(r) => Ok(r),
             _ => Err("The screen reader answered out of turn.".into()),
         }
+    }
+
+    /// Find a step's named control in the latest look: its number now, and
+    /// that look's state.
+    pub fn resolve(step: Step) -> Result<Step, String> {
+        match run(Job::Resolve(step), WAIT)? {
+            Out::Resolved(s) => Ok(s),
+            _ => Err("The screen reader answered out of turn.".into()),
+        }
+    }
+
+    // --- Hands off: the user moving the mouse or pressing a key ------------
+
+    /// Input in the first moments after acting starts is the user letting
+    /// go of the Yes button, not taking over.
+    const GRACE_MS: u64 = 800;
+    /// The mouse counts as moved past this many pixels.
+    const MOVE_PX: i32 = 12;
+
+    static HOOKED: AtomicBool = AtomicBool::new(false);
+    static TOOK: AtomicU8 = AtomicU8::new(0);
+    static FROM_X: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+    static FROM_Y: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+    static SINCE_MS: AtomicU64 = AtomicU64::new(0);
+    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+    fn now_ms() -> u64 {
+        EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64
+    }
+
+    fn took(why: u8) {
+        if TOOK.swap(why, Ordering::SeqCst) == 0 {
+            STOP_REASON.store(why, Ordering::SeqCst);
+            STOPPED.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn past_grace() -> bool {
+        now_ms().saturating_sub(SINCE_MS.load(Ordering::SeqCst)) > GRACE_MS
+    }
+
+    /// Watches the user's own keys and mouse (never what agent-rs sends,
+    /// which Windows marks as injected) while it acts. Only that a key went
+    /// down is noted, never which; the hooks come off when this is dropped.
+    pub struct HandsOff {
+        thread: Option<(u32, std::thread::JoinHandle<()>)>,
+    }
+
+    impl HandsOff {
+        pub fn took_over(&self) -> bool {
+            TOOK.load(Ordering::SeqCst) != 0
+        }
+    }
+
+    impl Drop for HandsOff {
+        fn drop(&mut self) {
+            if let Some((tid, h)) = self.thread.take() {
+                unsafe {
+                    let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
+                }
+                let _ = h.join();
+                HOOKED.store(false, Ordering::SeqCst);
+            }
+        }
+    }
+
+    pub fn hands_off() -> HandsOff {
+        TOOK.store(0, Ordering::SeqCst);
+        if HOOKED.swap(true, Ordering::SeqCst) {
+            return HandsOff { thread: None };
+        }
+        let mut pt = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut pt);
+        }
+        FROM_X.store(pt.x, Ordering::SeqCst);
+        FROM_Y.store(pt.y, Ordering::SeqCst);
+        SINCE_MS.store(now_ms(), Ordering::SeqCst);
+        let (tx, rx) = channel::<u32>();
+        let started = std::thread::Builder::new()
+            .name("agentrs-handsoff".into())
+            .spawn(move || unsafe {
+                let mut msg = MSG::default();
+                // Make the thread's message queue before anyone posts to it.
+                let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+                let module = GetModuleHandleW(None).ok().map(|m| HINSTANCE(m.0));
+                let keys = SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), module, 0).ok();
+                let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(on_mouse), module, 0).ok();
+                let _ = tx.send(GetCurrentThreadId());
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
+                if let Some(k) = keys {
+                    let _ = UnhookWindowsHookEx(k);
+                }
+                if let Some(m) = mouse {
+                    let _ = UnhookWindowsHookEx(m);
+                }
+            });
+        match started {
+            Ok(h) => match rx.recv_timeout(Duration::from_millis(500)) {
+                Ok(tid) => HandsOff {
+                    thread: Some((tid, h)),
+                },
+                Err(_) => {
+                    HOOKED.store(false, Ordering::SeqCst);
+                    HandsOff { thread: None }
+                }
+            },
+            Err(_) => {
+                HOOKED.store(false, Ordering::SeqCst);
+                HandsOff { thread: None }
+            }
+        }
+    }
+
+    unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if code == HC_ACTION as i32 && past_grace() {
+            let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
+            let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+            if down && (k.flags.0 & LLKHF_INJECTED.0) == 0 {
+                took(STOP_KEY);
+            }
+        }
+        CallNextHookEx(None, code, w, l)
+    }
+
+    unsafe extern "system" fn on_mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if code == HC_ACTION as i32 && past_grace() {
+            let m = &*(l.0 as *const MSLLHOOKSTRUCT);
+            if m.flags & LLMHF_INJECTED == 0 {
+                match w.0 as u32 {
+                    WM_MOUSEMOVE => {
+                        let dx = (m.pt.x - FROM_X.load(Ordering::SeqCst)).abs();
+                        let dy = (m.pt.y - FROM_Y.load(Ordering::SeqCst)).abs();
+                        if dx > MOVE_PX || dy > MOVE_PX {
+                            took(STOP_MOUSE);
+                        }
+                    }
+                    WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
+                    | WM_MOUSEWHEEL | WM_MOUSEHWHEEL => took(STOP_MOUSE),
+                    _ => {}
+                }
+            }
+        }
+        CallNextHookEx(None, code, w, l)
     }
 
     fn run(job: Job, wait: Duration) -> Result<Out, String> {
@@ -1487,6 +2268,7 @@ mod imp {
                             Job::Look(t) => actor.look(t).map(Out::Look),
                             Job::Prepare(s) => actor.prepare(&s).map(Out::Planned),
                             Job::Perform(s) => actor.perform(&s).map(Out::Done),
+                            Job::Resolve(s) => actor.resolve(s).map(Out::Resolved),
                         }))
                         .unwrap_or_else(|_| Err("Reading the window failed.".into()));
                     let _ = reply.send(out);
@@ -1817,17 +2599,65 @@ mod imp {
                 before: step.state.clone(),
                 changes: None,
                 look,
+                front_changed: false,
+                routine: None,
             })
         }
 
         /// The words an action is described with. `quote`: the text in
         /// quotes (for the session), else "this" (the card shows it whole).
-        fn what(&self, step: &Step, aim: &Aim, quote: bool) -> String {
-            let place = if self.last_app.is_empty() {
+        fn place(&self) -> String {
+            if self.last_app.is_empty() {
                 clean(&self.last_title, 60)
             } else {
                 self.last_app.clone()
+            }
+        }
+
+        /// Find a named control in the latest look.
+        fn resolve(&self, mut step: Step) -> Result<Step, String> {
+            let Some(n) = step.named.clone() else {
+                return Ok(step);
             };
+            let want = n.name.to_lowercase();
+            let fits = |k: &Kept| {
+                k.name.to_lowercase() == want && n.role.as_ref().is_none_or(|r| &k.role == r)
+            };
+            let what = match &n.role {
+                Some(r) => format!("{r} \"{}\"", n.name),
+                None => format!("\"{}\"", n.name),
+            };
+            let on: Vec<usize> = (0..self.elements.len())
+                .filter(|&i| fits(&self.elements[i]))
+                .collect();
+            step.pick = match on.len() {
+                1 => Pick::Control(on[0] as u32 + 1),
+                0 => {
+                    let off: Vec<usize> = (0..self.off.len())
+                        .filter(|&i| fits(&self.off[i]))
+                        .collect();
+                    match off.len() {
+                        1 => Pick::Off(off[0] as u32 + 1),
+                        0 => return Err(format!("there's no {what} in {} now.", self.place())),
+                        k => {
+                            return Err(format!(
+                                "{k} controls out of view match {what}; it isn't clear which."
+                            ))
+                        }
+                    }
+                }
+                k => {
+                    return Err(format!(
+                        "{k} controls match {what}; give its role too, or use its number."
+                    ))
+                }
+            };
+            step.state = format!("s{}", self.counter);
+            Ok(step)
+        }
+
+        fn what(&self, step: &Step, aim: &Aim, quote: bool) -> String {
+            let place = self.place();
             let input = match (&step.text, &step.keys) {
                 (Some(t), _) if t.is_empty() => String::new(),
                 (Some(t), _) if quote => quoted(t, 80),
@@ -1888,9 +2718,28 @@ mod imp {
             let sends = step.keys.as_ref().is_some_and(Keys::risky)
                 || (step.verb == Verb::Type
                     && step.text.as_deref().is_some_and(|t| t.contains('\n')));
+            let what = self.what(step, &aim, true);
+            let place = self.place();
+            let does = what
+                .strip_suffix(&format!(" in {place}"))
+                .unwrap_or(&what)
+                .to_string();
             Ok(Ok(Planned {
-                what: self.what(step, &aim, true),
                 asks: self.what(step, &aim, false),
+                what,
+                does,
+                place,
+                title: self.last_title.clone(),
+                role: if aim.el.is_some() {
+                    aim.role.clone()
+                } else {
+                    String::new()
+                },
+                name: if aim.el.is_some() {
+                    aim.name.clone()
+                } else {
+                    String::new()
+                },
                 risky: step.verb.clicks() && (risky(&words) || sends),
                 clicks: step.verb.clicks(),
                 text: step.text.clone(),
@@ -1943,6 +2792,7 @@ mod imp {
                 changes(&old, &look.list)
             };
             let mut said = format!("Done: {what}.");
+            let mut front_changed = false;
             // A dialog or another window may have opened in front.
             let fg = unsafe { GetForegroundWindow() };
             let mut pid = 0u32;
@@ -1953,6 +2803,7 @@ mod imp {
                 && pid != unsafe { GetCurrentProcessId() }
             {
                 let (title, _) = names_of(front);
+                front_changed = true;
                 if !title.is_empty() {
                     said.push_str(&format!(
                         " Another window is now in front: \"{}\". Look at it to act there.",
@@ -1967,6 +2818,8 @@ mod imp {
                 before: step.state.clone(),
                 changes,
                 look: Some(look),
+                front_changed,
+                routine: None,
             })
         }
 
@@ -2047,7 +2900,7 @@ mod imp {
             let mut done = 0;
             for batch in chars.chunks(TYPE_BATCH) {
                 if stopped() {
-                    return Err(partly(done, "the user pressed Esc twice".into()));
+                    return Err(partly(done, stop_why().into()));
                 }
                 self.keys_land(aim).map_err(|e| partly(done, e))?;
                 wait_for_modifiers().map_err(|e| partly(done, e))?;
@@ -2149,6 +3002,9 @@ mod imp {
                             ScrollAmount_LargeIncrement
                         };
                         for _ in 0..MAX_SCROLLS {
+                            if stopped() {
+                                return Err(format!("it stopped: {}", stop_why()));
+                            }
                             let before = p.CurrentVerticalScrollPercent().unwrap_or(-1.0);
                             p.Scroll(ScrollAmount_NoAmount, amount)
                                 .map_err(|e| e.message().to_string())?;
@@ -3069,7 +3925,66 @@ mod tests {
             dry_run: false,
             text: None,
             keys: None,
+            name: None,
+            role: None,
+            steps: vec![],
+            remember: None,
         }
+    }
+
+    fn named(action: &str, name: &str, role: Option<&str>) -> Act {
+        Act {
+            name: Some(name.into()),
+            role: role.map(str::to_string),
+            ..act(action, None, "s4", None)
+        }
+    }
+
+    #[test]
+    fn named_steps_parse() {
+        let s = parse_step(&named("click", "Save", Some("Button"))).unwrap();
+        let n = s.named.clone().unwrap();
+        assert_eq!(n.name, "Save");
+        assert_eq!(n.role.as_deref(), Some("button"));
+        assert_eq!(s.pick, Pick::Control(u32::MAX));
+        assert_eq!(
+            parse_step(&Act {
+                name: Some("Save".into()),
+                ..act("click", Some("3"), "s4", None)
+            })
+            .unwrap_err(),
+            "Give the control's number or its name, not both."
+        );
+        // A blank name is no name.
+        assert!(parse_step(&Act {
+            name: Some("  ".into()),
+            ..act("click", None, "s4", None)
+        })
+        .is_err());
+        assert_eq!(
+            describe_named(&parse_step(&named("click", "Save", None)).unwrap()),
+            "press control \"Save\""
+        );
+        assert_eq!(
+            describe_named(&parse_step(&named("toggle", "Bluetooth", Some("toggle"))).unwrap()),
+            "toggle toggle \"Bluetooth\""
+        );
+        assert!(looks_risky(
+            &parse_step(&named("click", "Delete account", None)).unwrap(),
+            "Settings"
+        ));
+        assert!(!looks_risky(
+            &parse_step(&named("click", "About", None)).unwrap(),
+            "Settings"
+        ));
+        assert_eq!(MAX_STEPS, 8);
+    }
+
+    #[test]
+    fn stop_reasons_say_who_took_over() {
+        assert!(stopped_said_for(STOP_MOUSE).contains("the user moved the mouse"));
+        assert!(stopped_said_for(STOP_KEY).contains("the user pressed a key"));
+        assert!(stopped_said_for(STOP_ESC).contains("Esc"));
     }
 
     #[test]
@@ -3138,6 +4053,11 @@ mod tests {
             risky: true,
             clicks: true,
             text: None,
+            does: "press button \"Send\"".into(),
+            place: "WhatsApp".into(),
+            title: "WhatsApp".into(),
+            role: "button".into(),
+            name: "Send".into(),
         };
         assert_eq!(p.question(), "Press button \"Send\" in WhatsApp?");
         assert_eq!(
@@ -3396,6 +4316,8 @@ mod tests {
             before: "s3".into(),
             changes: Some(vec!["+ 2 toggle \"Bluetooth\" on".into()]),
             look: Some(look("Settings (s4)\n2 toggle \"Bluetooth\" on\n")),
+            front_changed: false,
+            routine: None,
         };
         let out = result_for_model(&r);
         assert!(out.contains("changed since s3"));

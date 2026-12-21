@@ -1,27 +1,38 @@
 import { useEffect, useState } from "react";
-import { Keyboard, MousePointerClick, OctagonX } from "lucide-react";
+import { Keyboard, ListOrdered, MousePointerClick, OctagonX } from "lucide-react";
 import { api, on, type ScreenAsk as Ask } from "../api";
 import { Button } from "./ui";
 
+/** Why screen actions stopped: Esc twice, or the user took the mouse or
+ * keyboard back while agent-rs was acting. */
+type Why = "esc" | "mouse" | "key";
+
+const STOPPED: Record<Why, string> = {
+  esc: "Screen actions stopped. The main session won't act on your screen until you message it.",
+  mouse: "Paused: you moved the mouse, so agent-rs handed control back. It won't act on your screen until you message it.",
+  key: "Paused: you pressed a key, so agent-rs handed control back. It won't act on your screen until you message it.",
+};
+
 /** The main session wants to click or type in another window: one yes/no
- * card (with the exact text when it types), and the notice after Esc twice
- * stopped screen actions. Always mounted. */
+ * card (with the exact text when it types, or every step of a chain), and
+ * the notice after Esc twice or the user's own mouse or keys stopped screen
+ * actions. Always mounted. */
 export function ScreenAsk() {
   const [ask, setAsk] = useState<Ask | null>(null);
   const [left, setLeft] = useState(0);
-  const [stopped, setStopped] = useState(false);
+  const [stopped, setStopped] = useState<Why | null>(null);
 
   useEffect(() => {
     const offs = [
       on<Ask>("screen-ask", (a) => {
-        setStopped(false);
+        setStopped(null);
         setAsk(a);
         setLeft(a.seconds);
       }),
       on<number>("screen-ask-done", (id) => setAsk((a) => (a && a.id === id ? null : a))),
-      on<null>("screen-stopped", () => {
+      on<Why | null>("screen-stopped", (why) => {
         setAsk(null);
-        setStopped(true);
+        setStopped(why === "mouse" || why === "key" ? why : "esc");
       }),
     ];
     return () => offs.forEach((p) => p.then((f) => f()));
@@ -53,7 +64,15 @@ export function ScreenAsk() {
 
   if (ask) {
     const typing = ask.text != null;
-    const Icon = typing ? Keyboard : MousePointerClick;
+    const chain = ask.steps != null && ask.steps.length > 0;
+    const Icon = chain ? ListOrdered : typing ? Keyboard : MousePointerClick;
+    const lead = ask.routine
+      ? "Your remembered steps"
+      : chain
+        ? `The main session wants to do ${ask.steps?.length} steps on your screen`
+        : typing
+          ? "The main session wants to type on your screen"
+          : "The main session wants to act on your screen";
     return (
       <div
         role="alertdialog"
@@ -65,9 +84,7 @@ export function ScreenAsk() {
         <div className="flex items-start gap-2.5">
           <Icon className={`size-4 mt-0.5 shrink-0 ${ask.risky ? "text-err" : "text-wait"}`} />
           <div className="flex-1 min-w-0">
-            <p className="text-[12px] text-muted">
-              {typing ? "The main session wants to type on your screen" : "The main session wants to act on your screen"}
-            </p>
+            <p className="text-[12px] text-muted">{lead}</p>
             <p id="screen-ask-q" className="font-medium mt-0.5 break-words">
               {ask.question}
             </p>
@@ -78,6 +95,20 @@ export function ScreenAsk() {
               >
                 {ask.text === "" ? "(nothing: this clears the field)" : ask.text}
               </pre>
+            )}
+            {chain && (
+              <ol aria-label="The steps" className="mt-1.5 space-y-0.5 text-[13px] max-h-48 overflow-auto">
+                {ask.steps?.map((line) => (
+                  <li key={line} className="break-words">
+                    {line}
+                  </li>
+                ))}
+              </ol>
+            )}
+            {chain && (
+              <p className="text-[12px] text-muted mt-1">
+                One yes covers every step. Keep your hands off the mouse and keys until it's done: touching them pauses it.
+              </p>
             )}
             {typing && ask.text?.includes("\n") && (
               <p className="text-[12px] text-muted mt-1">Each line break presses Enter.</p>
@@ -107,17 +138,17 @@ export function ScreenAsk() {
         className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[min(460px,92vw)] rounded-lg border border-line bg-panel p-3 shadow-xl flex items-center gap-2.5"
       >
         <OctagonX className="size-4 text-err shrink-0" />
-        <p className="flex-1 text-[13px]">Screen actions stopped. The main session won't act on your screen until you message it.</p>
+        <p className="flex-1 text-[13px]">{STOPPED[stopped]}</p>
         <Button
           small
           onClick={() => {
             void api.screenResume();
-            setStopped(false);
+            setStopped(null);
           }}
         >
           Go on
         </Button>
-        <Button small tone="quiet" onClick={() => setStopped(false)}>
+        <Button small tone="quiet" onClick={() => setStopped(null)}>
           Close
         </Button>
       </div>

@@ -215,7 +215,15 @@ export function SettingsDialog({ onClose, onAgents }: { onClose: () => void; onA
             checked={s.screenActions ?? false}
             onChange={(v) => setS({ ...s, screenActions: v })}
             label="Let the main session press, scroll and type there too"
-            hint="It can press buttons, flip switches, open menus and scroll, through Windows' accessibility tree. It can also type and press keys. It asks you here before every click and all typing, showing the exact text; focus and scroll don't ask. It never types into password fields, terminals, PowerShell or the Run box. Press Esc twice to stop it."
+            hint="It can press buttons, flip switches, open menus and scroll, through Windows' accessibility tree. It can also type and press keys. It asks you here before every click and all typing, showing the exact text; focus and scroll don't ask. It never types into password fields, terminals, PowerShell or the Run box. Press Esc twice, or move the mouse or press a key while it acts, to stop it."
+          />
+        )}
+        {s.screenReading && s.screenActions && (
+          <Toggle
+            checked={s.screenRoutines ?? true}
+            onChange={(v) => setS({ ...s, screenRoutines: v })}
+            label="Remember finished screen steps for voice"
+            hint="When you ask for something you'll repeat (like turning Bluetooth off), the main session can keep the steps under your words. Saying them again by voice runs the steps here, with no model call, and still asks you once. Steps that type or that send, delete or pay are never kept. See and forget them in the Screen reading panel."
           />
         )}
       </fieldset>

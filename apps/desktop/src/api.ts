@@ -140,6 +140,8 @@ export interface Settings {
   screenReading: boolean;
   /** Let the main session press and scroll too (each click asks first). */
   screenActions: boolean;
+  /** Keep finished screen steps the user named, to run again by voice. */
+  screenRoutines: boolean;
 }
 
 export interface ImageSettings {
@@ -285,6 +287,7 @@ export type Intent =
   | { kind: "chooseApp"; heardAs: string; options: AppOption[] }
   | { kind: "openWhat" }
   | { kind: "look" }
+  | { kind: "replay"; said: string }
   | { kind: "quick"; text: string }
   | { kind: "prompt"; text: string }
   | { kind: "unclear"; reason: string };
@@ -338,7 +341,18 @@ export type ScreenAct = {
   text?: string | null;
   /** For key: e.g. "enter" or "ctrl+s". */
   keys?: string | null;
+  /** The control by name instead of number (later steps of a chain). */
+  name?: string | null;
+  role?: string | null;
+  /** A chain, asked about once. */
+  steps?: ScreenAct[];
+  /** The user's words, to run a finished chain again by voice. */
+  remember?: string | null;
 };
+
+/** Screen steps kept to run again when their words are said. */
+export type RoutineStep = { action: string; role?: string; name?: string; direction?: string; keys?: string };
+export type Routine = { said: string; app: string; steps: RoutineStep[]; made: number; runs: number };
 
 /** What an action did, with the window after it. */
 export type ScreenActResult = {
@@ -353,7 +367,16 @@ export type ScreenActResult = {
 
 /** The main session wants to click: the user says yes or no. */
 /** `text`: the exact text to set or type, shown whole under the question. */
-export type ScreenAsk = { id: number; question: string; text: string | null; risky: boolean; seconds: number };
+/** `steps`: a chain's steps in order. `routine`: the words of remembered steps being run. */
+export type ScreenAsk = {
+  id: number;
+  question: string;
+  text: string | null;
+  steps: string[] | null;
+  routine: string | null;
+  risky: boolean;
+  seconds: number;
+};
 
 /** Text read from a picture on this computer. */
 export type PictureText = { body: string; source: "ocr" | "window"; coverage: number; words: number };
@@ -411,6 +434,9 @@ export const api = {
   screenAct: (act: ScreenAct, confirmed = false) => invoke<ScreenActResult>("screen_act", { act, confirmed }),
   screenAnswer: (id: number, yes: boolean) => invoke<void>("screen_answer", { id, yes }),
   screenResume: () => invoke<void>("screen_resume"),
+  screenRoutines: () => invoke<Routine[]>("screen_routines"),
+  screenForgetRoutine: (said: string) => invoke<void>("screen_forget_routine", { said }),
+  screenReplay: (said: string) => invoke<{ done: boolean; said: string }>("screen_replay", { said }),
   captureWindow: (id: number, readText: boolean, marks: boolean) => invoke<WindowCapture>("capture_window", { id, readText, marks }),
   /** Windows' OCR on RGBA pixels; null where it isn't available. */
   readImageText: (rgba: Uint8Array, w: number, h: number) =>
