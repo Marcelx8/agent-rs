@@ -97,7 +97,7 @@ export function AskCard({ ask, taskName, compact, onOpen }: { ask: Ask; taskName
             Allow
           </Button>
           {canAlways && (
-            <Button small disabled={busy} onClick={() => answer("always")} title={`Allow ${alwaysWhat(ask)} for the rest of this task`}>
+            <Button small className="!h-auto min-h-7 py-0.5 text-left" disabled={busy} onClick={() => answer("always")} title={`Allow ${alwaysWhat(ask)} for the rest of this task`}>
               {compact ? "Always" : `Always allow ${alwaysWhat(ask)} here`}
             </Button>
           )}

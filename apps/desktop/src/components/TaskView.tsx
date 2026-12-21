@@ -107,7 +107,7 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
   const running = state === "running" || state === "starting" || state === "waiting";
 
   return (
-    <header className="border-b border-line bg-panel px-5 py-2.5 relative" style={scVar(task)}>
+    <header className="@container z-20 border-b border-line bg-panel px-5 py-2.5 relative" style={scVar(task)}>
       <span className="swatch absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-r-full" aria-hidden />
       <div className="flex items-center gap-3 min-h-8">
         <span className="relative shrink-0">
@@ -116,7 +116,7 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
             <Lamp state={state} />
           </span>
         </span>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-[110px] flex-1">
           {editing ? (
             <input
               autoFocus
@@ -153,7 +153,7 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
                 <span className="truncate">{shortPath(task.cwd)}</span>
               </span>
             )}
-            <span className="shrink-0">{AGENT_INFO[task.agent].label}{task.backend.kind === "wsl" ? ` in ${backendLabel(task)}` : ""}</span>
+            <span className="shrink-0 @max-[640px]:hidden">{AGENT_INFO[task.agent].label}{task.backend.kind === "wsl" ? ` in ${backendLabel(task)}` : ""}</span>
             {money(task.totalCostUsd) && <span className="shrink-0">{money(task.totalCostUsd)} so far</span>}
           </p>
         </div>
@@ -177,15 +177,15 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
           </label>
         )}
         {task.mode === "chat" && !task.archived && state !== "stopped" && (
-          <Button small tone="quiet" onClick={() => api.stop(task.id)} title="End the Claude Code process. Sending again resumes the conversation.">
+          <Button small tone="quiet" aria-label="End session" onClick={() => api.stop(task.id)} title="End session: stops the Claude Code process. Sending again resumes the conversation.">
             <CircleStop />
-            End session
+            <span className="whitespace-nowrap @max-[680px]:hidden">End session</span>
           </Button>
         )}
         {task.mode === "terminal" && state === "running" && (
-          <Button small tone="quiet" onClick={() => api.ptyKill(task.id)}>
+          <Button small tone="quiet" aria-label="Close terminal" title="Close terminal" onClick={() => api.ptyKill(task.id)}>
             <CircleStop />
-            Close terminal
+            <span className="whitespace-nowrap @max-[680px]:hidden">Close terminal</span>
           </Button>
         )}
         <ContextToggle />
@@ -250,11 +250,12 @@ function ModelChip({ task, busy }: { task: Task; busy: boolean }) {
 
   // A local session uses whatever llama-server has loaded: name it.
   const loaded = useApp((s) => s.connections?.local?.models?.[0]);
+  const name = task.model ?? (task.agent === "local" && loaded ? localModelName(loaded) : "Default model");
   return (
     <div className="relative">
-      <Button small tone="quiet" onClick={() => setOpen((o) => !o)} aria-expanded={open} title="Model">
+      <Button small tone="quiet" onClick={() => setOpen((o) => !o)} aria-expanded={open} title={`Model: ${name}`} aria-label={`Model: ${name}`}>
         <Box />
-        <span className="max-w-[160px] truncate">{task.model ?? (task.agent === "local" && loaded ? localModelName(loaded) : "Default model")}</span>
+        <span className="max-w-[160px] @max-[640px]:hidden truncate">{name}</span>
         <ChevronDown className="!size-3 opacity-60" />
       </Button>
       {open && (

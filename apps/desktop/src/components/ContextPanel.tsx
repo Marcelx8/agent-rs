@@ -55,13 +55,19 @@ function digest(entries: LogEntry[]) {
 export function ContextPanel({ task }: { task: Task }) {
   useRenderTimer("details");
   const [width, setWidth, initial] = useStoredWidth("context", 300, 240, 520);
+  const over = useApp((s) => s.narrow);
   const entries = useApp((s) => s.logs[task.id]) ?? EMPTY;
   const d = useMemo(() => timed("digest", () => digest(entries)), [entries]);
 
   return (
     <>
-      <Resizer label="Resize the details panel" side="right" width={width} onWidth={setWidth} initial={initial} onCollapse={() => toggleContext(false)} />
-      <aside style={{ width }} className="shrink-0 flex flex-col bg-panel border-l border-line min-h-0" aria-label="Session details">
+      {!over && (
+        <Resizer label="Resize the details panel" side="right" width={width} onWidth={setWidth} initial={initial} onCollapse={() => toggleContext(false)} />
+      )}
+      {/* In a small window it lies over the chat instead of squeezing it. */}
+      <aside
+        style={{ width, boxShadow: over ? "var(--c-shadow)" : undefined }}
+        className={`flex flex-col bg-panel border-l border-line min-h-0 ${over ? "absolute right-0 inset-y-0 z-30" : "shrink-0"}`} aria-label="Session details">
         <div className="flex items-center gap-2 px-4 h-[53px] border-b border-line shrink-0">
           <p className="font-medium flex-1">Details</p>
           <IconButton label={`Hide the details panel (${shortcut("I")})`} onClick={() => toggleContext(false)}>

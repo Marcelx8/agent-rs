@@ -152,7 +152,7 @@ export function AgentsDialog({
                   </div>
                   <p className="text-[12.5px] text-muted truncate" title={s?.state === "missing" ? s.detail ?? undefined : undefined}>
                     {s?.state === "missing"
-                      ? "Not found on this computer. Install it, or point to it in Settings."
+                      ? "Not found on this computer. Install it, or give its place under the arrow."
                       : s
                         ? [s.state === "signed_in" ? s.account : null, s.version ? `Version ${shortVersion(s.version)}` : null]
                             .filter(Boolean)
@@ -177,7 +177,7 @@ export function AgentsDialog({
                     {s.state === "signed_in" ? "Switch account" : s.state === "rejected" ? "Sign in again" : "Sign in"}
                   </Button>
                 )}
-                <IconButton label={expanded ? "Hide settings" : "Settings"} onClick={() => setOpen(expanded ? null : a)}>
+                <IconButton aria-expanded={expanded} label={`${info.label}: ${expanded ? "hide" : "show"} model and program`} onClick={() => setOpen(expanded ? null : a)}>
                   <ChevronDown className={`transition-transform ${expanded ? "rotate-180" : ""}`} />
                 </IconButton>
               </div>

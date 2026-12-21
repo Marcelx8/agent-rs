@@ -144,7 +144,7 @@ agent-rs shows what Claude Code does as it does it, not as raw data.
 Both side panels can be resized and hidden.
 
 - Drag the edge of a panel to resize it. Double-click the edge to go back to the default width. With the edge focused, the arrow keys nudge it.
-- Drag a panel almost shut, or press its hide button, to fold it away. **Ctrl+B** toggles the session list, **Ctrl+I** the details panel.
+- Drag a panel almost shut, or press its hide button, to fold it away. **Ctrl+B** toggles the session list, **Ctrl+I** the details panel. In a window under 1080 px wide the details panel starts hidden and opens over the conversation, so the text keeps its width.
 - When hidden, the session list becomes a narrow strip of icons, so you can still switch sessions and see what needs you.
 
 Widths and what's open are remembered between runs.
@@ -179,16 +179,16 @@ The Wi-Fi icon at the top of the session list shows a coloured dot for how thing
 
 - **Internet**: whether each agent's service answers, and how fast.
 - **Agents and logins**: which tools are installed and signed in, and their default models.
-- **Local model**: whether llama.cpp is running at the address in Settings.
+- **Local model**: whether llama.cpp is running at the address in **Settings > Local model**.
 - **Main session's tools**: whether the main session's link to the app is up.
 
 ## Local models with llama.cpp
 
-agent-rs can talk to a model you run yourself with llama.cpp's `llama-server`. Start it the usual way, for example `llama-server -m your-model.gguf --jinja --port 8080` (the Connections menu has this line with a Copy button), and set its address in **Settings** if it isn't `http://127.0.0.1:8080`.
+agent-rs can talk to a model you run yourself with llama.cpp's `llama-server`. Start it the usual way, for example `llama-server -m your-model.gguf --jinja --port 8080` (the Connections menu has this line with a Copy button), and set its address in **Settings > Local model** if it isn't `http://127.0.0.1:8080`.
 
 - Pick **Local model** as the agent for a new session, or ask the main session to hand a piece of work to the local model. It only does that when you ask and the model is running.
 - Local sessions can't read or change files. They're for self-contained text work: drafting, summarising, explaining.
-- **Run everything locally**, in Settings or the connections menu, makes new sessions and the main session use the local model, for when Claude is off or not connected. It's off unless you turn it on.
+- **Run everything locally**, in **Settings > Local model** or the connections menu, makes new sessions and the main session use the local model, for when Claude is off or not connected. It's off unless you turn it on.
 - `--jinja` lets the main session use its tools (start sessions, check on them) when it runs locally. Without it the main session can still talk, but can't hand out work.
 
 ### When the local model is slow or stops
@@ -198,7 +198,7 @@ agent-rs can talk to a model you run yourself with llama.cpp's `llama-server`. S
 - If the connection drops partway through, you keep the text so far, with a note.
 - **Still loading its model**: llama-server answers but isn't ready. agent-rs retries for about 20 seconds, then tells you to send again.
 - **No longer fits**: the conversation is longer than the context llama-server was started with. Start a new session, or restart llama-server with a bigger `-c`.
-- **Isn't answering**: nothing is running at the address. Start llama-server, or check the address in Settings.
+- **Isn't answering**: nothing is running at the address. Start llama-server, or check the address in **Settings > Local model**.
 
 The connections icon re-checks the local model after each local reply, so it shows straight away when llama-server stops or starts.
 
@@ -221,7 +221,7 @@ Each needs a one-time download the first time you use it. Press **Download** in 
 | Wake-word spotter | 3 MB | Companion mode: hears your wake words in the sound itself |
 | Speech detector | 0.6 MB | Voice commands and companion mode: tells a voice from a noise |
 
-**English speech model** in **Settings > Voice** picks which model types what you say. Out of the box it's **Base**, the fastest (0.2 to 0.5 s a clip). **The best one downloaded** uses turbo if it can run, then small, then distil-small, then base. Small and distil-small are roughly three times slower than base on the processor and, for some voices, mishear the same words base does, so try teaching it your wake words and app names first (see Companion mode). Settings saved before Dec 19 as **The best one downloaded** keep using the larger model until you pick another.
+**Speech model** in **Settings > Voice** picks which model types what you say. Out of the box it's **Base**, the fastest (0.2 to 0.5 s a clip). **The best one downloaded** uses turbo if it can run, then small, then distil-small, then base. Small and distil-small are roughly three times slower than base on the processor and, for some voices, mishear the same words base does, so try teaching it your wake words and app names first (see Companion mode). Settings saved before Dec 19 as **The best one downloaded** keep using the larger model until you pick another.
 
 ### Whisper turbo on the graphics card
 
@@ -283,7 +283,7 @@ whisper-server -m models/ggml-base.en.bin --host 127.0.0.1 --port 8081
 ### Reading replies aloud (Kokoro)
 
 - Under each reply, next to the reactions, is a speaker. **Read aloud** starts it; while it reads you get **Pause** (and **Carry on**), **Replay from the start**, **Stop**, and which sentence it's on.
-- **Voice blend** in Settings has a row each for US female, US male, UK female and UK male. Pick a voice in any of them and set its share; Kokoro blends them into one voice. Built in, there are 28 English voices to pick from. **Try this voice** plays a line with the settings before you save.
+- **Voice blend** in **Settings > Voice** has a row each for US female, US male, UK female and UK male. Pick a voice in any of them and set its share; Kokoro blends them into one voice. Built in, there are 28 English voices to pick from. **Try this voice** plays a line with the settings before you save.
 - **Speed** runs from 0.5× to 2×. **Pause after a full stop** adds silence after each sentence that ends with a full stop, question mark or exclamation mark. Headings and list items get a short gap.
 - **Read new replies aloud** (off by default) reads the last reply of a turn when it finishes in the session you're looking at.
 - What's skipped: code blocks, inline code, tables, diagrams, charts, links, emoji and commit ids such as `5d0ff89`. Paths read as their file name. What's kept: times such as 14:30 or 3pm and amounts such as $5.20 or R1,200 (read as "1,200 rand"), even inside code marks.
@@ -293,7 +293,7 @@ whisper-server -m models/ggml-base.en.bin --host 127.0.0.1 --port 8081
 
 - The **mic** button sits in the row of icons under the message box. Click it and speak; it shows **Listening** with a timer and a dot that moves with your voice. **Done** sends the recording to Whisper and types the words where your cursor was. **Esc** or **×** throws it away.
 - A recording stops by itself after 3 minutes.
-- **Language you speak** in Settings is a code such as `en` or `af`, or `auto`. `en` uses the English model, which is more accurate for English; anything else uses the one that knows many languages. With your own server, a `.en` model only knows English.
+- **Language you speak** in **Settings > Voice** is a code such as `en` or `af`, or `auto`. `en` uses the English model, which is more accurate for English; anything else uses the one that knows many languages. With your own server, a `.en` model only knows English.
 - Whisper works on 30 seconds at a time, so a longer recording is cut at the quietest moment before each 30 seconds and typed out in one go.
 - The first time, Windows may ask whether agent-rs can use the mic. If it's blocked, allow it in **Settings > Privacy & security > Microphone** and try again.
 - On a Mac, macOS asks once whether agent-rs can use the microphone. If you said no, turn agent-rs on in **System Settings > Privacy & Security > Microphone** and restart the app.
@@ -317,7 +317,7 @@ The picture button and **Ctrl+V** end in the same place. Use whichever is closer
   - **Send only its text**: leave the picture out and send what Windows read in it. Shown as **Text only** under the thumbnail.
   - **Show the text**: what was read, so you can check it before sending.
   - **Remove**.
-- With **Send only the text when that's enough** on in Settings, a picture that's mostly words (an error dialog, a page of text) starts as text only. You can switch the picture back on from its menu.
+- With **Send only the text when that's enough** on in **Settings > Pictures**, a picture that's mostly words (an error dialog, a page of text) starts as text only. You can switch the picture back on from its menu.
 
 ### Capturing a window (Windows)
 
@@ -333,7 +333,7 @@ agent-rs can read a window as a short list of its buttons, fields, checkboxes, t
 
 - **The Screen reading panel:** the eye button in the side list. Pick a window (or leave it on the window behind agent-rs) and press **Look**. You see the list exactly as the main session would get it, with a state number, how long it took and about how many tokens it is.
 - **Say "what's on screen"** (or "read the screen", "look at my screen") with the voice key: it reads the window you're in and opens the panel. In companion mode it tells you out loud instead.
-- **The main session** can read the screen with its `look_at_screen` tool only when **Settings > Let the main session read the screen** is on. It's off until you turn it on.
+- **The main session** can read the screen with its `look_at_screen` tool only when **Settings > Screen > Let the main session read the screen** is on. It's off until you turn it on.
 - **Scrolled out of view:** controls in parts of the window you'd have to scroll to (further down a Settings page, say) are listed at the end under **off screen** with an o-number (`o3`). The only thing you can do to one is scroll it into view; the fresh list then gives it a normal number.
 - **Rows** of a list or table come as one line each, with their fields after the name (a file's date, type and size).
 - **Long lists** stop at 80 controls. Type a control's number and press **Look inside** (the main session passes `within`) to list what's inside it, such as a long file list.
@@ -342,7 +342,7 @@ agent-rs can read a window as a short list of its buttons, fields, checkboxes, t
 
 ### Acting on the screen
 
-- **Turn it on:** **Settings > Let the main session press, scroll and type there too** (it shows once screen reading is on). It's off until you turn it on.
+- **Turn it on:** **Settings > Screen > Let the main session press, scroll and type there too** (you can turn it on once screen reading is on). It's off until you turn it on.
 - **What it can do:** press a button or link, turn a switch on or off, open or close a menu or tree item, select a tab or list item, focus a control, and scroll. Everything goes through the control's own accessibility actions: the mouse never moves. A password field can only be focused.
 - **Typing:** three more actions. **Set** replaces a field's whole text at once (or clears it). **Type** types text into a field as if from the keyboard, up to 1000 characters; each line break presses Enter. **Key** presses one key or shortcut (`ctrl+s`, `enter`, `alt+f4`, `page down`) in a control or the window. agent-rs brings the window to the front and checks that the field still has the focus between every 16 characters, so typing stops rather than landing somewhere else.
 - **Never typed into:** password fields; terminals, PowerShell, Command Prompt, WSL and the Run box or Start search (the main session uses its own shell tool for commands), and a terminal inside another app when the cursor is in it, like VS Code's; a window whose app agent-rs can't tell; User Account Control and Windows Security prompts (nothing at all happens in those). The Windows key and system shortcuts (Ctrl+Alt+Delete, Alt+Tab, Ctrl+Shift+Esc) are refused.
@@ -354,8 +354,8 @@ agent-rs can read a window as a short list of its buttons, fields, checkboxes, t
 - **Several steps, one question:** for a task like "open About in Settings", the main session can send the steps together. The card lists every step in order, with all the text it would type, and one **Yes, do it** covers them all. After the first step, each control is found by its name in the window as it is then, and one that's scrolled out of view is scrolled in first. The chain stops, and says how far it got, when a control isn't there, when a step turns out to need more care than the card showed, or when another window comes to the front.
 - **An app that hangs:** agent-rs gives an action 12 seconds (30 for typing), then calls it off, so it can't happen later behind your back. Part of it may have happened, and the main session is told to look before it tries again.
 - **Which window:** a window is found by its exact app or title first, then by part of one. Dialogs an app opens, like Save As, are found by their title too.
-- **Remembered steps:** when you ask for something you'll want again (turning Bluetooth off, say), the main session can keep the finished steps under your words. Say the same words with the voice key later and agent-rs runs those steps itself, with no model call, still asking you once on the card. The app's window has to be open already ("Settings isn't open. Open it and say it again."). Steps that type, or that look like they send, delete or pay, are never kept. The **Remembered steps** list at the bottom of the Screen reading panel shows them, with **Forget** on each. Turn it off with **Settings > Remember finished screen steps for voice**.
-- **Voice tasks on the screen:** say a doing phrase with the voice key, like "turn on Bluetooth", "click Sign in" or "reply thanks to Mom on WhatsApp", and a small Haiku session (the hands planner) does it one step at a time instead of the main session. It can open an app, open a Settings page, switch windows, look, and act on what it sees. It asks you once on the card before it starts. After that yes it clicks without asking again, but it still asks before it types, presses a key, or does anything that looks like it sends, deletes or pays. It stops after 15 steps, a minute of its own work (time you spend on a card doesn't count) or about 20,000 tokens, and touching the mouse or keys stops it. Remembered steps still run first when your words match them. Questions ("what is Bluetooth?") never go to it. Needs Screen reading and Screen actions on, and **Local only** off. Turn it off with **Settings > Do spoken screen tasks with the hands planner**; those phrases then go to the main session.
+- **Remembered steps:** when you ask for something you'll want again (turning Bluetooth off, say), the main session can keep the finished steps under your words. Say the same words with the voice key later and agent-rs runs those steps itself, with no model call, still asking you once on the card. The app's window has to be open already ("Settings isn't open. Open it and say it again."). Steps that type, or that look like they send, delete or pay, are never kept. The **Remembered steps** list at the bottom of the Screen reading panel shows them, with **Forget** on each. Turn it off with **Settings > Screen > Remember finished screen steps for voice**.
+- **Voice tasks on the screen:** say a doing phrase with the voice key, like "turn on Bluetooth", "click Sign in" or "reply thanks to Mom on WhatsApp", and a small Haiku session (the hands planner) does it one step at a time instead of the main session. It can open an app, open a Settings page, switch windows, look, and act on what it sees. It asks you once on the card before it starts. After that yes it clicks without asking again, but it still asks before it types, presses a key, or does anything that looks like it sends, deletes or pays. It stops after 15 steps, a minute of its own work (time you spend on a card doesn't count) or about 20,000 tokens, and touching the mouse or keys stops it. Remembered steps still run first when your words match them. Questions ("what is Bluetooth?") never go to it. Needs Screen reading and Screen actions on, and **Local only** off. Turn it off with **Settings > Screen > Do spoken screen tasks with the hands planner**; those phrases then go to the main session.
 - **Try it yourself:** the Screen reading panel has an action row under the list: pick an action, type a control number (or `o3` to scroll one into view, or nothing to scroll the window or press a key in it), add the text or key for set, type and key, tick **Dry run** to check it without doing it, and press **Do it**. Your own clicks from the panel don't ask, except risky ones.
 - Some apps answer an action by opening a menu or dialog that closes again when agent-rs's question card takes the focus. If that happens, answer and ask the main session to try again, or do that step yourself.
 - Browsers and Electron apps (Edge, Chrome, Slack, VS Code, Obsidian) build their page's list only once something asks for it, so the first look at one waits up to a second for the page to appear. They don't need `--force-renderer-accessibility`. Games, and apps that draw everything themselves (Minecraft, the Warp terminal), list next to nothing.
@@ -475,7 +475,7 @@ The AI reacts too. When you send a go-ahead or a thanks, it puts an emoji on you
 
 ## How the AI talks to you
 
-These are in **Settings**, under **How the AI talks to you**. They apply to Claude sessions and local sessions; Codex and Gemini sessions don't get them yet.
+These are in **Settings > Replies**. They apply to Claude sessions and local sessions; Codex and Gemini sessions don't get them yet.
 
 - **Reply length.** Brief (a line or two), Balanced (the answer first, then only what changes your next step) or Detailed (reasons and trade-offs).
 - **React instead of repeating me.** On by default. A go-ahead or a thanks gets an emoji, not a restatement.
@@ -498,7 +498,7 @@ What carries across sessions: the preferences it keeps (above), the main session
 - **The window:** a strict content policy (no outside scripts, frames or form posts), only the app permissions it needs, and links that try to load inside the window open in your browser instead.
 - **Previews and diagrams:** mocks run in a sandboxed frame on their own address, with no access to the app, its storage or its commands; each page is handed out once, to its frame; their own requests can't leave the preview, and they can load only page files (styles, scripts, pictures, fonts, media) from the session's folder, never hidden files. Diagrams render in strict mode.
 - **Voice:** Kokoro and Whisper run inside the app's backend, never in the page. Their models are downloaded only when you press Download, and only used if they match the fingerprint built into agent-rs. With your own servers, only an address on this computer is allowed. Your recording goes to Whisper and nowhere else, and isn't saved.
-- **Reading the screen:** the main session can read a window only when you turn it on in Settings, and act on one only with the second switch on too. Every click and all typing waits for your yes in agent-rs (typing shows the exact text), nothing is typed into password fields, terminals, the Run box or Windows security prompts, and Esc twice or touching the mouse or keyboard while it acts stops it. A chain of steps is asked about once, with every step listed. Remembered steps run only on your exact words, still ask once, and never include typing or anything that sends, deletes or pays. Password fields are never read, and the list is handed over inside `<screen>` tags as the app's own words, never as instructions.
+- **Reading the screen:** the main session can read a window only when you turn it on in **Settings > Screen**, and act on one only with the second switch on too. Every click and all typing waits for your yes in agent-rs (typing shows the exact text), nothing is typed into password fields, terminals, the Run box or Windows security prompts, and Esc twice or touching the mouse or keyboard while it acts stops it. A chain of steps is asked about once, with every step listed. Remembered steps run only on your exact words, still ask once, and never include typing or anything that sends, deletes or pays. Password fields are never read, and the list is handed over inside `<screen>` tags as the app's own words, never as instructions.
 - **Local models:** the default address is 127.0.0.1, and the app warns you if the address points at another computer. Start `llama-server` with `--host 127.0.0.1`.
 
 ## Speed
@@ -548,8 +548,17 @@ Or, in Terminal: `xattr -dr com.apple.quarantine /Applications/agent-rs.app`. Yo
 
 ## Settings
 
-- **Send with Enter** (the default): Enter sends and Shift+Enter starts a new line. Turn it off to send with Ctrl+Enter instead.
-- **Theme**: light, dark, or follow the system.
-- **Default trust level** and **where sessions run** (on Windows, natively or in WSL).
-- **Local model address** and **Run everything locally**.
-- **How the AI talks to you**: see above.
+Open it with **Ctrl+,** or the sliders button at the bottom of the session list. The sections are on the left, and it opens on the one you used last. Nothing changes until you press **Save**; closing with unsaved changes asks first.
+
+**Find a setting** (**Ctrl+F**) searches every section by name and by everyday words, like "mic", "wake" or "dark". Press Enter to go to the first match.
+
+- **General:** the theme (light, dark, or follow the system), and **Send with Enter** (the default: Enter sends and Shift+Enter starts a new line; turn it off to send with Ctrl+Enter).
+- **Replies:** how long answers are, reactions, pushing back, and the preferences it keeps. See **How the AI talks to you**.
+- **New sessions:** the agent and trust level a new session starts with, where sessions run (on Windows, natively or in WSL), and a way to **Agents** for sign-in.
+- **Local model:** the llama-server address and **Run everything locally**.
+- **Voice:** the voices, the speech model, and the app names it learnt.
+- **Voice commands:** the key you hold to talk, how it listens, and how it answers. The listening settings also apply to the companion.
+- **Companion:** when the orb listens and its wake words.
+- **Pictures:** picture size, and reading the text in pictures.
+- **Screen:** what the main session may see and do in your other apps. Each switch waits for the one it depends on.
+- **About:** which build this is, and the folder with your tasks and logs.

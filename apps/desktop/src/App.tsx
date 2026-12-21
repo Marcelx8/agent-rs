@@ -9,6 +9,7 @@ import { ScreenAsk } from "./components/ScreenAsk";
 import { CommandPill } from "./components/CommandPill";
 import { startVoiceCommands } from "./commands";
 import { Button, Dialog } from "./components/ui";
+import type { SectionId } from "./components/settingsIndex";
 import { AGENTS, api } from "./api";
 import { AGENT_INFO, statusLine } from "./agents";
 import { Keyboard, Network, Plus } from "lucide-react";
@@ -30,6 +31,7 @@ const SHORTCUTS: [string[], string][] = [
   [[MOD, "1"], "Switch to a session by its place in the list, 1 to 9"],
   [[MOD, "B"], "Show or hide the session list"],
   [[MOD, "I"], "Show or hide the details panel"],
+  [[MOD, ","], "Settings"],
   [["Enter"], `Send, or ${shortcut("Enter")} if you changed it in Settings`],
   [["/"], "Commands and skills, at the start of a message"],
   [["Esc"], "Close a dialog or menu"],
@@ -59,6 +61,11 @@ export default function App() {
   const screenOpen = useApp((s) => s.screen.open);
   const theme = useTheme(pref);
   const [dialog, setDialog] = useState<DialogName | null>(null);
+  const [section, setSection] = useState<SectionId | undefined>();
+  const openSettings = (at?: SectionId) => {
+    setSection(at);
+    setDialog("settings");
+  };
   const statuses = useApp((s) => s.agents);
   const checking = useApp((s) => s.checkingAgents);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -88,7 +95,8 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!hasMod(e)) return;
+      // Settings can hold changes that aren't saved yet: a shortcut mustn't close it.
+      if (!hasMod(e) || dialog === "settings") return;
       if (e.key.toLowerCase() === "t") {
         e.preventDefault();
         void quickSession();
@@ -104,6 +112,9 @@ export default function App() {
       } else if (e.key.toLowerCase() === "i") {
         e.preventDefault();
         toggleContext();
+      } else if (e.key === ",") {
+        e.preventDefault();
+        openSettings();
       } else if (e.key === "/") {
         e.preventDefault();
         setDialog((d) => (d === "shortcuts" ? null : "shortcuts"));
@@ -117,7 +128,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [order]);
+  }, [order, dialog]);
 
   /** Like a new terminal tab: a Claude chat in the last folder, no questions. */
   async function quickSession() {
@@ -164,10 +175,10 @@ export default function App() {
   if (!ready) return null;
 
   return (
-    <div className="h-full flex">
+    <div className="relative h-full flex">
       <Rail
         onNew={() => setDialog("new")}
-        onSettings={() => setDialog("settings")}
+        onSettings={openSettings}
         onAgents={() => setDialog("agents")}
         onShortcuts={() => setDialog("shortcuts")}
         onGuide={() => setDialog("guide")}
@@ -230,11 +241,10 @@ export default function App() {
           </div>
         </main>
       )}
-      <CommandPill onSettings={() => setDialog("settings")} />
-      <ScreenAsk />
+      <CommandPill onSettings={() => openSettings("commands")} />
       {dialog === "new" && <NewTask onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} />}
       <Suspense fallback={null}>
-        {dialog === "settings" && <SettingsDialog onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} />}
+        {dialog === "settings" && <SettingsDialog section={section} onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} />}
         {dialog === "agents" && (
           <AgentsDialog
             onClose={() => {
@@ -250,6 +260,8 @@ export default function App() {
         {screenOpen && <ScreenDialog />}
         {preview && <PreviewModal preview={preview} />}
       </Suspense>
+      {/* After the dialogs, so a yes the screen is waiting for is never under one. */}
+      <ScreenAsk />
       {quickError && (
         <div role="alert" className="fixed bottom-4 right-4 max-w-[420px] rounded-md border border-err/40 bg-panel px-3 py-2 text-[13px] text-err shadow-lg">
           {quickError}

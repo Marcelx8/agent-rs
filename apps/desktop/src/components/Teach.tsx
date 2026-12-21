@@ -4,7 +4,7 @@ import { api, type VoiceSettings } from "../api";
 import { hearOnce } from "../commands";
 import { startCompanion, stopCompanion, useCompanionOn } from "../companion";
 import { teachable, wakeSplit, words } from "../wake";
-import { Button, inputClass } from "./ui";
+import { Button, inputClass, Row } from "./ui";
 
 /** How many times you say the wake words when teaching them. */
 const TAKES = 4;
@@ -174,18 +174,20 @@ export function LearntApps() {
 
   const entries = Object.entries(names);
   return (
-    <div className="space-y-2">
-      <p className="text-[12px] text-muted">
-        When it mishears an app's name and you say yes to its guess ("Open WhatsApp?"), it remembers what it heard. You can also teach a
-        name here: type it, then say "open" and the name three times.
-      </p>
+    <Row
+      label="App names it learnt"
+      hint={`When it mishears an app's name and you say yes to its guess ("Open WhatsApp?"), it remembers what it heard. You can also teach a name here: type it, then say "open" and the name three times.`}
+      wide
+    >
+      {(ids) => (
+        <div className="space-y-2">
       <div className="flex items-center gap-2">
         <input
+          {...ids}
           className={`${inputClass} max-w-[180px]`}
           value={app}
           placeholder="WhatsApp"
           onChange={(e) => setApp(e.target.value)}
-          aria-label="App to teach"
         />
         <Button small onClick={teach} disabled={take > 0 || !app.trim()}>
           <Mic />
@@ -213,6 +215,8 @@ export function LearntApps() {
           ))}
         </ul>
       )}
-    </div>
+        </div>
+      )}
+    </Row>
   );
 }

@@ -26,11 +26,12 @@ import { ConnectionsButton } from "./Connections";
 import { Resizer, useStoredWidth } from "./Panels";
 import { IconButton, Lamp } from "./ui";
 import { MOD, isMac, shortcut } from "../platform";
+import type { SectionId } from "./settingsIndex";
 import { startCompanion, stopCompanion, useCompanionOn } from "../companion";
 
 interface Props {
   onNew: () => void;
-  onSettings: () => void;
+  onSettings: (section?: SectionId) => void;
   onAgents: () => void;
   onShortcuts: () => void;
   onGuide: () => void;
@@ -81,7 +82,7 @@ function Full({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain }: Pro
         <span className="font-semibold text-[15px] tracking-tight flex-1">agent-rs</span>
         <CompanionButton />
         <ActivityButton />
-        <ConnectionsButton onAgents={onAgents} onSettings={onSettings} />
+        <ConnectionsButton onAgents={onAgents} onSettings={() => onSettings("local")} />
         <IconButton label="Hide the session list" onClick={() => toggleRail(false)}>
           <PanelLeftClose />
         </IconButton>
@@ -150,7 +151,7 @@ function Full({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain }: Pro
         )}
       </nav>
 
-      <div className="border-t border-line px-2 py-2 flex items-center gap-0.5">
+      <div className="@container border-t border-line px-2 py-2 flex items-center gap-0.5">
         <button
           type="button"
           onClick={onAgents}
@@ -163,7 +164,8 @@ function Full({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain }: Pro
               <AgentMark key={a} agent={a} size={18} off={statuses[a]?.state !== "signed_in"} />
             ))}
           </span>
-          <span className="ml-auto text-[12px] whitespace-nowrap">
+          {/* In a narrow list the greyed marks say it on their own. */}
+          <span className="ml-auto text-[12px] whitespace-nowrap hidden @min-[310px]:inline">
             {checking && Object.keys(statuses).length === 0
               ? "Checking agents"
               : `${ready} of ${AGENTS.length} ready`}
@@ -178,7 +180,7 @@ function Full({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain }: Pro
         <IconButton label={`Keyboard shortcuts (${shortcut("/")})`} onClick={onShortcuts}>
           <Keyboard />
         </IconButton>
-        <IconButton label="Settings" onClick={onSettings}>
+        <IconButton label={`Settings (${shortcut(",")})`} onClick={() => onSettings()}>
           <Settings2 />
         </IconButton>
       </div>
@@ -299,7 +301,7 @@ function SessionItem({ t, i, selected, fromMain }: { t: Task; i: number; selecte
 }
 
 /** The session list folded away: one icon per session, in its colour. */
-function Strip({ onNew, onSettings, onAgents, onGuide, onMain }: Props) {
+function Strip({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain }: Props) {
   const selected = useApp((s) => s.selected);
   const live = useApp((s) => s.live);
   const { main, active, asks } = useLanes();
@@ -308,7 +310,8 @@ function Strip({ onNew, onSettings, onAgents, onGuide, onMain }: Props) {
       <IconButton label="Show the session list" onClick={() => toggleRail(true)}>
         <PanelLeftOpen />
       </IconButton>
-      <ConnectionsButton onAgents={onAgents} onSettings={onSettings} />
+      <CompanionButton />
+      <ConnectionsButton onAgents={onAgents} onSettings={() => onSettings("local")} />
       <ActivityButton />
       <div className="w-6 border-t border-line my-1.5" />
       <button
@@ -332,7 +335,7 @@ function Strip({ onNew, onSettings, onAgents, onGuide, onMain }: Props) {
           {asks.length}
         </span>
       )}
-      <nav aria-label="Sessions" className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center gap-1.5 py-2">
+      <nav aria-label="Sessions" className="w-full flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col items-center gap-1.5 py-2">
         {active.map((t) => (
           <button
             type="button"
@@ -360,7 +363,10 @@ function Strip({ onNew, onSettings, onAgents, onGuide, onMain }: Props) {
       <IconButton label="Guide" onClick={onGuide}>
         <BookOpen />
       </IconButton>
-      <IconButton label="Settings" onClick={onSettings}>
+      <IconButton label={`Keyboard shortcuts (${shortcut("/")})`} onClick={onShortcuts}>
+        <Keyboard />
+      </IconButton>
+      <IconButton label={`Settings (${shortcut(",")})`} onClick={() => onSettings()}>
         <Settings2 />
       </IconButton>
     </aside>

@@ -355,3 +355,21 @@ select {
 .resizer:focus-visible {
   outline: none;
 }
+
+/* The setting a search in Settings led to. */
+.found {
+  animation: found 1.6s ease-out;
+}
+@keyframes found {
+  from {
+    background: color-mix(in srgb, var(--c-accent) 18%, transparent);
+    box-shadow: 0 0 0 8px color-mix(in srgb, var(--c-accent) 18%, transparent);
+    border-radius: 2px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .found {
+    animation: none;
+    background: color-mix(in srgb, var(--c-accent) 14%, transparent);
+  }
+}

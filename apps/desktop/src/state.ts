@@ -38,6 +38,8 @@ interface State {
   signIn: Agent | null;
   /** The right-hand panel with the selected session's details. */
   contextOpen: boolean;
+  /** The window is too small for the details panel to sit beside the chat. */
+  narrow: boolean;
   /** The left-hand list of sessions; closed, it shrinks to a strip of icons. */
   railOpen: boolean;
   connections: Connections | null;
@@ -74,6 +76,9 @@ export interface Preview {
   markdown?: string;
 }
 
+/** Under this width the details panel would squeeze the chat. */
+const small = window.matchMedia("(max-width: 1080px)");
+
 let state: State = {
   tasks: {},
   live: {},
@@ -87,7 +92,8 @@ let state: State = {
   claudeLogin: { check: null, checking: false },
   commands: {},
   signIn: null,
-  contextOpen: localStorage.getItem("agentrs.context") !== "closed",
+  contextOpen: !small.matches && localStorage.getItem("agentrs.context") !== "closed",
+  narrow: small.matches,
   railOpen: localStorage.getItem("agentrs.rail") !== "closed",
   connections: null,
   checkingConnections: false,
@@ -251,9 +257,14 @@ export async function loadModels(agent: Agent, backend: Backend): Promise<ModelO
 
 export function toggleContext(open?: boolean) {
   const next = open ?? !state.contextOpen;
-  localStorage.setItem("agentrs.context", next ? "open" : "closed");
+  // In a small window it's a quick look, not a choice to remember.
+  if (!state.narrow) localStorage.setItem("agentrs.context", next ? "open" : "closed");
   set({ contextOpen: next });
 }
+
+small.addEventListener("change", () =>
+  set({ narrow: small.matches, contextOpen: !small.matches && localStorage.getItem("agentrs.context") !== "closed" }),
+);
 
 /** Open the screen-reading panel, with a look to show if there is one. */
 export function openScreen(look?: ScreenLook) {

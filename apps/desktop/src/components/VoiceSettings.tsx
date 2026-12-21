@@ -5,7 +5,7 @@ import { KNOWN_VOICES, preview, VOICE_GROUPS, voiceName } from "../voice";
 import { busy, cancel, download, mb, needModel, remove, useDownloads } from "../voiceModels";
 import { ModelOffer } from "./ModelOffer";
 import { LearntApps } from "./Teach";
-import { Button, Field, inputClass, Toggle } from "./ui";
+import { Button, Group, inputClass, Row, Segments, Slider, Toggle } from "./ui";
 
 const SAMPLE = "The build passed. Your release is ready at 9:30, and it cost $4.20 to run.";
 
@@ -89,122 +89,135 @@ export function VoiceSection({ voice, onChange }: { voice: VoiceSettings; onChan
   };
 
   return (
-    <fieldset className="rounded-lg border border-line px-3 py-3 space-y-3">
-      <legend className="px-1 text-[13px] font-medium">Voice</legend>
-      <div role="radiogroup" aria-label="Where Kokoro and Whisper run" className="inline-flex rounded-md border border-line p-0.5 text-[12.5px]">
-        {(
-          [
-            ["builtin", "Built into the app"],
-            ["servers", "My own servers"],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            role="radio"
-            aria-checked={voice.engine === id || (id === "builtin" && builtin)}
-            onClick={() => set({ engine: id })}
-            className={`h-7 rounded px-3 ${(id === "builtin") === builtin ? "bg-raised text-text" : "text-muted hover:text-text"}`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {builtin ? (
-        <div className="space-y-1.5">
-          <p className="text-[12px] text-muted">
-            Kokoro and Whisper start and stop with agent-rs. Each loads the first time you use it and is let go after 15 minutes without use. Each needs a one-time download.
-          </p>
-          {shown.map((m) => (
-            <ModelRow key={m.id} m={m} whisperId={whisperId} onRemove={() => removeModel(m.id)} />
-          ))}
-          {!status && <p className="text-[12px] text-muted">Checking what's downloaded…</p>}
-          {status?.folder && (
-            <p className="text-[12px] text-muted break-all">Kept in {status.folder}, which every build of agent-rs uses, so a new build doesn't download them again.</p>
-          )}
-        </div>
-      ) : (
-        <>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px]">
-            <Running label="Kokoro, for reading aloud" ok={status?.engine === "servers" ? status.kokoro.running : undefined} />
-            <Running label="Whisper, for the mic" ok={status?.engine === "servers" ? status.whisper.running : undefined} />
-            <Button small tone="quiet" onClick={check} disabled={checking}>
-              <RefreshCw className={checking ? "animate-spin" : ""} />
-              Check again
-            </Button>
-          </div>
-          {status?.engine !== "servers" ? (
-            <p className="text-[12px] text-muted">Save to check your servers.</p>
-          ) : (
-            (!status.kokoro.running || !status.whisper.running) && (
-              <p className="text-[12px] text-muted">Start them yourself; the guide has the commands. agent-rs only talks to them on this computer.</p>
-            )
-          )}
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Kokoro address">
-              <input className={inputClass} value={voice.kokoroUrl} onChange={(e) => set({ kokoroUrl: e.target.value })} placeholder="http://127.0.0.1:8880" />
-            </Field>
-            <Field label="Whisper address">
-              <input className={inputClass} value={voice.whisperUrl} onChange={(e) => set({ whisperUrl: e.target.value })} placeholder="http://127.0.0.1:8081" />
-            </Field>
-          </div>
-        </>
-      )}
-
-      <div>
-        <p className="text-[13px]">Voice blend</p>
-        <p className="text-[12px] text-muted mb-2">Pick up to one voice of each kind. Their shares set how much each one comes through.</p>
-        <div className="space-y-1.5">
-          {VOICE_GROUPS.map((g) => {
-            const part = partFor(g.prefix);
-            const choices = offered.filter((id) => id.startsWith(g.prefix));
-            return (
-              <div key={g.prefix} className="grid grid-cols-[92px_1fr_120px_28px] items-center gap-2">
-                <span className="text-[12.5px] text-muted">{g.label}</span>
-                <select
-                  className={inputClass}
-                  aria-label={`${g.label} voice`}
-                  value={part?.id ?? ""}
-                  onChange={(e) => setPart(g.prefix, e.target.value ? { id: e.target.value, weight: part?.weight ?? 1 } : null)}
-                >
-                  <option value="">None</option>
-                  {choices.map((id) => (
-                    <option key={id} value={id}>
-                      {voiceName(id)}
-                    </option>
+    <>
+      <Group title="Where the voices run">
+        <Row label="Kokoro and Whisper" hint="Kokoro reads replies aloud and Whisper types what you say, both on this computer." wide>
+          {() => (
+            <div className="space-y-2.5">
+              <Segments
+                label="Where Kokoro and Whisper run"
+                value={builtin ? "builtin" : "servers"}
+                options={[
+                  { value: "builtin", label: "Built into the app" },
+                  { value: "servers", label: "My own servers" },
+                ]}
+                onChange={(engine) => set({ engine })}
+              />
+              {builtin ? (
+                <div className="space-y-1.5">
+                  {shown.map((m) => (
+                    <ModelRow key={m.id} m={m} whisperId={whisperId} onRemove={() => removeModel(m.id)} />
                   ))}
-                </select>
-                <input
-                  type="range"
-                  min={1}
-                  max={5}
-                  step={1}
-                  disabled={!part}
-                  aria-label={`${g.label} share`}
-                  value={part?.weight ?? 1}
-                  onChange={(e) => part && setPart(g.prefix, { ...part, weight: +e.target.value })}
-                  className="accent-[var(--c-accent)] disabled:opacity-40"
-                />
-                <span className="text-[12px] tabular-nums text-muted">{part ? `×${part.weight}` : ""}</span>
-              </div>
-            );
-          })}
-        </div>
-        <div className="mt-2 flex items-center gap-2">
-          <Button small onClick={tryIt} disabled={trying || !voice.voices.length}>
-            <AudioLines className={trying ? "animate-pulse" : ""} />
-            Try this voice
-          </Button>
-          {!voice.voices.length && <span className="text-[12px] text-muted">Pick at least one voice.</span>}
-          {error && needModel(error) ? (
-            <ModelOffer {...needModel(error)!} onReady={() => void tryIt()} />
-          ) : (
-            error && <span className="text-[12px] text-err">{error}</span>
+                  {!status && <p className="text-[12.5px] text-muted">Checking what's downloaded…</p>}
+                  <p className="text-[12.5px] leading-snug text-muted pt-1">
+                    Each needs a one-time download, loads the first time you use it and is let go after 15 minutes without use.
+                    {status?.folder && (
+                      <>
+                        {" "}
+                        They're kept in <span className="break-all">{status.folder}</span>, which every build of agent-rs uses, so a new build doesn't download them again.
+                      </>
+                    )}
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px]">
+                    <Running label="Kokoro, for reading aloud" ok={status?.engine === "servers" ? status.kokoro.running : undefined} />
+                    <Running label="Whisper, for the mic" ok={status?.engine === "servers" ? status.whisper.running : undefined} />
+                    <Button small tone="quiet" onClick={check} disabled={checking}>
+                      <RefreshCw className={checking ? "animate-spin" : ""} />
+                      Check again
+                    </Button>
+                  </div>
+                  {status?.engine !== "servers" ? (
+                    <p className="text-[12.5px] text-muted">Save to check your servers.</p>
+                  ) : (
+                    (!status.kokoro.running || !status.whisper.running) && (
+                      <p className="text-[12.5px] text-muted">Start them yourself; the guide has the commands. agent-rs only talks to them on this computer.</p>
+                    )
+                  )}
+                </>
+              )}
+            </div>
           )}
-        </div>
-      </div>
+        </Row>
+        {!builtin && (
+          <>
+            <Row label="Kokoro address">
+              {(ids) => (
+                <input {...ids} className={`${inputClass} !w-[260px]`} value={voice.kokoroUrl} onChange={(e) => set({ kokoroUrl: e.target.value })} placeholder="http://127.0.0.1:8880" />
+              )}
+            </Row>
+            <Row label="Whisper address">
+              {(ids) => (
+                <input {...ids} className={`${inputClass} !w-[260px]`} value={voice.whisperUrl} onChange={(e) => set({ whisperUrl: e.target.value })} placeholder="http://127.0.0.1:8081" />
+              )}
+            </Row>
+          </>
+        )}
+      </Group>
 
-      <div className="grid grid-cols-2 gap-3">
+      <Group title="Reading aloud">
+        <Toggle
+          checked={voice.autoRead}
+          onChange={(autoRead) => set({ autoRead })}
+          label="Read new replies aloud"
+          hint="When a session you're looking at finishes, its last reply is read. Code, tables, links and commit ids are skipped; times and amounts are read."
+        />
+        <Row label="Voice blend" hint="Pick up to one voice of each kind. Their shares set how much each one comes through." wide>
+          {() => (
+            <div className="space-y-2">
+              <div className="space-y-1.5">
+                {VOICE_GROUPS.map((g) => {
+                  const part = partFor(g.prefix);
+                  const choices = offered.filter((id) => id.startsWith(g.prefix));
+                  return (
+                    <div key={g.prefix} className="grid grid-cols-[92px_1fr_140px_28px] items-center gap-3">
+                      <span className="text-[12.5px] text-muted">{g.label}</span>
+                      <select
+                        className={inputClass}
+                        aria-label={`${g.label} voice`}
+                        value={part?.id ?? ""}
+                        onChange={(e) => setPart(g.prefix, e.target.value ? { id: e.target.value, weight: part?.weight ?? 1 } : null)}
+                      >
+                        <option value="">None</option>
+                        {choices.map((id) => (
+                          <option key={id} value={id}>
+                            {voiceName(id)}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="range"
+                        min={1}
+                        max={5}
+                        step={1}
+                        disabled={!part}
+                        aria-label={`${g.label} share`}
+                        value={part?.weight ?? 1}
+                        onChange={(e) => part && setPart(g.prefix, { ...part, weight: +e.target.value })}
+                        className="accent-[var(--c-accent)] disabled:opacity-40"
+                      />
+                      <span className="text-[12px] tabular-nums text-muted">{part ? `×${part.weight}` : ""}</span>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button small onClick={tryIt} disabled={trying || !voice.voices.length}>
+                  <AudioLines className={trying ? "animate-pulse" : ""} />
+                  Try this voice
+                </Button>
+                {!voice.voices.length && <span className="text-[12.5px] text-muted">Pick at least one voice.</span>}
+                {error && needModel(error) ? (
+                  <ModelOffer {...needModel(error)!} onReady={() => void tryIt()} />
+                ) : (
+                  error && <span className="text-[12.5px] text-err">{error}</span>
+                )}
+              </div>
+            </div>
+          )}
+        </Row>
         <Slider label="Speed" value={voice.speed} min={0.5} max={2} step={0.05} show={(v) => `${v.toFixed(2)}×`} onChange={(speed) => set({ speed })} />
         <Slider
           label="Pause after a full stop"
@@ -215,47 +228,45 @@ export function VoiceSection({ voice, onChange }: { voice: VoiceSettings; onChan
           show={(v) => (v ? `${(v / 1000).toFixed(2)} s` : "None")}
           onChange={(pauseMs) => set({ pauseMs })}
         />
-      </div>
+      </Group>
 
-      <Toggle
-        checked={voice.autoRead}
-        onChange={(autoRead) => set({ autoRead })}
-        label="Read new replies aloud"
-        hint="When a session you're looking at finishes, its last reply is read. Code, tables, links and commit ids are skipped; times and amounts are read."
-      />
-
-      <Field label="Language you speak">
-        <input
-          className={`${inputClass} max-w-[140px]`}
-          value={voice.whisperLanguage}
-          onChange={(e) => set({ whisperLanguage: e.target.value })}
-          placeholder="en"
-          title="A language code such as en or af, or auto to detect it"
-        />
-      </Field>
-      <p className="-mt-2 text-[12px] text-muted">
-        en uses the quicker English model. A code like af, or auto, uses the model that knows many languages.
-      </p>
-
-      {(english || status?.turboBuilt) && (
-        <>
-          <Field label={english ? "English speech model" : "Speech model"}>
-            <select className={`${inputClass} max-w-[260px]`} value={size} onChange={(e) => set({ whisperSize: e.target.value })}>
-              {sizes.map((z) => (
-                <option key={z.id} value={z.id}>
-                  {z.label}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <p className="-mt-2 text-[12px] text-muted">
-            {SIZES.find((z) => z.id === size)?.hint} A larger model hears accents and short commands better. Download it in the list above.
-            {size === "turbo" && status?.turboNote ? ` ${status.turboNote}` : ""}
-          </p>
-        </>
-      )}
-      {english && <LearntApps />}
-    </fieldset>
+      <Group title="Typing what you say">
+        <Row label="Language you speak" hint="en uses the quicker English model. A code like af, or auto, uses the model that knows many languages.">
+          {(ids) => (
+            <input
+              {...ids}
+              className={`${inputClass} !w-[90px]`}
+              value={voice.whisperLanguage}
+              onChange={(e) => set({ whisperLanguage: e.target.value })}
+              placeholder="en"
+              title="A language code such as en or af, or auto to detect it"
+            />
+          )}
+        </Row>
+        {(english || status?.turboBuilt) && (
+          <Row
+            label="Speech model"
+            hint={
+              <>
+                {SIZES.find((z) => z.id === size)?.hint} A larger model hears accents and short commands better. Download it in the list above.
+                {size === "turbo" && status?.turboNote ? ` ${status.turboNote}` : ""}
+              </>
+            }
+          >
+            {(ids) => (
+              <select {...ids} className={`${inputClass} !w-[240px]`} value={size} onChange={(e) => set({ whisperSize: e.target.value })}>
+                {sizes.map((z) => (
+                  <option key={z.id} value={z.id}>
+                    {z.label}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Row>
+        )}
+        {english && <LearntApps />}
+      </Group>
+    </>
   );
 }
 
@@ -362,33 +373,5 @@ function Running({ label, ok }: { label: string; ok: boolean | undefined }) {
       {label}
       <span className="text-muted">{ok ? "is running" : ok === false ? "isn't running" : ""}</span>
     </span>
-  );
-}
-
-export function Slider({
-  label,
-  value,
-  min,
-  max,
-  step,
-  show,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  show: (v: number) => string;
-  onChange: (v: number) => void;
-}) {
-  return (
-    <label className="block">
-      <span className="flex justify-between text-[13px]">
-        {label}
-        <span className="text-[12px] tabular-nums text-muted">{show(value)}</span>
-      </span>
-      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(+e.target.value)} className="mt-1 w-full accent-[var(--c-accent)]" />
-    </label>
   );
 }
