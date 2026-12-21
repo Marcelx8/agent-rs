@@ -1,8 +1,8 @@
-import type { KeyboardEvent } from "react";
+import { useState, type KeyboardEvent } from "react";
 import type { ImageSettings, VoiceSettings } from "../api";
 import { DEFAULT_MAX_SIDE, tokensFor } from "../compose";
 import { isMac, isWindows } from "../platform";
-import { Group, inputClass, Row, Segments, Slider, Toggle } from "./ui";
+import { Group, inputClass, Row, Segments, Slider, TextInput, Toggle } from "./ui";
 import { TeachWake, WAKE_PRESETS } from "./Teach";
 
 /** "Ctrl+Alt+V" from a key press, in the form the hotkey wants. */
@@ -20,6 +20,34 @@ function accelerator(e: KeyboardEvent): string | null {
   return [...mods, key].join("+");
 }
 
+/**
+ * The key you hold. It listens only after a click or Enter, for one press:
+ * the new key is saved at once, so a shortcut meant for the app mustn't land here.
+ */
+function KeyBox({ ids, value, disabled, bad, onChange }: { ids: object; value: string; disabled: boolean; bad: boolean; onChange: (key: string) => void }) {
+  const [listening, setListening] = useState(false);
+  return (
+    <button
+      type="button"
+      {...ids}
+      disabled={disabled}
+      className={`${inputClass} !w-[160px] text-[12.5px] text-center disabled:opacity-50 ${listening ? "!border-accent text-muted" : "font-mono"} ${bad ? "!border-err" : ""}`}
+      onClick={() => setListening(true)}
+      onBlur={() => setListening(false)}
+      onKeyDown={(e) => {
+        if (!listening || e.key === "Tab") return;
+        e.preventDefault();
+        e.stopPropagation();
+        const key = e.key === "Escape" ? null : accelerator(e);
+        if (key) onChange(key);
+        if (key || e.key === "Escape") setListening(false);
+      }}
+    >
+      {listening ? "Press the keys" : value}
+    </button>
+  );
+}
+
 /** Push-to-talk voice commands: the key, how strict the listening is, and where answers go. */
 export function CommandsSection({
   voice,
@@ -27,10 +55,10 @@ export function CommandsSection({
   keyError,
 }: {
   voice: VoiceSettings;
-  onChange: (v: VoiceSettings) => void;
+  onChange: (p: Partial<VoiceSettings>) => void;
   keyError: string | null;
 }) {
-  const set = (p: Partial<VoiceSettings>) => onChange({ ...voice, ...p });
+  const set = onChange;
   return (
     <>
       <Group title="Push to talk">
@@ -47,24 +75,12 @@ export function CommandsSection({
             keyError ? (
               <span className="text-err">{keyError}</span>
             ) : (
-              "Click the box, then press the keys together. The key out of the box is Ctrl+Alt+V. If another app already uses a key, agent-rs says so when you save."
+              "Click the box, then press the keys together. The key out of the box is Ctrl+Alt+V. If another app already uses a key, agent-rs says so here."
             )
           }
         >
           {(ids) => (
-            <input
-              {...ids}
-              className={`${inputClass} !w-[160px] font-mono text-[12.5px] text-center ${keyError ? "!border-err" : ""}`}
-              value={voice.hotkey}
-              readOnly
-              disabled={!voice.commands}
-              onKeyDown={(e) => {
-                if (e.key === "Tab") return;
-                e.preventDefault();
-                const a = accelerator(e);
-                if (a) set({ hotkey: a });
-              }}
-            />
+            <KeyBox ids={ids} value={voice.hotkey} disabled={!voice.commands} bad={!!keyError} onChange={(hotkey) => set({ hotkey })} />
           )}
         </Row>
       </Group>
@@ -121,8 +137,8 @@ export function CommandsSection({
 }
 
 /** Companion mode: the floating orb that listens hands-free. */
-export function CompanionSection({ voice, onChange }: { voice: VoiceSettings; onChange: (v: VoiceSettings) => void }) {
-  const set = (p: Partial<VoiceSettings>) => onChange({ ...voice, ...p });
+export function CompanionSection({ voice, onChange }: { voice: VoiceSettings; onChange: (p: Partial<VoiceSettings>) => void }) {
+  const set = onChange;
   const wake = voice.companionListen === "wake";
   return (
     <Group>
@@ -167,7 +183,7 @@ export function CompanionSection({ voice, onChange }: { voice: VoiceSettings; on
                     {w}
                   </button>
                 ))}
-                <input {...ids} className={`${inputClass} !w-[180px]`} value={voice.wakeWord} onChange={(e) => set({ wakeWord: e.target.value })} />
+                <TextInput {...ids} className="!w-[180px]" value={voice.wakeWord} onCommit={(wakeWord) => set({ wakeWord })} />
               </div>
               <TeachWake voice={voice} onChange={onChange} />
             </div>
@@ -179,8 +195,8 @@ export function CompanionSection({ voice, onChange }: { voice: VoiceSettings; on
 }
 
 /** How pasted and captured pictures are made smaller before they're sent. */
-export function PicturesSection({ images, onChange }: { images: ImageSettings; onChange: (i: ImageSettings) => void }) {
-  const set = (p: Partial<ImageSettings>) => onChange({ ...images, ...p });
+export function PicturesSection({ images, onChange }: { images: ImageSettings; onChange: (p: Partial<ImageSettings>) => void }) {
+  const set = onChange;
   const example = tokensFor(2560, 1440);
   const now = tokensFor(images.maxSide, Math.round((images.maxSide * 1440) / 2560));
   return (

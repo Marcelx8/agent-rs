@@ -2,16 +2,17 @@ import { useEffect, useState } from "react";
 import { AudioLines, Check, Download, RefreshCw, Trash2, X, Zap } from "lucide-react";
 import { api, type ModelState, type VoicePart, type VoiceSettings, type VoiceStatus } from "../api";
 import { KNOWN_VOICES, preview, VOICE_GROUPS, voiceName } from "../voice";
+import { flushSettings } from "../state";
 import { busy, cancel, download, mb, needModel, remove, useDownloads } from "../voiceModels";
 import { ModelOffer } from "./ModelOffer";
 import { LearntApps } from "./Teach";
-import { Button, Group, inputClass, Row, Segments, Slider, Toggle } from "./ui";
+import { Button, Group, inputClass, Row, Segments, Slider, TextInput, Toggle } from "./ui";
 
 const SAMPLE = "The build passed. Your release is ready at 9:30, and it cost $4.20 to run.";
 
 /** Kokoro reads replies aloud; Whisper types what you say. Both run on this computer,
  *  inside the app by default, or as servers of your own. */
-export function VoiceSection({ voice, onChange }: { voice: VoiceSettings; onChange: (v: VoiceSettings) => void }) {
+export function VoiceSection({ voice, onChange }: { voice: VoiceSettings; onChange: (p: Partial<VoiceSettings>) => void }) {
   const [status, setStatus] = useState<VoiceStatus | null>(null);
   const [checking, setChecking] = useState(false);
   const [trying, setTrying] = useState(false);
@@ -25,7 +26,8 @@ export function VoiceSection({ voice, onChange }: { voice: VoiceSettings; onChan
       .catch(() => setStatus(null))
       .finally(() => setChecking(false));
   };
-  useEffect(check, []);
+  // The check asks about the saved servers, so save a change to them first.
+  useEffect(() => void flushSettings().then(check), [voice.engine, voice.kokoroUrl, voice.whisperUrl]);
 
   // A download finishing or a model being removed changes what's installed.
   const downloads = useDownloads();
@@ -67,7 +69,7 @@ export function VoiceSection({ voice, onChange }: { voice: VoiceSettings; onChan
       .then(check)
       .catch((e) => setError(String(e)));
   };
-  const set = (p: Partial<VoiceSettings>) => onChange({ ...voice, ...p });
+  const set = onChange;
 
   // One row per accent and voice type, so a blend can mix US and UK, male and female.
   const partFor = (prefix: string) => voice.voices.find((v) => v.id.startsWith(prefix));
@@ -130,7 +132,7 @@ export function VoiceSection({ voice, onChange }: { voice: VoiceSettings; onChan
                     </Button>
                   </div>
                   {status?.engine !== "servers" ? (
-                    <p className="text-[12.5px] text-muted">Save to check your servers.</p>
+                    <p className="text-[12.5px] text-muted">Checking your servers…</p>
                   ) : (
                     (!status.kokoro.running || !status.whisper.running) && (
                       <p className="text-[12.5px] text-muted">Start them yourself; the guide has the commands. agent-rs only talks to them on this computer.</p>
@@ -145,12 +147,12 @@ export function VoiceSection({ voice, onChange }: { voice: VoiceSettings; onChan
           <>
             <Row label="Kokoro address">
               {(ids) => (
-                <input {...ids} className={`${inputClass} !w-[260px]`} value={voice.kokoroUrl} onChange={(e) => set({ kokoroUrl: e.target.value })} placeholder="http://127.0.0.1:8880" />
+                <TextInput {...ids} className="!w-[260px]" value={voice.kokoroUrl} onCommit={(kokoroUrl) => set({ kokoroUrl })} placeholder="http://127.0.0.1:8880" />
               )}
             </Row>
             <Row label="Whisper address">
               {(ids) => (
-                <input {...ids} className={`${inputClass} !w-[260px]`} value={voice.whisperUrl} onChange={(e) => set({ whisperUrl: e.target.value })} placeholder="http://127.0.0.1:8081" />
+                <TextInput {...ids} className="!w-[260px]" value={voice.whisperUrl} onCommit={(whisperUrl) => set({ whisperUrl })} placeholder="http://127.0.0.1:8081" />
               )}
             </Row>
           </>
@@ -233,11 +235,11 @@ export function VoiceSection({ voice, onChange }: { voice: VoiceSettings; onChan
       <Group title="Typing what you say">
         <Row label="Language you speak" hint="en uses the quicker English model. A code like af, or auto, uses the model that knows many languages.">
           {(ids) => (
-            <input
+            <TextInput
               {...ids}
-              className={`${inputClass} !w-[90px]`}
+              className="!w-[90px]"
               value={voice.whisperLanguage}
-              onChange={(e) => set({ whisperLanguage: e.target.value })}
+              onCommit={(whisperLanguage) => set({ whisperLanguage })}
               placeholder="en"
               title="A language code such as en or af, or auto to detect it"
             />

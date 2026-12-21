@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { boot, getState, requestSignIn, selectTask, toggleContext, toggleRail, useApp } from "./state";
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { boot, freshSettings, getState, requestSignIn, retrySettings, selectTask, toggleContext, toggleRail, useApp } from "./state";
 import { Rail } from "./components/Rail";
 import { TaskView } from "./components/TaskView";
 import { NewTask } from "./components/NewTask";
@@ -53,6 +53,23 @@ function useTheme(pref: string | undefined): string {
   return theme;
 }
 
+/** Something that went wrong, in the corner until you close it. */
+function Notice({ children, onRetry, onClose }: { children: ReactNode; onRetry?: () => void; onClose: () => void }) {
+  return (
+    <div role="alert" className="max-w-[420px] rounded-md border border-err/40 bg-panel px-3 py-2 text-[13px] text-err shadow-lg">
+      {children}
+      {onRetry && (
+        <button type="button" className="ml-3 text-text hover:underline" onClick={onRetry}>
+          Try again
+        </button>
+      )}
+      <button type="button" className="ml-3 text-muted hover:text-text" onClick={onClose}>
+        Close
+      </button>
+    </div>
+  );
+}
+
 export default function App() {
   const ready = useApp((s) => s.ready);
   const tasks = useApp((s) => s.tasks);
@@ -95,7 +112,7 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // Settings can hold changes that aren't saved yet: a shortcut mustn't close it.
+      // Settings is in front: a shortcut mustn't act on what's behind it.
       if (!hasMod(e) || dialog === "settings") return;
       if (e.key.toLowerCase() === "t") {
         e.preventDefault();
@@ -170,6 +187,7 @@ export default function App() {
   const task = selected ? tasks[selected] : undefined;
   const contextOpen = useApp((s) => s.contextOpen);
   const preview = useApp((s) => s.preview);
+  const saving = useApp((s) => s.save.status);
 
   if (bootError) return <p className="p-6 text-err">agent-rs couldn't start: {bootError}</p>;
   if (!ready) return null;
@@ -244,7 +262,7 @@ export default function App() {
       <CommandPill onSettings={() => openSettings("commands")} />
       {dialog === "new" && <NewTask onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} />}
       <Suspense fallback={null}>
-        {dialog === "settings" && <SettingsDialog section={section} onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} />}
+        {dialog === "settings" && <SettingsDialog section={section} onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} onMain={openMain} />}
         {dialog === "agents" && (
           <AgentsDialog
             onClose={() => {
@@ -262,14 +280,14 @@ export default function App() {
       </Suspense>
       {/* After the dialogs, so a yes the screen is waiting for is never under one. */}
       <ScreenAsk />
-      {quickError && (
-        <div role="alert" className="fixed bottom-4 right-4 max-w-[420px] rounded-md border border-err/40 bg-panel px-3 py-2 text-[13px] text-err shadow-lg">
-          {quickError}
-          <button type="button" className="ml-3 text-muted hover:text-text" onClick={() => setQuickError(null)}>
-            Close
-          </button>
-        </div>
-      )}
+      <div className="fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2">
+        {quickError && <Notice onClose={() => setQuickError(null)}>{quickError}</Notice>}
+        {saving.phase === "failed" && dialog !== "settings" && (
+          <Notice onClose={freshSettings} onRetry={() => void retrySettings()}>
+            A setting couldn't be saved, so it's back to how it was: {saving.error}
+          </Notice>
+        )}
+      </div>
       {dialog === "shortcuts" && (
         <Dialog title="Keyboard shortcuts" icon={<Keyboard />} onClose={() => setDialog(null)}>
           <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-2.5 items-center">

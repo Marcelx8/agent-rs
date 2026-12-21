@@ -1,4 +1,5 @@
 import { useLayoutEffect, useSyncExternalStore } from "react";
+import { createSaver, type SaveStatus } from "./settingsSaver";
 import {
   api,
   on,
@@ -25,6 +26,10 @@ interface State {
   streaming: Record<string, string>;
   selected: string | null;
   settings: Settings | null;
+  /** How the last change to the settings went. */
+  save: { status: SaveStatus; canUndo: boolean };
+  /** Why the voice command key doesn't work, when another app has it. */
+  keyError: string | null;
   /** Sign-in state per agent, for the default backend. */
   agents: Partial<Record<Agent, AgentStatus>>;
   checkingAgents: boolean;
@@ -86,6 +91,8 @@ let state: State = {
   streaming: {},
   selected: null,
   settings: null,
+  save: { status: { phase: "idle" }, canUndo: false },
+  keyError: null,
   agents: {},
   checkingAgents: false,
   models: {},
@@ -225,11 +232,29 @@ export function setSettings(settings: Settings) {
   set({ settings });
 }
 
-/** Save settings and show them. */
-export async function saveSettings(settings: Settings) {
-  await api.saveSettings(settings);
-  set({ settings });
-}
+const saver = createSaver<Settings>({
+  read: () => state.settings!,
+  show: setSettings,
+  write: api.saveSettings,
+  onStatus: (status, canUndo) => set({ save: { status, canUndo } }),
+  onSaved: (before, now) => {
+    if (!now.voice.commands) set({ keyError: null });
+    // The voice command key may be taken by another app: ask, so it can say so.
+    else if (before.voice.hotkey !== now.voice.hotkey || !before.voice.commands || state.keyError)
+      api.setVoiceHotkey().then(
+        () => set({ keyError: null }),
+        (e) => set({ keyError: String(e) }),
+      );
+  },
+});
+
+/** Change some settings: they show at once and are saved a moment later. */
+export const changeSettings = saver.change;
+/** Save what is waiting now. False when it couldn't be saved. */
+export const flushSettings = saver.flush;
+export const undoSettings = saver.undo;
+export const retrySettings = saver.retry;
+export const freshSettings = saver.fresh;
 
 const backendKey = (b: Backend) => (b.kind === "wsl" ? `wsl:${b.distro ?? ""}` : "native");
 

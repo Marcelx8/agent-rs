@@ -24,7 +24,7 @@ import {
 import { api, type Ask, type LogEntry, type Task } from "../api";
 import { AGENT_INFO } from "../agents";
 import { money, took, toolSummary, toolTitle } from "../format";
-import { BOOTED_AT, refreshConnections, requestSignIn, saveSettings, selectTask, showPreview, timed, useApp, useNow, useRenderTimer } from "../state";
+import { BOOTED_AT, refreshConnections, requestSignIn, changeSettings, selectTask, showPreview, timed, useApp, useNow, useRenderTimer } from "../state";
 import { canPreview, isRich, parseReply, REACTIONS, scVar } from "../session";
 import { serviceFor, ServiceIcon } from "../services";
 import { AskCard } from "./AskCard";
@@ -531,7 +531,7 @@ function KeepChip({ text }: { text: string }) {
           <Button
             small
             tone="quiet"
-            onClick={() => void saveSettings({ ...settings, learned: [...(settings.learned ?? []), { text, at: Date.now() }] })}
+            onClick={() => changeSettings({ learned: [...(settings.learned ?? []), { text, at: Date.now() }] })}
           >
             Keep
           </Button>

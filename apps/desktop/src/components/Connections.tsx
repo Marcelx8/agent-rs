@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Cpu, Globe, Network, RefreshCw, Wifi, WifiOff } from "lucide-react";
-import { CLI_AGENTS, api } from "../api";
+import { CLI_AGENTS } from "../api";
 import { AGENT_INFO, statusLine } from "../agents";
-import { refreshAgents, refreshConnections, setSettings, useApp } from "../state";
+import { refreshAgents, refreshConnections, changeSettings, useApp } from "../state";
 import { ago } from "../format";
 import { AgentMark } from "./AgentMark";
 import { Button, IconButton } from "./ui";
@@ -90,12 +90,7 @@ function ConnectionsPanel({ health, onAgents, onSettings }: { health: Health; on
   const checkingAgents = useApp((s) => s.checkingAgents);
   const claudeOut = agents.claude && agents.claude.state !== "signed_in";
 
-  const useLocalOnly = async () => {
-    if (!settings) return;
-    const next = { ...settings, localOnly: true };
-    await api.saveSettings(next);
-    setSettings(next);
-  };
+  const useLocalOnly = () => changeSettings({ localOnly: true });
 
   return (
     <div

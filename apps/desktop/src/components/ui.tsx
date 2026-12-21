@@ -1,4 +1,13 @@
-import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type InputHTMLAttributes,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
 import { X } from "lucide-react";
 
 type Tone = "plain" | "primary" | "quiet" | "danger" | "wait";
@@ -57,6 +66,37 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
 
 export const inputClass =
   "w-full h-8 rounded-md border border-line bg-base px-2.5 text-text placeholder:text-muted outline-none focus:border-accent focus-visible:ring-2 focus-visible:ring-accent/35 disabled:opacity-45";
+
+/**
+ * A text box whose words count once you're done with them: on Enter, when
+ * the keyboard leaves it, or when it goes away. Not on every letter.
+ */
+export function TextInput({
+  value,
+  onCommit,
+  className = "",
+  ...rest
+}: Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange"> & { value: string; onCommit: (v: string) => void }) {
+  const [draft, setDraft] = useState(value);
+  const last = useRef({ draft, value, onCommit });
+  last.current = { draft, value, onCommit };
+  useEffect(() => setDraft(value), [value]);
+  const commit = () => {
+    const l = last.current;
+    if (l.draft !== l.value) l.onCommit(l.draft);
+  };
+  useEffect(() => commit, []);
+  return (
+    <input
+      {...rest}
+      className={`${inputClass} ${className}`}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === "Enter" && commit()}
+    />
+  );
+}
 
 const FOCUSABLE = "button, input, select, textarea, a[href], summary, [tabindex]";
 

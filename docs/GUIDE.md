@@ -283,7 +283,7 @@ whisper-server -m models/ggml-base.en.bin --host 127.0.0.1 --port 8081
 ### Reading replies aloud (Kokoro)
 
 - Under each reply, next to the reactions, is a speaker. **Read aloud** starts it; while it reads you get **Pause** (and **Carry on**), **Replay from the start**, **Stop**, and which sentence it's on.
-- **Voice blend** in **Settings > Voice** has a row each for US female, US male, UK female and UK male. Pick a voice in any of them and set its share; Kokoro blends them into one voice. Built in, there are 28 English voices to pick from. **Try this voice** plays a line with the settings before you save.
+- **Voice blend** in **Settings > Voice** has a row each for US female, US male, UK female and UK male. Pick a voice in any of them and set its share; Kokoro blends them into one voice. Built in, there are 28 English voices to pick from. **Try this voice** plays a line with the settings as they are now.
 - **Speed** runs from 0.5× to 2×. **Pause after a full stop** adds silence after each sentence that ends with a full stop, question mark or exclamation mark. Headings and list items get a short gap.
 - **Read new replies aloud** (off by default) reads the last reply of a turn when it finishes in the session you're looking at.
 - What's skipped: code blocks, inline code, tables, diagrams, charts, links, emoji and commit ids such as `5d0ff89`. Paths read as their file name. What's kept: times such as 14:30 or 3pm and amounts such as $5.20 or R1,200 (read as "1,200 rand"), even inside code marks.
@@ -364,8 +364,8 @@ agent-rs can read a window as a short list of its buttons, fields, checkboxes, t
 
 Hold a key, say something, let go. It works from any app, not just agent-rs.
 
-- The key is **Ctrl+Alt+V** unless you change it in **Settings > Voice commands** (click the box and press the keys together). The first time, agent-rs downloads the 1 MB speech detector.
-- If another app already holds the key (the Claude desktop app holds Ctrl+Alt+Space, the first default), agent-rs says so at start-up and when you save, with a button to pick another. Copies that still had Ctrl+Alt+Space move to Ctrl+Alt+V on their own; a key you picked yourself stays.
+- The key is **Ctrl+Alt+V** unless you change it in **Settings > Voice commands** (click the box, then press the keys together; Esc keeps the old key). The first time, agent-rs downloads the 1 MB speech detector.
+- If another app already holds the key (the Claude desktop app holds Ctrl+Alt+Space, the first default), agent-rs says so at start-up, with a button to pick another, and under the key in Settings as soon as you pick it. Copies that still had Ctrl+Alt+Space move to Ctrl+Alt+V on their own; a key you picked yourself stays.
 - While you hold it, a bar at the top shows what it hears. The bars turn green only when it's sure it's hearing speech.
 - Pressing the key always stops anything being read aloud, so you can talk over a reply.
 
@@ -548,7 +548,7 @@ Or, in Terminal: `xattr -dr com.apple.quarantine /Applications/agent-rs.app`. Yo
 
 ## Settings
 
-Open it with **Ctrl+,** or the sliders button at the bottom of the session list. The sections are on the left, and it opens on the one you used last. Nothing changes until you press **Save**; closing with unsaved changes asks first.
+Open it with **Ctrl+,** or the sliders button at the bottom of the session list. The sections are on the left, and it opens on the one you used last. Every change is saved as you make it: a switch or a choice at once, a text field when you press Enter or leave it. The bottom of the window says **Saved**, and **Undo last change** takes changes back one at a time until you close Settings. If a change can't be saved, it goes back to how it was and says why, with **Try again**. The **Agents** window still has its own **Save changes**.
 
 **Find a setting** (**Ctrl+F**) searches every section by name and by everyday words, like "mic", "wake" or "dark". Press Enter to go to the first match.
 

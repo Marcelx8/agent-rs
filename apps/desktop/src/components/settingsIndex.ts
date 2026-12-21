@@ -79,6 +79,9 @@ export const SETTINGS: { section: SectionId; label: string; words?: string }[] =
   { section: "about", label: "Tasks and logs", words: "data folder files path" },
 ];
 
+/** The companion is not in the Mac app. */
+export const hiddenSections = (mac: boolean): SectionId[] => (mac ? ["companion"] : []);
+
 /** Settings that hold every word typed, the ones with it in their name first. */
 export function findSettings(query: string, hidden: SectionId[] = []) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);

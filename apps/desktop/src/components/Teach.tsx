@@ -41,7 +41,7 @@ function Level({ level }: { level: number }) {
  * Say the wake words a few times; what Whisper types for them in your
  * voice ("Take load" for "Hey Claude") is kept and wakes it from then on.
  */
-export function TeachWake({ voice, onChange }: { voice: VoiceSettings; onChange: (v: VoiceSettings) => void }) {
+export function TeachWake({ voice, onChange }: { voice: VoiceSettings; onChange: (p: Partial<VoiceSettings>) => void }) {
   const companionOn = useCompanionOn();
   const wake = voice.wakeWord.trim() || "Hey Claude";
   const mine = voice.wakeHeardFor.trim().toLowerCase() === wake.toLowerCase();
@@ -81,7 +81,7 @@ export function TeachWake({ voice, onChange }: { voice: VoiceSettings; onChange:
       }
       const next = [...keep].slice(-MAX_TAUGHT);
       const added = next.length - taught.length;
-      if (got.length) onChange({ ...voice, wakeHeard: next, wakeHeardFor: wake });
+      if (got.length) onChange({ wakeHeard: next, wakeHeardFor: wake });
       const parts = [];
       if (added > 0) parts.push(`Learnt ${added} new way${added === 1 ? "" : "s"} it hears "${wake}".`);
       if (fine) parts.push(`${fine} of ${got.length} already worked.`);
@@ -90,7 +90,7 @@ export function TeachWake({ voice, onChange }: { voice: VoiceSettings; onChange:
       if (parts.length) setNote(parts.join(" "));
     });
 
-  const drop = (t: string) => onChange({ ...voice, wakeHeard: taught.filter((x) => x !== t), wakeHeardFor: wake });
+  const drop = (t: string) => onChange({ wakeHeard: taught.filter((x) => x !== t), wakeHeardFor: wake });
 
   return (
     <div className="space-y-2">

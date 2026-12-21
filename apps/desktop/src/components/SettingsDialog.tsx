@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AudioLines,
+  Check,
   Cpu,
   Image,
   Info,
@@ -16,17 +17,17 @@ import {
   Sun,
   ScanEye,
   TriangleAlert,
+  Undo2,
   X,
 } from "lucide-react";
 import { AGENTS, api, type Learned, type Settings } from "../api";
 import { AGENT_INFO } from "../agents";
 import { LEVELS } from "../format";
-import { setSettings, useApp } from "../state";
-import { selectTask } from "../state";
-import { Button, Dialog, Group, IconButton, inputClass, Row, Segments, Toggle } from "./ui";
+import { changeSettings, flushSettings, freshSettings, getState, retrySettings, undoSettings, useApp } from "../state";
+import { Button, Dialog, Group, IconButton, inputClass, Row, Segments, TextInput, Toggle } from "./ui";
 import { VoiceSection } from "./VoiceSettings";
 import { CommandsSection, CompanionSection, PicturesSection } from "./CommandSettings";
-import { findSettings, SECTIONS, type SectionId } from "./settingsIndex";
+import { findSettings, hiddenSections, SECTIONS, type SectionId } from "./settingsIndex";
 import { hasMod, isMac, shortcut } from "../platform";
 
 const STYLES = [
@@ -56,38 +57,47 @@ const ICONS: Record<SectionId, ReactNode> = {
   about: <Info />,
 };
 
-// The companion is not in the Mac app.
-const HIDDEN: SectionId[] = isMac ? ["companion"] : [];
+const HIDDEN = hiddenSections(isMac);
 
 /** The section you were on last, so Settings opens there again. */
 let lastSection: SectionId = "general";
 
-export function SettingsDialog({ section, onClose, onAgents }: { section?: SectionId; onClose: () => void; onAgents: () => void }) {
-  const current = useApp((s) => s.settings);
-  // What is saved now, to tell whether anything was changed here.
-  const [saved, setSaved] = useState<Settings | null>(current);
-  const [s, setS] = useState<Settings | null>(current);
+/** `find` opens the section and goes to that setting. */
+export function SettingsDialog({
+  section,
+  find,
+  onClose,
+  onAgents,
+  onMain,
+}: {
+  section?: SectionId;
+  find?: { label: string };
+  onClose: () => void;
+  onAgents: () => void;
+  onMain: () => void;
+}) {
+  const s = useApp((x) => x.settings);
+  const save = useApp((x) => x.save);
+  const keyError = useApp((x) => x.keyError);
   const [at, setAt] = useState<SectionId>(section ?? lastSection);
   const [query, setQuery] = useState("");
   const [target, setTarget] = useState<{ label: string } | null>(null);
   const [wsl, setWsl] = useState(false);
   const [info, setInfo] = useState<{ build: string; dataDir: string } | null>(null);
-  const [keyError, setKeyError] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [leaving, setLeaving] = useState<"close" | "agents" | null>(null);
   const search = useRef<HTMLInputElement>(null);
   const page = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    freshSettings();
     api.wslAvailable().then(setWsl).catch(() => {});
     api.appInfo().then(setInfo).catch(() => {});
-    const find = (e: KeyboardEvent) => {
-      if (!hasMod(e) || e.key.toLowerCase() !== "f") return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || !hasMod(e) || e.key.toLowerCase() !== "f") return;
       e.preventDefault();
       search.current?.select();
     };
-    window.addEventListener("keydown", find);
-    return () => window.removeEventListener("keydown", find);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
 
   const open = (id: SectionId) => {
@@ -96,6 +106,23 @@ export function SettingsDialog({ section, onClose, onAgents }: { section?: Secti
     setQuery("");
     page.current?.scrollTo(0, 0);
   };
+
+  // Opened, or sent here again, for one section or setting.
+  useEffect(() => {
+    if (section) open(section);
+    setTarget(find ?? null);
+  }, [section, find]);
+
+  // The main session follows "Run everything locally": once you're done here, reopen it on the right agent.
+  const main = useRef(onMain);
+  main.current = onMain;
+  useEffect(() => {
+    const was = getState().settings?.localOnly;
+    return () =>
+      void flushSettings().then(() => {
+        if (getState().settings?.localOnly !== was) main.current();
+      });
+  }, []);
 
   // Picked from the search: bring that setting into view and put the keyboard on it.
   useEffect(() => {
@@ -112,49 +139,23 @@ export function SettingsDialog({ section, onClose, onAgents }: { section?: Secti
     };
   }, [target]);
 
-  const dirty = useMemo(() => JSON.stringify(s) !== JSON.stringify(saved), [s, saved]);
   const results = useMemo(() => findSettings(query, HIDDEN), [query]);
   if (!s) return null;
-  const set = (p: Partial<Settings>) => setS({ ...s, ...p });
+  const set = (p: Partial<Settings>) => void changeSettings(p, at);
+  // From the newest settings: teaching the wake words takes a while, and others can change meanwhile.
+  const voice = (p: Partial<Settings["voice"]>) => set({ voice: { ...getState().settings!.voice, ...p } });
+  const images = (p: Partial<Settings["images"]>) => set({ images: { ...getState().settings!.images, ...p } });
 
-  const leave = (to: "close" | "agents") => {
-    // A second Esc goes back to the settings, so it can't throw changes away.
-    if (leaving) setLeaving(null);
-    else if (dirty) setLeaving(to);
-    else if (to === "agents") onAgents();
-    else onClose();
+  /** Go once everything is saved. If something couldn't be, stay and say so. */
+  const leave = async (go: () => void) => {
+    // A text box counts when the keyboard leaves it.
+    (document.activeElement as HTMLElement | null)?.blur();
+    if (await flushSettings()) go();
   };
 
-  const save = async () => {
-    const switched = current && current.localOnly !== s.localOnly;
-    setSaveError(null);
-    try {
-      await api.saveSettings(s);
-    } catch (e) {
-      setSaveError(`Couldn't save: ${e}`);
-      return;
-    }
-    setSettings(s);
-    setSaved(s);
-    // The voice command key may be taken by another app: say so and stay open.
-    if (s.voice.commands && (current?.voice.hotkey !== s.voice.hotkey || !current?.voice.commands || keyError)) {
-      const err = await api.setVoiceHotkey().then(
-        () => null,
-        (e) => String(e),
-      );
-      setKeyError(err);
-      if (err) {
-        open("commands");
-        setTarget({ label: "Key to hold" });
-        return;
-      }
-    }
-    onClose();
-    // The main session follows "Run everything locally", so reopen it on the right agent.
-    if (switched) {
-      const main = await api.openMainSession().catch(() => null);
-      if (main) await selectTask(main.id);
-    }
+  const undo = async () => {
+    const back = await undoSettings();
+    if (back) open(back as SectionId);
   };
 
   const jump = (r: { section: SectionId; label: string }) => {
@@ -163,40 +164,41 @@ export function SettingsDialog({ section, onClose, onAgents }: { section?: Secti
   };
 
   const here = SECTIONS.find((x) => x.id === at)!;
-  const voice = (v: Settings["voice"]) => set({ voice: v });
 
   return (
     <Dialog
       panes
       title="Settings"
       icon={<Settings2 />}
-      onClose={() => leave("close")}
+      onClose={() => void leave(onClose)}
       footer={
-        leaving ? (
-          <>
-            <p role="alert" className="flex-1 text-[13px]">
-              Discard your changes?
-            </p>
-            <Button key="keep" autoFocus onClick={() => setLeaving(null)}>
-              Keep editing
-            </Button>
-            <Button tone="danger" onClick={leaving === "agents" ? onAgents : onClose}>
-              Discard
-            </Button>
-          </>
-        ) : (
-          <>
-            <p role="status" className={`flex-1 min-w-0 text-[12.5px] ${saveError ? "text-err" : "text-muted"}`}>
-              {saveError ?? (dirty ? "You have unsaved changes." : "")}
-            </p>
-            <Button tone="quiet" onClick={onClose}>
-              Cancel
-            </Button>
-            <Button tone="primary" onClick={() => void save()}>
-              Save
-            </Button>
-          </>
-        )
+        <>
+          <p role="status" className={`flex-1 min-w-0 flex items-center gap-1.5 text-[12.5px] ${save.status.phase === "failed" ? "text-err" : "text-muted"}`}>
+            {save.status.phase === "failed" ? (
+              `Couldn't save, so it's back to how it was: ${save.status.error}`
+            ) : save.status.phase === "saved" ? (
+              <>
+                <Check className="size-3.5 text-run" />
+                Saved
+              </>
+            ) : (
+              "Changes save as you make them."
+            )}
+          </p>
+          {save.status.phase === "failed" ? (
+            <Button onClick={() => void retrySettings()}>Try again</Button>
+          ) : (
+            save.canUndo && (
+              <Button tone="quiet" onClick={() => void undo()}>
+                <Undo2 />
+                Undo last change
+              </Button>
+            )
+          )}
+          <Button tone="primary" onClick={() => void leave(onClose)}>
+            Done
+          </Button>
+        </>
       }
     >
       <div className="h-full flex">
@@ -354,7 +356,7 @@ export function SettingsDialog({ section, onClose, onAgents }: { section?: Secti
                   )}
                   <Row label="Agents and sign-in" hint="Sign-in, default models and where each agent is installed live in Agents.">
                     {(ids) => (
-                      <Button {...ids} small onClick={() => leave("agents")}>
+                      <Button {...ids} small onClick={() => void leave(onAgents)}>
                         Open Agents
                       </Button>
                     )}
@@ -366,7 +368,7 @@ export function SettingsDialog({ section, onClose, onAgents }: { section?: Secti
                 <Group>
                   <Row label="llama-server address" hint="Start llama-server yourself; agent-rs only talks to it.">
                     {(ids) => (
-                      <input {...ids} className={`${inputClass} !w-[240px]`} value={s.localUrl} onChange={(e) => set({ localUrl: e.target.value })} placeholder="http://127.0.0.1:8080" />
+                      <TextInput {...ids} className="!w-[240px]" value={s.localUrl} onCommit={(localUrl) => set({ localUrl })} placeholder="http://127.0.0.1:8080" />
                     )}
                   </Row>
                   <Toggle
@@ -381,7 +383,7 @@ export function SettingsDialog({ section, onClose, onAgents }: { section?: Secti
               {at === "voice" && <VoiceSection voice={s.voice} onChange={voice} />}
               {at === "commands" && <CommandsSection voice={s.voice} onChange={voice} keyError={keyError} />}
               {at === "companion" && <CompanionSection voice={s.voice} onChange={voice} />}
-              {at === "pictures" && <PicturesSection images={s.images} onChange={(images) => set({ images })} />}
+              {at === "pictures" && <PicturesSection images={s.images} onChange={images} />}
               {at === "screen" && <ScreenSection s={s} set={set} />}
 
               {at === "about" && (
@@ -464,11 +466,11 @@ function Kept({ learned, onChange }: { learned: Learned[]; onChange: (l: Learned
           const old = now - l.at > MONTH;
           return (
             <li key={i} className="flex items-center gap-2">
-              <input
-                className={`${inputClass} flex-1`}
+              <TextInput
+                className="flex-1"
                 value={l.text}
                 aria-label="Preference"
-                onChange={(e) => onChange(learned.map((x, j) => (j === i ? { ...x, text: e.target.value } : x)))}
+                onCommit={(text) => onChange(learned.map((x, j) => (j === i ? { ...x, text } : x)))}
               />
               {old && (
                 <Button small tone="quiet" title="Mark it as still true" onClick={() => onChange(learned.map((x, j) => (j === i ? { ...x, at: Date.now() } : x)))}>
