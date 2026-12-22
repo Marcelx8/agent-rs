@@ -1091,15 +1091,23 @@ pub fn left_to_type(why: &str, rest: &[char], done: usize) -> String {
 /// Whether typed text shows in the field: it's there now, and the field
 /// isn't as it was. Line endings, hard spaces and curly quotes don't count.
 pub fn typed_landed(before: &str, after: &str, text: &str) -> bool {
-    let norm = |s: &str| {
-        s.replace("\r\n", "\n")
-            .replace('\r', "\n")
-            .replace(['\u{a0}'], " ")
-            .replace(['\u{2018}', '\u{2019}'], "'")
-            .replace(['\u{201c}', '\u{201d}'], "\"")
-    };
-    let (before, after) = (norm(before), norm(after));
-    after != before && after.contains(&norm(text))
+    let (before, after) = (plain(before), plain(after));
+    after != before && after.contains(&plain(text))
+}
+
+/// Whether a field holds just the text it was set to.
+pub fn set_holds(now: &str, text: &str) -> bool {
+    plain(now).trim() == plain(text).trim()
+}
+
+/// Text without the differences apps make on their own: line endings, hard
+/// spaces and curly quotes.
+fn plain(s: &str) -> String {
+    s.replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace(['\u{a0}'], " ")
+        .replace(['\u{2018}', '\u{2019}'], "'")
+        .replace(['\u{201c}', '\u{201d}'], "\"")
 }
 
 /// What an action will do, in words, e.g. `press button "Send"`. `input` is
@@ -1604,10 +1612,21 @@ fn chain(act: &Act, who: Who) -> Result<ActResult, String> {
         let mut st = if i == 0 {
             first.clone()
         } else if st.named.is_some() {
-            match imp::resolve(st.clone()) {
+            // The last step may still be loading what this one needs.
+            let (found, look) = match imp::resolve_soon(st.clone()) {
+                Ok(r) => r,
+                Err(e) => (Err(e), None),
+            };
+            if let (Some(r), Some(l)) = (last.as_mut(), look) {
+                r.look = Some(l);
+            }
+            match found {
                 Ok(s) => s,
                 Err(e) => {
-                    stop = Some(format!("Step {n}: {e}"));
+                    stop = Some(match stopped() {
+                        true => stopped_said(),
+                        false => format!("Step {n}: {e}"),
+                    });
                     break;
                 }
             }
@@ -2213,6 +2232,10 @@ mod imp {
         Err("Screen actions work on Windows only.".into())
     }
 
+    pub fn resolve_soon(_: Step) -> Result<(Result<Step, String>, Option<Look>), String> {
+        Err("Screen actions work on Windows only.".into())
+    }
+
     pub struct HandsOff;
 
     impl HandsOff {
@@ -2276,6 +2299,12 @@ mod imp {
     const BUDGET: Duration = Duration::from_millis(1500);
     const MAX_DEPTH: u32 = 30;
     const WAIT: Duration = Duration::from_secs(6);
+    /// How long a chain waits for a step's control to appear.
+    const APPEAR_WAIT: Duration = Duration::from_secs(3);
+    /// How long a control gets to glide into view.
+    const GLIDE_WAIT: Duration = Duration::from_millis(1500);
+    /// How the reason starts when a named control isn't there.
+    const MISSING: &str = "there's no";
     /// How long to wait for a browser's page to show up in the tree, and how
     /// often to look again meanwhile.
     const PAGE_WAIT: Duration = Duration::from_millis(1000);
@@ -2318,6 +2347,7 @@ mod imp {
         Prepare(Step),
         Perform(Step),
         Resolve(Step),
+        ResolveSoon(Step),
     }
 
     enum Out {
@@ -2325,6 +2355,7 @@ mod imp {
         Planned(Result<Planned, ActResult>),
         Done(ActResult),
         Resolved(Step),
+        Soon(Result<Step, String>, Option<Box<Look>>),
     }
 
     type Reply = Sender<Result<Out, String>>;
@@ -2369,6 +2400,15 @@ mod imp {
     pub fn resolve(step: Step) -> Result<Step, String> {
         match run(Job::Resolve(step), WAIT)? {
             Out::Resolved(s) => Ok(s),
+            _ => Err("The screen reader answered out of turn.".into()),
+        }
+    }
+
+    /// The same, waiting for the control to appear. With the newer look, when
+    /// it took one.
+    pub fn resolve_soon(step: Step) -> Result<(Result<Step, String>, Option<Look>), String> {
+        match run(Job::ResolveSoon(step), WAIT)? {
+            Out::Soon(s, l) => Ok((s, l.map(|l| *l))),
             _ => Err("The screen reader answered out of turn.".into()),
         }
     }
@@ -2649,6 +2689,10 @@ mod imp {
                             Job::Prepare(s) => actor.prepare(&s).map(Out::Planned),
                             Job::Perform(s) => actor.perform(&s).map(Out::Done),
                             Job::Resolve(s) => actor.resolve(s).map(Out::Resolved),
+                            Job::ResolveSoon(s) => {
+                                let (s, l) = actor.resolve_soon(s);
+                                Ok(Out::Soon(s, l.map(Box::new)))
+                            }
                         }))
                         .unwrap_or_else(|_| Err("Reading the window failed.".into()));
                     let _ = reply.send(out);
@@ -3026,6 +3070,26 @@ mod imp {
         }
 
         /// Find a named control in the latest look.
+        fn resolve_soon(&mut self, step: Step) -> (Result<Step, String>, Option<Look>) {
+            let since = Instant::now();
+            let mut newer = None;
+            loop {
+                let found = self.resolve(step.clone());
+                let missing = found.as_ref().is_err_and(|e| e.starts_with(MISSING));
+                if !missing || since.elapsed() > APPEAR_WAIT || self.halted().is_some() {
+                    return (found, newer);
+                }
+                std::thread::sleep(Duration::from_millis(150));
+                match self.look(Target {
+                    window: Some(self.last_window),
+                    within: None,
+                }) {
+                    Ok(l) => newer = Some(l),
+                    Err(e) => return (Err(e), newer),
+                }
+            }
+        }
+
         fn resolve(&self, mut step: Step) -> Result<Step, String> {
             let Some(n) = step.named.clone() else {
                 return Ok(step);
@@ -3049,7 +3113,7 @@ mod imp {
                         .collect();
                     match off.len() {
                         1 => Pick::Off(off[0] as u32 + 1),
-                        0 => return Err(format!("there's no {what} in {} now.", self.place())),
+                        0 => return Err(format!("{MISSING} {what} in {} now.", self.place())),
                         k => {
                             return Err(format!(
                                 "{k} controls out of view match {what}; it isn't clear which."
@@ -3214,6 +3278,7 @@ mod imp {
                 (Some(el), Verb::Type, Some(t)) if !t.contains(['\n', '\t']) => {
                     Some((el, t, field_text(el).unwrap_or_default()))
                 }
+                (Some(el), Verb::Set, Some(t)) => Some((el, t, String::new())),
                 _ => None,
             };
             let done = match (&aim.el, step.verb) {
@@ -3242,8 +3307,16 @@ mod imp {
             let mut said = format!("Done: {what}.");
             let mut landed_ok = true;
             if let Some((el, text, before)) = check {
-                match landed(el, &before, text, || false) {
+                let landed = match step.verb {
+                    Verb::Set => set_landed(el, text),
+                    _ => landed(el, &before, text, || false),
+                };
+                match landed {
                     Landed::Yes => {}
+                    Landed::No if step.verb == Verb::Set => {
+                        landed_ok = false;
+                        said = format!("Not done right: {what} was asked for, but the field doesn't hold that text now. Don't press Enter or send it. Check the field below; if it's still empty, use type instead.");
+                    }
                     Landed::No => {
                         landed_ok = false;
                         said = format!("Not done right: the keys for {what} were sent, but the field doesn't hold that text now. Don't press Enter or send it. Check the field below; set replaces its whole text.");
@@ -3313,10 +3386,15 @@ mod imp {
         /// Bring the window to the front and put the cursor in the control,
         /// then check where keys would land.
         fn ready_for_keys(&self, aim: &Aim) -> Result<(), String> {
-            let h = HWND(self.last_window as isize as *mut _);
             unsafe {
-                if !self.in_front() {
-                    let _ = SetForegroundWindow(h);
+                if let Some(web) = self.last_web {
+                    // A page in its own window (WhatsApp) only gets keys once
+                    // that window is asked to the front itself, even when
+                    // Windows says it's there already.
+                    let _ = SetForegroundWindow(HWND(web as isize as *mut _));
+                    std::thread::sleep(Duration::from_millis(250));
+                } else if !self.in_front() {
+                    let _ = SetForegroundWindow(HWND(self.last_window as isize as *mut _));
                     std::thread::sleep(Duration::from_millis(100));
                 }
                 if !self.in_front() {
@@ -3531,6 +3609,25 @@ mod imp {
                 })
         }
 
+        /// Wait for a control to come into view and stop moving: Settings
+        /// glides there in about half a second.
+        fn comes_to_rest(&self, el: &IUIAutomationElement) -> bool {
+            let since = Instant::now();
+            let mut was = None;
+            while since.elapsed() < GLIDE_WAIT && self.halted().is_none() {
+                let at = unsafe { el.CurrentBoundingRectangle() }
+                    .ok()
+                    .filter(|_| in_view(el))
+                    .map(|r| (r.left, r.top));
+                if at.is_some() && at == was {
+                    return true;
+                }
+                was = at;
+                std::thread::sleep(Duration::from_millis(60));
+            }
+            in_view(el)
+        }
+
         fn scroll(&self, step: &Step, el: Option<&IUIAutomationElement>) -> Result<(), String> {
             unsafe {
                 match (step.pick, el) {
@@ -3538,11 +3635,8 @@ mod imp {
                         if let Ok(p) = el.GetCurrentPatternAs::<IUIAutomationScrollItemPattern>(
                             UIA_ScrollItemPatternId,
                         ) {
-                            if p.ScrollIntoView().is_ok() {
-                                std::thread::sleep(Duration::from_millis(120));
-                                if !el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(true) {
-                                    return Ok(());
-                                }
+                            if p.ScrollIntoView().is_ok() && self.comes_to_rest(el) {
+                                return Ok(());
                             }
                         }
                         // Page the area around it toward it until it shows.
@@ -3551,24 +3645,31 @@ mod imp {
                         )?;
                         let r = el.CurrentBoundingRectangle().unwrap_or_default();
                         let a = area.CurrentBoundingRectangle().unwrap_or_default();
-                        let amount = if r.bottom <= a.top {
-                            ScrollAmount_LargeDecrement
-                        } else {
-                            ScrollAmount_LargeIncrement
+                        let (down, up) = (ScrollAmount_LargeIncrement, ScrollAmount_LargeDecrement);
+                        // Out of view, some apps give no place at all: then
+                        // it's looked for downwards first.
+                        let placed = r.right > r.left && r.bottom > r.top;
+                        let ways = match placed {
+                            true if r.bottom <= a.top => vec![up],
+                            true => vec![down],
+                            false => vec![down, up],
                         };
-                        for _ in 0..MAX_SCROLLS {
-                            if let Some(why) = self.halted() {
-                                return Err(format!("it stopped: {why}"));
-                            }
-                            let before = p.CurrentVerticalScrollPercent().unwrap_or(-1.0);
-                            p.Scroll(ScrollAmount_NoAmount, amount)
-                                .map_err(|e| e.message().to_string())?;
-                            std::thread::sleep(Duration::from_millis(80));
-                            if !el.CurrentIsOffscreen().map(|b| b.as_bool()).unwrap_or(true) {
-                                return Ok(());
-                            }
-                            if p.CurrentVerticalScrollPercent().unwrap_or(-1.0) == before {
-                                break;
+                        for way in ways {
+                            for _ in 0..MAX_SCROLLS {
+                                if let Some(why) = self.halted() {
+                                    return Err(format!("it stopped: {why}"));
+                                }
+                                let before = p.CurrentVerticalScrollPercent().unwrap_or(-1.0);
+                                p.Scroll(ScrollAmount_NoAmount, way)
+                                    .map_err(|e| e.message().to_string())?;
+                                std::thread::sleep(Duration::from_millis(80));
+                                if in_view(el) {
+                                    self.comes_to_rest(el);
+                                    return Ok(());
+                                }
+                                if p.CurrentVerticalScrollPercent().unwrap_or(-1.0) == before {
+                                    break;
+                                }
                             }
                         }
                         Err("It didn't come into view.".into())
@@ -4270,6 +4371,32 @@ mod imp {
         }
     }
 
+    fn in_view(el: &IUIAutomationElement) -> bool {
+        !unsafe { el.CurrentIsOffscreen() }
+            .map(|b| b.as_bool())
+            .unwrap_or(true)
+    }
+
+    /// Wait for a field to hold the text it was set to. Some fields take it
+    /// without a complaint and drop it.
+    fn set_landed(el: &IUIAutomationElement, text: &str) -> Landed {
+        let since = Instant::now();
+        loop {
+            let now = field_text(el);
+            if set_holds(now.as_deref().unwrap_or(""), text) {
+                return Landed::Yes;
+            }
+            if since.elapsed() > LAND_WAIT {
+                return if now.is_some() {
+                    Landed::No
+                } else {
+                    Landed::Unread
+                };
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    }
+
     /// What a field holds now, if it can be read.
     fn field_text(el: &IUIAutomationElement) -> Option<String> {
         unsafe {
@@ -4871,6 +4998,53 @@ mod tests {
         assert!(look.controls.len() > 10 && fields > 0);
     }
 
+    /// Opens System, then About, in a real Settings window on its Home page:
+    /// `cargo test -p agent-desktop settings_opens -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn settings_opens_about_in_one_chain() {
+        let l = look(Target {
+            window: Some(find_window("Settings").unwrap()),
+            within: None,
+        })
+        .unwrap();
+        let system = l
+            .controls
+            .iter()
+            .find(|c| c.role == "list item" && c.name == "System")
+            .unwrap();
+        imp::arm();
+        let first = parse_step(&tests::act(
+            "select",
+            Some(&system.n.to_string()),
+            &l.state,
+            None,
+        ))
+        .unwrap();
+        assert!(imp::perform(&first).unwrap().done);
+        let mut st = first.clone();
+        st.verb = Verb::Press;
+        st.named = Some(Named {
+            name: "About".into(),
+            role: Some("list item".into()),
+        });
+        let (found, _) = imp::resolve_soon(st).unwrap();
+        let mut st = found.unwrap();
+        if let Pick::Off(_) = st.pick {
+            let mut into = st.clone();
+            into.verb = Verb::Scroll;
+            into.named = None;
+            let r = imp::perform(&into).unwrap();
+            println!("{}", r.said);
+            assert!(r.done, "{}", r.said);
+            st = imp::resolve(st).unwrap();
+        }
+        assert!(imp::prepare(&st).unwrap().is_ok());
+        let r = imp::perform(&st).unwrap();
+        println!("{}", r.said);
+        assert!(r.done);
+    }
+
     /// Types into a real, empty Notepad tab, so it's run by hand:
     /// `cargo test -p agent-desktop notepad -- --ignored --nocapture`.
     #[test]
@@ -4905,6 +5079,18 @@ mod tests {
         assert!(s.contains(r#"" the \"sea\"""#), "{s}");
         assert_eq!(left_to_type("why", &text, 0), "why");
         assert_eq!(left_to_type("why", &[], 17), "why");
+    }
+
+    #[test]
+    fn a_set_field_has_to_hold_the_text() {
+        assert!(set_holds("test", "test"));
+        assert!(set_holds("test\n", "test"));
+        assert!(set_holds("it\u{2019}s\r\nhere", "it's\nhere"));
+        assert!(set_holds("\n", ""));
+        // WhatsApp's empty message box holds a line break.
+        assert!(!set_holds("\n", "test"));
+        assert!(!set_holds("test test", "test"));
+        assert!(!set_holds("old", ""));
     }
 
     #[test]
