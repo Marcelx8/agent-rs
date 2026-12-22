@@ -732,6 +732,11 @@ impl Run {
         };
         let act = cmd.act(&state);
         let (app, goal) = (self.app.clone(), self.goal.clone());
+        let every = {
+            use tauri::Manager;
+            app.state::<std::sync::Arc<Core>>().settings().screen_ask
+                == agent_store::ScreenAsk::Every
+        };
         let r: Result<Result<ActResult, String>, String> =
             tauri::async_runtime::spawn_blocking(move || {
                 hands::act(
@@ -739,6 +744,7 @@ impl Run {
                     Who::Planner {
                         app: &app,
                         goal: &goal,
+                        every,
                     },
                 )
             })

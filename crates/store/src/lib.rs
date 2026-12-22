@@ -227,6 +227,20 @@ pub struct Settings {
     /// asks once first; typing and risky steps ask again.
     #[serde(default = "yes")]
     pub screen_planner: bool,
+    /// Which screen actions show the user a card first.
+    #[serde(default)]
+    pub screen_ask: ScreenAsk,
+}
+
+/// When a screen action asks the user before it happens.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScreenAsk {
+    /// Before every click and all typing.
+    #[default]
+    Every,
+    /// Only before what sends, deletes, pays, overwrites or can't be checked.
+    Risky,
 }
 
 /// How pictures are prepared before they go to a session.
@@ -417,6 +431,7 @@ impl Default for Settings {
             screen_actions: false,
             screen_routines: true,
             screen_planner: true,
+            screen_ask: ScreenAsk::default(),
         }
     }
 }
@@ -1263,6 +1278,8 @@ mod tests {
         let mut s = Store::open(dir.path()).unwrap();
         assert_eq!(s.settings().default_level, Level::Ask);
         let mut set = s.settings().clone();
+        assert_eq!(set.screen_ask, ScreenAsk::Every);
+        set.screen_ask = ScreenAsk::Risky;
         set.default_backend = Backend::Wsl {
             distro: Some("Ubuntu".into()),
         };

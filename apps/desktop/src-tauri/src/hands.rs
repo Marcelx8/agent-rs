@@ -533,6 +533,21 @@ impl Keys {
         parts.join("+")
     }
 
+    /// One character on its own, as when text is spelled out.
+    pub fn plain_char(&self) -> bool {
+        !self.ctrl && !self.alt && (self.key.len() == 1 || self.key == "space")
+    }
+
+    /// Keys that only move around.
+    pub fn moves_only(&self) -> bool {
+        !self.ctrl
+            && !self.alt
+            && matches!(
+                self.key.as_str(),
+                "tab" | "home" | "end" | "pageup" | "pagedown" | "up" | "down" | "left" | "right"
+            )
+    }
+
     /// Keys that send, delete or close: always worth a second look.
     pub fn risky(&self) -> bool {
         matches!(self.key.as_str(), "enter" | "delete")
@@ -952,6 +967,19 @@ pub fn looks_risky(step: &Step, title: &str) -> bool {
             || (step.verb == Verb::Type && step.text.as_deref().is_some_and(|t| t.contains('\n'))))
 }
 
+/// Whether a step not yet found has to be asked about even when only risky
+/// ones are: looks risky, settles something, replaces text, or lands
+/// wherever the cursor happens to be.
+pub fn looks_careful(step: &Step, title: &str) -> bool {
+    let name = step.named.as_ref().map(|n| n.name.as_str()).unwrap_or("");
+    looks_risky(step, title)
+        || (step.verb.clicks()
+            && (name.is_empty()
+                || careful(name)
+                || step.verb == Verb::Set
+                || step.keys.as_ref().is_some_and(|k| !k.moves_only())))
+}
+
 /// The word an action goes by in a routine.
 pub fn verb_word(v: Verb) -> &'static str {
     match v {
@@ -999,13 +1027,79 @@ const RISKY: &[&str] = &[
 /// Whether a control's words (name, help text, window) hold a risky word,
 /// as a whole word: "Send" and "Send now" do, "Sender" doesn't.
 pub fn risky(words: &str) -> bool {
+    has_word(words, RISKY)
+}
+
+fn has_word(words: &str, list: &[&str]) -> bool {
     let w: String = words
         .to_lowercase()
         .chars()
         .map(|c| if c.is_alphanumeric() { c } else { ' ' })
         .collect();
     let w = format!(" {} ", w.split_whitespace().collect::<Vec<_>>().join(" "));
-    RISKY.iter().any(|r| w.contains(&format!(" {r} ")))
+    list.iter().any(|r| w.contains(&format!(" {r} ")))
+}
+
+/// Words that don't send or delete, but still settle something: with "only
+/// risky ones" chosen, these ask too.
+const CAREFUL: &[&str] = &[
+    "don t save",
+    "discard",
+    "replace",
+    "overwrite",
+    "confirm",
+    "allow",
+    "accept",
+    "agree",
+    "yes",
+    "ok",
+    "continue",
+    "call",
+    "share",
+    "upload",
+    "run",
+    "restart",
+    "shut down",
+    "close",
+    "block",
+    "leave",
+];
+
+/// Whether a control's words hold one of those, as a whole word.
+pub fn careful(words: &str) -> bool {
+    has_word(words, CAREFUL)
+}
+
+/// Whether a chain spells text out one key at a time: two plain characters
+/// pressed in a row. The card can't show that as text, and nothing checks
+/// which field gets it.
+pub fn spells_out(steps: &[Step]) -> bool {
+    let plain = |s: &Step| s.keys.as_ref().is_some_and(Keys::plain_char);
+    steps.windows(2).any(|w| plain(&w[0]) && plain(&w[1]))
+}
+
+/// What's said when the user stops typing part way: with the exact text
+/// that's left, so going on doesn't mean starting over.
+pub fn left_to_type(why: &str, rest: &[char], done: usize) -> String {
+    if done == 0 || rest.is_empty() {
+        return why.to_string();
+    }
+    let rest = serde_json::Value::from(rest.iter().collect::<String>());
+    format!("{why}. Left to type, as a JSON string (keep a space at its start): {rest}. When the user asks to go on, look again and type only this into the same field, without clearing or selecting anything: the cursor is still where typing stopped, unless the field changed.")
+}
+
+/// Whether typed text shows in the field: it's there now, and the field
+/// isn't as it was. Line endings, hard spaces and curly quotes don't count.
+pub fn typed_landed(before: &str, after: &str, text: &str) -> bool {
+    let norm = |s: &str| {
+        s.replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .replace(['\u{a0}'], " ")
+            .replace(['\u{2018}', '\u{2019}'], "'")
+            .replace(['\u{201c}', '\u{201d}'], "\"")
+    };
+    let (before, after) = (norm(before), norm(after));
+    after != before && after.contains(&norm(text))
 }
 
 /// What an action will do, in words, e.g. `press button "Send"`. `input` is
@@ -1063,6 +1157,8 @@ pub struct Planned {
     /// shown whole beside it.
     pub asks: String,
     pub risky: bool,
+    /// Asks even when the user chose to be asked only about risky ones.
+    pub care: bool,
     pub clicks: bool,
     /// The exact text to set or type.
     pub text: Option<String>,
@@ -1222,8 +1318,12 @@ pub enum Who<'a> {
     /// The user, from the screen panel. A risky press asks again unless
     /// `confirmed`.
     Panel { confirmed: bool },
-    /// The main session: every click waits for the user's yes.
-    Session(&'a tauri::AppHandle),
+    /// The main session: every click waits for the user's yes, or only the
+    /// ones that need care when `every` is off.
+    Session {
+        app: &'a tauri::AppHandle,
+        every: bool,
+    },
     /// A remembered routine, said again by voice: asks once, like the
     /// main session.
     Replay {
@@ -1231,10 +1331,12 @@ pub enum Who<'a> {
         said: &'a str,
     },
     /// The voice planner, after the user said yes to its goal: plain clicks
-    /// go ahead, but typing, keys and anything risky still ask.
+    /// go ahead, but typing, keys and anything risky still ask (only what
+    /// needs care when `every` is off).
     Planner {
         app: &'a tauri::AppHandle,
         goal: &'a str,
+        every: bool,
     },
 }
 
@@ -1242,14 +1344,25 @@ impl Who<'_> {
     fn asker(&self) -> Option<&tauri::AppHandle> {
         match self {
             Who::Panel { .. } => None,
-            Who::Session(app) | Who::Replay { app, .. } | Who::Planner { app, .. } => Some(app),
+            Who::Session { app, .. } | Who::Replay { app, .. } | Who::Planner { app, .. } => {
+                Some(app)
+            }
         }
+    }
+
+    /// Whether every click asks, not only the ones that need care.
+    fn every(&self) -> bool {
+        !matches!(
+            self,
+            Who::Session { every: false, .. } | Who::Planner { every: false, .. }
+        )
     }
 }
 
 /// Check an action against the latest look, ask the user where it clicks,
 /// then do it. Blocks: up to a minute while the user decides.
 pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
+    BY_MAIN.store(matches!(who, Who::Session { .. }), Ordering::SeqCst);
     if !act.steps.is_empty() {
         return chain(act, who);
     }
@@ -1258,6 +1371,7 @@ pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
         step = imp::resolve(step)?;
     }
     let panel = matches!(who, Who::Panel { .. });
+    let every = who.every();
     if panel {
         // The user acting from the panel is their own go-ahead.
         resume();
@@ -1273,7 +1387,7 @@ pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
         let ask = match &who {
             Who::Panel { .. } if planned.clicks && planned.risky => " You'd be asked first.",
             Who::Panel { .. } => "",
-            _ if planned.clicks => " The user would be asked first.",
+            _ if planned.clicks && (every || planned.care) => " The user would be asked first.",
             _ => "",
         };
         return Ok(ActResult::said(
@@ -1294,20 +1408,22 @@ pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
                 return Ok(r);
             }
         }
-        Who::Session(app) | Who::Replay { app, .. } => {
+        Who::Session { app, .. } | Who::Replay { app, .. } => {
             if planned.clicks {
-                if !ask_user(
-                    app,
-                    Ask {
-                        question: planned.question(),
-                        text: planned.text.clone(),
-                        steps: None,
-                        routine: None,
-                        planner: None,
-                        start: false,
-                        risky: planned.risky,
-                    },
-                )? {
+                if (every || planned.care)
+                    && !ask_user(
+                        app,
+                        Ask {
+                            question: planned.question(),
+                            text: planned.text.clone(),
+                            steps: None,
+                            routine: None,
+                            planner: None,
+                            start: false,
+                            risky: planned.risky,
+                        },
+                    )?
+                {
                     if stopped() {
                         return Err(stopped_said());
                     }
@@ -1322,8 +1438,8 @@ pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
                 step.refocus = true;
             }
         }
-        Who::Planner { app, goal } => {
-            if planner_asks(&step, &planned)
+        Who::Planner { app, goal, .. } => {
+            if planner_asks(&step, &planned, every)
                 && !ask_user(
                     app,
                     Ask {
@@ -1402,6 +1518,10 @@ fn chain(act: &Act, who: Who) -> Result<ActResult, String> {
         }
         steps.push(st);
     }
+    if spells_out(&steps) {
+        return Err("Don't spell text out with key steps: use one type step on the text field, so the user sees the whole text. If no text field is in the list, nothing can check where the text would go: look again, or tell the user you can't see the field.".into());
+    }
+    let every = who.every();
     imp::arm();
     // The first step is checked against the look it was planned on.
     let first = if steps[0].named.is_some() {
@@ -1416,19 +1536,22 @@ fn chain(act: &Act, who: Who) -> Result<ActResult, String> {
     let place = first_plan.place.clone();
     let mut lines = vec![format!("1. {}", first_plan.does)];
     let mut risky_all = first_plan.risky;
+    let mut care = first_plan.care;
     let mut clicks = first_plan.clicks;
     for (i, st) in steps.iter().enumerate().skip(1) {
         lines.push(format!("{}. {}", i + 1, describe_named(st)));
         risky_all |= looks_risky(st, &first_plan.title);
+        care |= looks_careful(st, &first_plan.title);
         clicks |= st.verb.clicks();
     }
+    let asks = clicks && (every || care);
     if act.dry_run {
         return Ok(ActResult::said(
             format!(
                 "Dry run: step 1 checks out against {}; later steps are found by name as they run. I'd do, in {place}:\n{}\n{} Nothing was done.",
                 first.state,
                 lines.join("\n"),
-                if clicks { "The user would be asked first, once." } else { "Nothing in it asks." }
+                if asks { "The user would be asked first, once." } else { "Nothing in it asks." }
             ),
             &first.state,
         ));
@@ -1437,7 +1560,7 @@ fn chain(act: &Act, who: Who) -> Result<ActResult, String> {
         Who::Replay { said, .. } => Some(said.to_string()),
         _ => None,
     };
-    if clicks {
+    if asks {
         let question = match &replay {
             Some(said) => format!("Run your remembered steps for \"{said}\" in {place}?"),
             None => format!("Do these {} steps in {place}?", steps.len()),
@@ -1554,7 +1677,7 @@ fn chain(act: &Act, who: Who) -> Result<ActResult, String> {
             ));
             break;
         }
-        if plan.risky && !risky_all {
+        if (plan.risky && !risky_all) || (plan.clicks && plan.care && !asks) {
             stop = Some(format!(
                 "Step {n} ({}) turned out to need more care than the question showed, so it wasn't done. Ask the user about it on its own.",
                 plan.does
@@ -1856,7 +1979,10 @@ pub fn ask_goal(app: &tauri::AppHandle, goal: &str) -> Result<bool, String> {
 
 /// Whether a planner step asks on its own, after the yes to the goal:
 /// anything it types or keys in, and anything that looks risky.
-pub fn planner_asks(step: &Step, planned: &Planned) -> bool {
+pub fn planner_asks(step: &Step, planned: &Planned, every: bool) -> bool {
+    if !every {
+        return planned.clicks && planned.care;
+    }
     planned.risky
         || planned.text.is_some()
         || matches!(step.verb, Verb::Set | Verb::Type | Verb::Key)
@@ -1944,10 +2070,15 @@ pub fn screen_answer(id: u64, yes: bool) {
     }
 }
 
-/// Go on after Esc twice.
+/// Whether the latest action came from the main session.
+static BY_MAIN: AtomicBool = AtomicBool::new(false);
+
+/// Go on after a pause. True when it was the main session that was stopped:
+/// its turn is over, so it has to be told to carry on.
 #[tauri::command]
-pub fn screen_resume() {
+pub fn screen_resume() -> bool {
     resume();
+    BY_MAIN.load(Ordering::SeqCst)
 }
 
 /// An action from the screen panel.
@@ -2112,9 +2243,15 @@ mod imp {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
     use windows::core::Interface;
-    use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows::Win32::Foundation::{
+        CloseHandle, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+    };
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+    };
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
@@ -2127,12 +2264,12 @@ mod imp {
         VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, GetClassNameW, GetCursorPos, GetForegroundWindow, GetMessageW,
-        GetWindowThreadProcessId, IsIconic, IsWindow, PeekMessageW, PostThreadMessageW,
-        SetForegroundWindow, SetWindowsHookExW, UnhookWindowsHookEx, HC_ACTION, KBDLLHOOKSTRUCT,
-        LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE, WH_KEYBOARD_LL,
-        WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
-        WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_XBUTTONDOWN,
+        CallNextHookEx, EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow, GetMessageW,
+        GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PeekMessageW,
+        PostThreadMessageW, SetForegroundWindow, SetWindowsHookExW, UnhookWindowsHookEx, HC_ACTION,
+        KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE,
+        WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL,
+        WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_XBUTTONDOWN,
     };
 
     const MAX_ELEMENTS: u32 = 1500;
@@ -2158,6 +2295,19 @@ mod imp {
     /// Characters sent to the app at a time while typing; between batches
     /// it checks Esc, the window in front and where the cursor is.
     const TYPE_BATCH: usize = 16;
+    /// Between characters in a field that can't be read back. Notepad loses
+    /// or repeats letters that come faster than it takes them.
+    const TYPE_GAP: Duration = Duration::from_millis(20);
+    /// How long one character gets to show before it's pressed again, and
+    /// how often it is.
+    const CHAR_WAIT: Duration = Duration::from_millis(400);
+    const CHAR_TRIES: u32 = 3;
+    /// Fields with more text than this aren't read after every character.
+    const BIG_FIELD: usize = 20_000;
+    /// How long typed text gets to show up in its field.
+    const LAND_WAIT: Duration = Duration::from_millis(1500);
+    /// Characters read back from a field without a plain value.
+    const READ_BACK: i32 = 20_000;
     /// Esc is watched this long after the last action.
     const WATCH_FOR: Duration = Duration::from_secs(300);
     /// Two Esc presses this close together stop screen actions.
@@ -2541,6 +2691,9 @@ mod imp {
         /// Its biggest area that scrolls up and down, for "scroll down".
         scroller: Option<IUIAutomationElement>,
         last_window: i64,
+        /// The window that draws its page, when an app shows a web page in
+        /// a window of its own (WebView2: WhatsApp).
+        last_web: Option<i64>,
         last_title: String,
         last_app: String,
         last_list: String,
@@ -2595,6 +2748,7 @@ mod imp {
                     off: Vec::new(),
                     scroller: None,
                     last_window: 0,
+                    last_web: None,
                     last_title: String::new(),
                     last_app: String::new(),
                     last_list: String::new(),
@@ -2608,7 +2762,14 @@ mod imp {
 
         fn look(&mut self, target: Target) -> Result<Look, String> {
             let started = Instant::now();
-            let mut w = self.walk(target, started)?;
+            let mut w = self.walk(target, started, None)?;
+            // The page can come loose from the window's own tree, which then
+            // shows an empty document: read it from the page's window.
+            let web = web_window(w.window_id);
+            let graft = web.filter(|_| w.page_items == 0 && target.within.is_none());
+            if graft.is_some() {
+                w = self.walk(target, started, graft)?;
+            }
             // Chromium builds a page's tree only once something asks for it:
             // wait for it rather than hand back an empty page. Keep to the
             // window found first, even if another comes to the front.
@@ -2617,11 +2778,14 @@ mod imp {
                 within: None,
             };
             while target.within.is_none()
-                && page_not_ready(&class_of(w.window_id), w.documents, w.filled)
+                && match graft {
+                    Some(_) => w.page_items == 0,
+                    None => page_not_ready(&class_of(w.window_id), w.documents, w.filled),
+                }
                 && started.elapsed() < PAGE_WAIT
             {
                 std::thread::sleep(PAGE_POLL);
-                w = self.walk(pinned, started)?;
+                w = self.walk(pinned, started, graft)?;
             }
             let Walk {
                 window_id,
@@ -2669,6 +2833,7 @@ mod imp {
             self.off = off;
             self.scroller = scroller;
             self.last_window = window_id;
+            self.last_web = web;
             self.last_title = title.clone();
             self.last_app = app.clone();
             self.last_within = target.within;
@@ -2971,6 +3136,23 @@ mod imp {
             let sends = step.keys.as_ref().is_some_and(Keys::risky)
                 || (step.verb == Verb::Type
                     && step.text.as_deref().is_some_and(|t| t.contains('\n')));
+            // Setting a field that already holds something loses what's there.
+            let replaces = step.verb == Verb::Set
+                && match step.pick {
+                    Pick::Control(n) => self
+                        .elements
+                        .get(n as usize - 1)
+                        .is_none_or(|k| k.value.as_deref().is_none_or(|v| !v.is_empty())),
+                    _ => true,
+                };
+            let risky_now = step.verb.clicks() && (risky(&words) || sends);
+            let care = risky_now
+                || (step.verb.clicks()
+                    && (replaces
+                        || aim.el.is_none()
+                        || aim.name.is_empty()
+                        || careful(&format!("{} {help}", aim.name))
+                        || step.keys.as_ref().is_some_and(|k| !k.moves_only())));
             let place = self.place();
             // A chain's card shows this line: the text whole, never clipped.
             let whole = self.what(step, &aim, Some(usize::MAX));
@@ -2995,7 +3177,8 @@ mod imp {
                 } else {
                     String::new()
                 },
-                risky: step.verb.clicks() && (risky(&words) || sends),
+                risky: risky_now,
+                care,
                 clicks: step.verb.clicks(),
                 text: step.text.clone(),
             }))
@@ -3025,6 +3208,14 @@ mod imp {
             }
             // What was in front before, so only a change counts below.
             let front_was = unsafe { GetForegroundWindow() };
+            // Typed text is read back after. Not with a line break or tab in
+            // it: those can send the text or leave the field.
+            let check = match (&aim.el, step.verb, &step.text) {
+                (Some(el), Verb::Type, Some(t)) if !t.contains(['\n', '\t']) => {
+                    Some((el, t, field_text(el).unwrap_or_default()))
+                }
+                _ => None,
+            };
             let done = match (&aim.el, step.verb) {
                 (_, Verb::Scroll) => self.scroll(step, aim.el.as_ref()),
                 (Some(el), Verb::Set) => set_value(el, step.text.as_deref().unwrap_or("")),
@@ -3038,7 +3229,7 @@ mod imp {
             };
             if let Err(e) = done {
                 return Ok(ActResult::said(
-                    format!("Couldn't {what}: {e}"),
+                    format!("Couldn't {what}: {}", e.trim_end_matches('.')) + ".",
                     &step.state,
                 ));
             }
@@ -3049,6 +3240,19 @@ mod imp {
             let old = self.last_list.clone();
             let was_within = self.last_within.is_some();
             let mut said = format!("Done: {what}.");
+            let mut landed_ok = true;
+            if let Some((el, text, before)) = check {
+                match landed(el, &before, text, || false) {
+                    Landed::Yes => {}
+                    Landed::No => {
+                        landed_ok = false;
+                        said = format!("Not done right: the keys for {what} were sent, but the field doesn't hold that text now. Don't press Enter or send it. Check the field below; set replaces its whole text.");
+                    }
+                    Landed::Unread => said.push_str(
+                        " The field can't be read back, so whether the text arrived isn't checked.",
+                    ),
+                }
+            }
             // It's done either way: an action can close its own window.
             let look = match self.look(Target {
                 window: Some(self.last_window),
@@ -3075,6 +3279,7 @@ mod imp {
             let front = fg.0 as isize as i64;
             if !fg.0.is_null()
                 && front != self.last_window
+                && Some(front) != self.last_web
                 && fg != front_was
                 && pid != unsafe { GetCurrentProcessId() }
             {
@@ -3088,7 +3293,7 @@ mod imp {
                 }
             }
             Ok(ActResult {
-                done: true,
+                done: landed_ok,
                 said,
                 confirm: None,
                 before: step.state.clone(),
@@ -3099,16 +3304,22 @@ mod imp {
             })
         }
 
+        /// Whether the window in front is the one looked at, or its page's.
+        fn in_front(&self) -> bool {
+            let fg = unsafe { GetForegroundWindow() }.0 as isize as i64;
+            fg != 0 && (fg == self.last_window || Some(fg) == self.last_web)
+        }
+
         /// Bring the window to the front and put the cursor in the control,
         /// then check where keys would land.
         fn ready_for_keys(&self, aim: &Aim) -> Result<(), String> {
             let h = HWND(self.last_window as isize as *mut _);
             unsafe {
-                if GetForegroundWindow() != h {
+                if !self.in_front() {
                     let _ = SetForegroundWindow(h);
                     std::thread::sleep(Duration::from_millis(100));
                 }
-                if GetForegroundWindow() != h {
+                if !self.in_front() {
                     return Err(
                         "its window wouldn't come to the front, so nothing was typed".into(),
                     );
@@ -3127,9 +3338,8 @@ mod imp {
         /// Where keys would go right now: into the window in front, inside
         /// the control (when one was named), never into a password field.
         fn keys_land(&self, aim: &Aim) -> Result<(), String> {
-            let h = HWND(self.last_window as isize as *mut _);
             unsafe {
-                if GetForegroundWindow() != h {
+                if !self.in_front() {
                     return Err("another window came to the front".into());
                 }
                 let f = self
@@ -3179,15 +3389,30 @@ mod imp {
                 }
             };
             self.ready_for_keys(aim).map_err(|e| partly(0, e))?;
+            // One character at a time, each one waited for in the field. Not
+            // with a line break or tab: those can send the text or leave it.
+            let field = aim
+                .el
+                .as_ref()
+                .filter(|_| !text.contains(['\n', '\t']))
+                .and_then(|el| Some((el, field_text(el)?)));
+            let mut watched = field.as_ref().is_some_and(|(_, b)| b.len() <= BIG_FIELD);
+            let mut shown = field.as_ref().map(|(_, b)| b.clone()).unwrap_or_default();
+            // A web page may not show a space at the end until more follows.
+            let mut shows_spaces = false;
             let mut done = 0;
             for batch in chars.chunks(TYPE_BATCH) {
-                if let Some(why) = self.halted() {
-                    return Err(partly(done, why.into()));
-                }
                 self.keys_land(aim).map_err(|e| partly(done, e))?;
                 wait_for_modifiers().map_err(|e| partly(done, e))?;
-                let mut inputs = Vec::with_capacity(batch.len() * 4);
                 for &c in batch {
+                    if let Some(why) = self.halted() {
+                        return Err(left_to_type(
+                            &partly(done, why.into()),
+                            &chars[done..],
+                            done,
+                        ));
+                    }
+                    let mut inputs = Vec::with_capacity(4);
                     match c {
                         '\n' => tap(&mut inputs, VK_RETURN, false),
                         '\t' => tap(&mut inputs, VK_TAB, false),
@@ -3199,10 +3424,58 @@ mod imp {
                             }
                         }
                     }
+                    send(&inputs).map_err(|e| partly(done, e))?;
+                    let Some((el, _)) = field.as_ref().filter(|_| watched) else {
+                        done += 1;
+                        std::thread::sleep(TYPE_GAP);
+                        continue;
+                    };
+                    let mut tries = 1;
+                    loop {
+                        if let Some(now) = changed(el, &shown) {
+                            shows_spaces |= c == ' ';
+                            shown = now;
+                            break;
+                        }
+                        if shown.is_empty() {
+                            // Nothing shows at all: it can't be read back.
+                            watched = false;
+                            break;
+                        }
+                        if c == ' ' && !shows_spaces {
+                            break;
+                        }
+                        if tries == CHAR_TRIES {
+                            return Err(partly(done, "the field stopped taking text".into()));
+                        }
+                        // It never arrived: press it again, if that's still safe.
+                        if let Some(why) = self.halted() {
+                            return Err(left_to_type(
+                                &partly(done, why.into()),
+                                &chars[done..],
+                                done,
+                            ));
+                        }
+                        self.keys_land(aim).map_err(|e| partly(done, e))?;
+                        send(&inputs).map_err(|e| partly(done, e))?;
+                        tries += 1;
+                    }
+                    done += 1;
                 }
-                send(&inputs).map_err(|e| partly(done, e))?;
-                done += batch.len();
-                std::thread::sleep(Duration::from_millis(15));
+                let Some((el, before)) = field.as_ref().filter(|_| watched) else {
+                    continue;
+                };
+                let so_far: String = chars[..done].iter().collect();
+                if let Landed::No =
+                    landed(el, before, so_far.trim_end(), || self.halted().is_some())
+                {
+                    if self.halted().is_none() {
+                        return Err(partly(
+                            done,
+                            "the field shows something other than what was typed".into(),
+                        ));
+                    }
+                }
             }
             Ok(())
         }
@@ -3338,7 +3611,8 @@ mod imp {
         }
 
         /// One walk of the window (or of a control from the last look).
-        fn walk(&self, target: Target, started: Instant) -> Result<Walk, String> {
+        /// `web`: the window its page lives in, walked as part of it.
+        fn walk(&self, target: Target, started: Instant, web: Option<i64>) -> Result<Walk, String> {
             let (root, window_id) = match target.within {
                 Some(n) => {
                     let el = self
@@ -3385,6 +3659,10 @@ mod imp {
             let mut capped = false;
             let mut documents = 0u32;
             let mut filled = 0u32;
+            // Controls and text inside a document. A document can hold only
+            // another empty one, so `filled` alone doesn't mean a page.
+            let mut page_items = 0u32;
+            let mut in_doc: Option<u32> = None;
             // What's on screen is walked first; parts scrolled out of view
             // wait in `later` and are walked after, for the off-screen list.
             // Each entry: the element, its depth, the row it sits in (an
@@ -3406,6 +3684,17 @@ mod imp {
             note_scroller(&root, &read(&root, origin));
             // When the off-screen part started, to keep it short.
             let mut off_since: Option<Instant> = None;
+            // The page goes in by its first child: the page window's own
+            // siblings are every other window on the desktop.
+            if let Some(c) = web.and_then(|id| unsafe {
+                let h = HWND(id as isize as *mut _);
+                let page = self.ua.ElementFromHandleBuildCache(h, &self.cache).ok()?;
+                self.walker
+                    .GetFirstChildElementBuildCache(&page, &self.cache)
+                    .ok()
+            }) {
+                stack.push((c, 1, None));
+            }
             if let Ok(c) = unsafe {
                 self.walker
                     .GetFirstChildElementBuildCache(&root, &self.cache)
@@ -3444,6 +3733,18 @@ mod imp {
                     }
                 }
                 let info = read(&el, origin);
+                if in_doc.is_some_and(|d| depth <= d) {
+                    in_doc = None;
+                }
+                if info.kind == UIA_DocumentControlTypeId {
+                    in_doc = in_doc.or(Some(depth));
+                } else if in_doc.is_some()
+                    && !off
+                    && (role(info.kind, info.toggle.is_some()).is_some()
+                        || info.kind == UIA_TextControlTypeId)
+                {
+                    page_items += 1;
+                }
                 if !off && info.offscreen {
                     later.push((el, depth));
                     continue;
@@ -3487,6 +3788,14 @@ mod imp {
                     && info.rect.x < area.x + area.w
                     && info.rect.y < area.y + area.h;
                 if !inside {
+                    // A wrapper with no size of its own (`display: contents`
+                    // on a web page) can still hold everything you see:
+                    // don't list it, but look inside.
+                    if info.rect.w <= 0 || info.rect.h <= 0 {
+                        if let Some(c) = child(depth) {
+                            stack.push((c, depth + 1, row));
+                        }
+                    }
                     continue;
                 }
                 note_scroller(&el, &info);
@@ -3564,6 +3873,7 @@ mod imp {
                 capped,
                 documents,
                 filled,
+                page_items,
             })
         }
     }
@@ -3586,6 +3896,7 @@ mod imp {
         /// Web pages (UIA documents) seen, and how many of them had anything in them.
         documents: u32,
         filled: u32,
+        page_items: u32,
     }
 
     /// A password field can be focused, nothing more: the rest is the user's.
@@ -3846,6 +4157,135 @@ mod imp {
             "right" => (VK_RIGHT, true),
             other => return Err(format!("\"{other}\" isn't a key that can be pressed.")),
         })
+    }
+
+    /// The window a WebView2 app's page lives in, if it's a separate one:
+    /// a WebView2 window started by the app's own process and lying inside
+    /// the app's window. None when it isn't clear which.
+    fn web_window(id: i64) -> Option<i64> {
+        unsafe extern "system" fn each(h: HWND, out: LPARAM) -> windows::core::BOOL {
+            let list = unsafe { &mut *(out.0 as *mut Vec<HWND>) };
+            list.push(h);
+            windows::core::BOOL(1)
+        }
+        let app = HWND(id as isize as *mut _);
+        let pid = |h: HWND| {
+            let mut p = 0u32;
+            unsafe { GetWindowThreadProcessId(h, Some(&mut p)) };
+            p
+        };
+        let rect = |h: HWND| {
+            let mut r = RECT::default();
+            unsafe { GetWindowRect(h, &mut r) }.ok().map(|_| r)
+        };
+        let own = pid(app);
+        let frame = rect(app)?;
+        let mut all: Vec<HWND> = Vec::new();
+        unsafe { EnumWindows(Some(each), LPARAM(&mut all as *mut Vec<HWND> as isize)) }.ok()?;
+        let mut found = all.into_iter().filter(|&h| {
+            let h_id = h.0 as isize as i64;
+            h != app
+                && unsafe { IsWindowVisible(h) }.as_bool()
+                && class_of(h_id).starts_with("Chrome_WidgetWin")
+                && rect(h).is_some_and(|r| {
+                    r.right > r.left
+                        && r.bottom > r.top
+                        && r.left >= frame.left
+                        && r.top >= frame.top
+                        && r.right <= frame.right
+                        && r.bottom <= frame.bottom
+                })
+                && names_of(h_id).1.eq_ignore_ascii_case("msedgewebview2")
+                && parent_of(pid(h)) == Some(own)
+        });
+        let one = found.next()?;
+        found.next().is_none().then_some(one.0 as isize as i64)
+    }
+
+    /// The process that started this one.
+    fn parent_of(pid: u32) -> Option<u32> {
+        unsafe {
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+            let mut e = PROCESSENTRY32W {
+                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            let mut found = None;
+            let mut more = Process32FirstW(snap, &mut e).is_ok();
+            while more {
+                if e.th32ProcessID == pid {
+                    found = Some(e.th32ParentProcessID);
+                    break;
+                }
+                more = Process32NextW(snap, &mut e).is_ok();
+            }
+            let _ = CloseHandle(snap);
+            found
+        }
+    }
+
+    enum Landed {
+        Yes,
+        /// The field holds something else.
+        No,
+        /// The field can't be read back.
+        Unread,
+    }
+
+    /// Wait for a field to hold something else than it did. None: it didn't.
+    fn changed(el: &IUIAutomationElement, was: &str) -> Option<String> {
+        let since = Instant::now();
+        loop {
+            if let Some(now) = field_text(el).filter(|n| n != was) {
+                return Some(now);
+            }
+            if since.elapsed() > CHAR_WAIT {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Wait for typed text to show in its field.
+    fn landed(
+        el: &IUIAutomationElement,
+        before: &str,
+        text: &str,
+        halted: impl Fn() -> bool,
+    ) -> Landed {
+        let since = Instant::now();
+        loop {
+            let now = field_text(el).filter(|t| !t.is_empty());
+            if text.is_empty() || now.as_ref().is_some_and(|n| typed_landed(before, n, text)) {
+                return Landed::Yes;
+            }
+            if since.elapsed() > LAND_WAIT || halted() {
+                return if now.is_some() {
+                    Landed::No
+                } else {
+                    Landed::Unread
+                };
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    }
+
+    /// What a field holds now, if it can be read.
+    fn field_text(el: &IUIAutomationElement) -> Option<String> {
+        unsafe {
+            el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                .and_then(|p| p.CurrentValue())
+                .map(|v| v.to_string())
+                .ok()
+                .filter(|v| !v.is_empty())
+                .or_else(|| {
+                    el.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+                        .and_then(|p| p.DocumentRange())
+                        .and_then(|r| r.GetText(READ_BACK))
+                        .map(|v| v.to_string())
+                        .ok()
+                })
+        }
     }
 
     /// A window's class name, e.g. "Chrome_WidgetWin_1".
@@ -4331,6 +4771,7 @@ mod tests {
             what: "press button \"Send\" in WhatsApp".into(),
             asks: "press button \"Send\" in WhatsApp".into(),
             risky: true,
+            care: true,
             clicks: true,
             text: None,
             does: "press button \"Send\"".into(),
@@ -4390,6 +4831,132 @@ mod tests {
         ] {
             assert!(parse_step(&bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn text_spelled_out_with_keys_is_caught() {
+        let keys = |list: &[&str]| -> Vec<Step> {
+            list.iter()
+                .map(|k| parse_step(&typed("key", None, None, Some(k))).unwrap())
+                .collect()
+        };
+        assert!(spells_out(&keys(&["t", "e", "s", "t", "enter"])));
+        assert!(spells_out(&keys(&["tab", "x", "space"])));
+        assert!(!spells_out(&keys(&["k", "enter"])));
+        assert!(!spells_out(&keys(&["ctrl+k", "ctrl+c"])));
+        assert!(!spells_out(&keys(&["down", "down", "enter"])));
+    }
+
+    /// Reads a real window, so it's run by hand with WhatsApp open:
+    /// `cargo test -p agent-desktop whatsapp -- --ignored --nocapture`.
+    /// Prints counts only, never what the window says.
+    #[test]
+    #[ignore]
+    fn whatsapp_is_read_with_its_page() {
+        let look = look(Target {
+            window: Some(find_window("WhatsApp").unwrap()),
+            within: None,
+        })
+        .unwrap();
+        let fields = look
+            .controls
+            .iter()
+            .filter(|c| c.role == "text field")
+            .count();
+        println!(
+            "{} controls, {fields} text fields, {} ms",
+            look.controls.len(),
+            look.ms
+        );
+        assert!(look.controls.len() > 10 && fields > 0);
+    }
+
+    /// Types into a real, empty Notepad tab, so it's run by hand:
+    /// `cargo test -p agent-desktop notepad -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn notepad_takes_a_long_paragraph() {
+        let l = look(Target {
+            window: Some(find_window("Notepad").unwrap()),
+            within: None,
+        })
+        .unwrap();
+        let doc = l.controls.iter().find(|c| c.role == "document").unwrap();
+        assert!(
+            doc.value.as_deref().unwrap_or("").is_empty(),
+            "needs an empty tab"
+        );
+        let text =
+            "The sea isn't quiet: it \"speaks\", and Fishermen read its colours. ".repeat(12);
+        let mut a = tests::act("type", Some(&doc.n.to_string()), &l.state, None);
+        a.text = Some(text.trim_end().into());
+        let mut step = parse_step(&a).unwrap();
+        step.refocus = true;
+        imp::arm();
+        let r = imp::perform(&step).unwrap();
+        println!("done: {}, {} characters", r.done, text.trim_end().len());
+        assert!(r.done, "{}", r.said);
+    }
+
+    #[test]
+    fn stopped_typing_says_exactly_what_is_left() {
+        let text: Vec<char> = "At dawn the \"sea\"".chars().collect();
+        let s = left_to_type("the user moved the mouse", &text[7..], 7);
+        assert!(s.contains(r#"" the \"sea\"""#), "{s}");
+        assert_eq!(left_to_type("why", &text, 0), "why");
+        assert_eq!(left_to_type("why", &[], 17), "why");
+    }
+
+    #[test]
+    fn typed_text_is_checked_against_the_field() {
+        let t = "The quick brown fox";
+        assert!(typed_landed("", t, t));
+        assert!(typed_landed("a\r\nb", "a\rThe quick brown foxb", t));
+        assert!(typed_landed("", "The\u{a0}quick brown fox", t));
+        assert!(!typed_landed("", "The wn gggggggg", t));
+        assert!(typed_landed(
+            "",
+            "it\u{2019}s \u{201c}so\u{201d}",
+            "it's \"so\""
+        ));
+        // It was there already, and nothing arrived.
+        assert!(!typed_landed(t, t, t));
+    }
+
+    #[test]
+    fn only_risky_ones_still_asks_where_it_matters() {
+        let named = |action: &str, name: &str, text: Option<&str>, keys: Option<&str>| {
+            let mut a = typed(action, None, text, keys);
+            a.name = Some(name.into());
+            parse_step(&a).unwrap()
+        };
+        assert!(!looks_careful(
+            &named("type", "Text editor", Some("hello"), None),
+            "Notepad"
+        ));
+        assert!(!looks_careful(
+            &named("press", "File", None, None),
+            "Notepad"
+        ));
+        assert!(!looks_careful(
+            &named("key", "List", None, Some("down")),
+            "Notepad"
+        ));
+        for (s, title) in [
+            (named("press", "Send", None, None), "WhatsApp"),
+            (named("press", "Don't save", None, None), "Notepad"),
+            (named("type", "Message", Some("hi\n"), None), "WhatsApp"),
+            (named("set", "Text editor", Some("x"), None), "Notepad"),
+            (named("key", "Message", None, Some("enter")), "WhatsApp"),
+            (
+                parse_step(&typed("key", None, None, Some("x"))).unwrap(),
+                "WhatsApp",
+            ),
+        ] {
+            assert!(looks_careful(&s, title), "{s:?}");
+        }
+        assert!(careful("Don't save"));
+        assert!(!careful("Bookmarks"));
     }
 
     #[test]

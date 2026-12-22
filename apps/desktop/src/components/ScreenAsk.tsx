@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Keyboard, ListOrdered, MousePointerClick, OctagonX } from "lucide-react";
 import { api, on, type ScreenAsk as Ask } from "../api";
+import { getState } from "../state";
 import { Button } from "./ui";
 
 /** Why screen actions stopped: Esc twice, or the user took the mouse or
@@ -9,8 +10,8 @@ type Why = "esc" | "mouse" | "key";
 
 const STOPPED: Record<Why, string> = {
   esc: "Screen actions stopped. The main session won't act on your screen until you message it.",
-  mouse: "Paused: you moved the mouse, so agent-rs handed control back. It won't act on your screen until you message it.",
-  key: "Paused: you pressed a key, so agent-rs handed control back. It won't act on your screen until you message it.",
+  mouse: "Paused: you moved the mouse, so agent-rs handed control back. Go on picks the task up again.",
+  key: "Paused: you pressed a key, so agent-rs handed control back. Go on picks the task up again.",
 };
 
 /** The main session wants to click or type in another window: one yes/no
@@ -152,8 +153,15 @@ export function ScreenAsk() {
         <Button
           small
           onClick={() => {
-            void api.screenResume();
             setStopped(null);
+            void api
+              .screenResume()
+              .then((main) => {
+                // The main session's turn ended with the pause: ask it to carry on.
+                const id = main && Object.values(getState().tasks).find((t) => t.role === "main")?.id;
+                if (id) return api.send(id, "Go on with what you were doing on screen.", []);
+              })
+              .catch(() => {});
           }}
         >
           Go on

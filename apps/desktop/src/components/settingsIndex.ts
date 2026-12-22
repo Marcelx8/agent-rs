@@ -73,6 +73,7 @@ export const SETTINGS: { section: SectionId; label: string; words?: string }[] =
 
   { section: "screen", label: "Let the main session read the screen", words: "accessibility windows see" },
   { section: "screen", label: "Let the main session press, scroll and type there too", words: "click mouse keyboard actions control" },
+  { section: "screen", label: "Ask before", words: "approve approval confirm card risky every action permission screen" },
   { section: "screen", label: "Remember finished screen steps for voice", words: "routines replay repeat" },
   { section: "screen", label: "Do spoken screen tasks with the hands planner", words: "haiku voice tasks" },
 

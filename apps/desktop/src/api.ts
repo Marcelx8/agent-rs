@@ -140,12 +140,14 @@ export interface Settings {
   images: ImageSettings;
   /** Let the main session read the screen (read only). */
   screenReading: boolean;
-  /** Let the main session press and scroll too (each click asks first). */
+  /** Let the main session press, scroll and type too. */
   screenActions: boolean;
   /** Keep finished screen steps the user named, to run again by voice. */
   screenRoutines: boolean;
   /** Spoken screen tasks go to the hands planner (Haiku, one step per line). */
   screenPlanner: boolean;
+  /** Which screen actions show a card first. */
+  screenAsk: "every" | "risky";
 }
 
 export interface ImageSettings {
@@ -448,7 +450,7 @@ export const api = {
     invoke<ScreenLook>("screen_look", { window, within }),
   screenAct: (act: ScreenAct, confirmed = false) => invoke<ScreenActResult>("screen_act", { act, confirmed }),
   screenAnswer: (id: number, yes: boolean) => invoke<void>("screen_answer", { id, yes }),
-  screenResume: () => invoke<void>("screen_resume"),
+  screenResume: () => invoke<boolean>("screen_resume"),
   screenRoutines: () => invoke<Routine[]>("screen_routines"),
   screenForgetRoutine: (said: string) => invoke<void>("screen_forget_routine", { said }),
   screenReplay: (said: string) => invoke<{ done: boolean; said: string }>("screen_replay", { said }),

@@ -425,10 +425,27 @@ function ScreenSection({ s, set }: { s: Settings; set: (p: Partial<Settings>) =>
           disabled={!reading}
           onChange={(v) => set({ screenActions: v })}
           label="Let the main session press, scroll and type there too"
-          hint="It can press buttons, flip switches, open menus and scroll, through Windows' accessibility tree. It can also type and press keys. It asks you here before every click and all typing, showing the exact text; focus and scroll don't ask. It never types into password fields, terminals, PowerShell or the Run box. Press Esc twice, or move the mouse or press a key while it acts, to stop it."
+          hint="It can press buttons, flip switches, open menus and scroll, through Windows' accessibility tree. It can also type and press keys. It asks you here first, as often as you choose below; focus and scroll don't ask. It never types into password fields, terminals, PowerShell or the Run box. Press Esc twice, or move the mouse or press a key while it acts, to stop it."
         />
       </Group>
       <Group title="Once it may press, scroll and type">
+        <Row
+          label="Ask before"
+          hint="Every action: a card before each click and all typing, with the exact text. Only risky ones: ordinary clicks and typing into an empty or open text field just happen. It still asks before it sends, deletes, pays, closes, replaces text, presses Enter or a shortcut, or types where it can't see the field."
+        >
+          {(ids) => (
+            <select
+              {...ids}
+              className={`${inputClass} !w-[200px]`}
+              disabled={!acting}
+              value={s.screenAsk ?? "every"}
+              onChange={(e) => set({ screenAsk: e.target.value as Settings["screenAsk"] })}
+            >
+              <option value="every">Every action</option>
+              <option value="risky">Only risky ones</option>
+            </select>
+          )}
+        </Row>
         <Toggle
           checked={acting && (s.screenRoutines ?? true)}
           disabled={!acting}
