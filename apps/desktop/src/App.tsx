@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import {
   boot,
   closeScreen,
@@ -29,6 +29,7 @@ import { AGENTS, api } from "./api";
 import { AGENT_INFO, statusLine } from "./agents";
 import { Archive, ArchiveRestore, Blocks, BookOpen, CircleStop, Keyboard, Network, Orbit, PanelLeft, PanelRight, Plus, ScanEye, Settings2 } from "lucide-react";
 import { MOD, hasMod, isMac, shortcut } from "./platform";
+import { paletteOf } from "./themes";
 
 // Loaded the first time they open, to keep start-up light.
 const SettingsDialog = lazy(() => import("./components/SettingsDialog").then((m) => ({ default: m.SettingsDialog })));
@@ -54,7 +55,8 @@ const SHORTCUTS: [string[], string][] = [
   [[MOD, "/"], "Show these shortcuts"],
 ];
 
-function useTheme(pref: string | undefined): string {
+/** Puts the theme and its colours on the page. Returns both as one word, for what has to redraw. */
+function useTheme(pref: string | undefined, palette: string | undefined): string {
   const [sys, setSys] = useState(() => (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"));
   useEffect(() => {
     const mq = window.matchMedia("(prefers-color-scheme: light)");
@@ -63,10 +65,13 @@ function useTheme(pref: string | undefined): string {
     return () => mq.removeEventListener("change", f);
   }, []);
   const theme = !pref || pref === "system" ? sys : pref;
-  useEffect(() => {
+  const colours = paletteOf(palette).value;
+  // Before any other effect: a terminal reads its colours off the page when these change.
+  useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
-  }, [theme]);
-  return theme;
+    document.documentElement.dataset.palette = colours;
+  }, [theme, colours]);
+  return `${theme} ${colours}`;
 }
 
 /** Something that went wrong, in the corner until you close it. */
@@ -91,8 +96,9 @@ export default function App() {
   const tasks = useApp((s) => s.tasks);
   const selected = useApp((s) => s.selected);
   const pref = useApp((s) => s.settings?.theme);
+  const palette = useApp((s) => s.settings?.palette);
   const screenOpen = useApp((s) => s.screen.open);
-  const theme = useTheme(pref);
+  const theme = useTheme(pref, palette);
   const [dialog, setDialog] = useState<DialogName | null>(null);
   const [finding, setFinding] = useState(false);
   const [goto, setGoto] = useState<{ section?: SectionId; find?: { label: string } }>({});

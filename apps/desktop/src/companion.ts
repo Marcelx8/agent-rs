@@ -33,6 +33,8 @@ export interface OrbState {
   wakeWord: string;
   /** The app's light or dark theme. */
   theme: string;
+  /** The app's colour theme. */
+  palette: string;
 }
 
 /** How long it stays awake after the wake words, or after answering. */
@@ -154,7 +156,7 @@ function push() {
   const p = voice.getPlayer();
   const words = p.phase === "playing" && p.line ? p.line : Date.now() < captionUntil ? caption : "";
   const s = settings();
-  const state: OrbState = { phase: phase(), level: p.phase === "playing" ? voice.loudness() : mic ? level : 0, caption: failed || words, mode: s.mode, wakeWord: s.wakeWord, theme: document.documentElement.dataset.theme ?? "dark" };
+  const state: OrbState = { phase: phase(), level: p.phase === "playing" ? voice.loudness() : mic ? level : 0, caption: failed || words, mode: s.mode, wakeWord: s.wakeWord, theme: document.documentElement.dataset.theme ?? "dark", palette: document.documentElement.dataset.palette ?? "" };
   void emitTo("companion", "companion-state", state).catch(() => {});
 }
 
@@ -231,6 +233,10 @@ export async function startCompanion() {
       push();
     }),
   );
+  // A theme change reaches the orb at once, even while the mic is off and nothing else sends.
+  const looks = new MutationObserver(push);
+  looks.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-palette"] });
+  unlisten.push(() => looks.disconnect());
   // The push-to-talk key wakes the companion instead of listening on its own.
   setPttHandler(() => {
     voice.stop();

@@ -10,7 +10,7 @@ import type { OrbState } from "../companion";
 import { OrbCanvas } from "../orb/OrbCanvas";
 import { BEAD, SIZE } from "../orb/paint";
 
-const START: OrbState = { phase: "starting", level: 0, caption: "", mode: "wake", wakeWord: "Hey Claude", theme: "dark" };
+const START: OrbState = { phase: "starting", level: 0, caption: "", mode: "wake", wakeWord: "Hey Claude", theme: "dark", palette: "" };
 
 const WORDS: Record<OrbState["phase"], string> = {
   starting: "Starting the mic",
@@ -38,9 +38,11 @@ export function Orb() {
     return () => void off.then((f) => f());
   }, []);
 
-  useEffect(() => {
+  // Before the drawing below looks up its colours.
+  useLayoutEffect(() => {
     document.documentElement.dataset.theme = s.theme;
-  }, [s.theme]);
+    document.documentElement.dataset.palette = s.palette;
+  }, [s.theme, s.palette]);
 
   // The caption stays a moment after the main window clears it, then fades.
   useEffect(() => {
@@ -73,7 +75,7 @@ export function Orb() {
 
       {/* The drawing is bigger than the bead, for its glow. Only the bead takes clicks. */}
       <div aria-hidden className="absolute right-0 bottom-0 pointer-events-none">
-        <OrbCanvas phase={s.phase} level={s.level} />
+        <OrbCanvas phase={s.phase} level={s.level} palette={s.palette} />
       </div>
 
       <div ref={orb} className="group absolute" style={{ right: SIZE / 2 - BEAD, bottom: SIZE / 2 - BEAD, width: BEAD * 2, height: BEAD * 2 }}>

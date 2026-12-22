@@ -524,7 +524,7 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
                 disabled={(!text.trim() && !images.length) || sending}
                 aria-label="Send"
                 title="Send"
-                className="grid place-items-center size-8 rounded-full bg-accent text-white hover:brightness-110 disabled:opacity-35 disabled:pointer-events-none transition [&_svg]:size-4"
+                className="grid place-items-center size-8 rounded-full bg-accent text-base hover:brightness-110 disabled:opacity-35 disabled:pointer-events-none transition [&_svg]:size-4"
               >
                 <ArrowUp />
               </button>

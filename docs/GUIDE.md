@@ -158,7 +158,7 @@ Mocks work in the preview much as in a browser: scripts run, and styles, fonts, 
 
 **Tables** have an expand button that opens them full size.
 
-**Diagrams.** A ` ```mermaid ` block in a reply draws as a diagram: flowcharts, sequence diagrams, state machines, entity relationships, timelines and the rest of Mermaid. It follows the light or dark theme. Click the expand button to see it full size. If the diagram has a mistake, you see its source and the first error instead.
+**Diagrams.** A ` ```mermaid ` block in a reply draws as a diagram: flowcharts, sequence diagrams, state machines, entity relationships, timelines and the rest of Mermaid. It takes its colours from the theme you picked. Click the expand button to see it full size. If the diagram has a mistake, you see its source and the first error instead.
 
 **Charts.** A ` ```chart ` block holding JSON draws as a chart, with a tooltip on hover and a **Show as table** switch:
 
@@ -406,6 +406,7 @@ With **Read the answer as it's written** on, the reply to a spoken message is re
 
 A small round agent that floats over every other app and listens without a key, like Skydive. Turn it on with the **orbit** button at the top of the session list. agent-rs then minimises itself into the orb, in the bottom-right corner of your screen.
 
+- Its colours follow the colour theme you picked in **Settings > General**. Amber for "needs you" and red for an error or a stop stay the same in every theme.
 - **Click the orb** to bring agent-rs back and end companion mode. **Drag it** to move it. Everything around the orb lets clicks through to the app underneath.
 - The particles inside it show what it's doing. They drift slowly while it **waits for the wake words**, gather into a shell when it's **listening**, and ripple with your voice as you speak. They circle in tilted rings while it's **thinking** and run as a wave while it's **speaking**. One amber ring with a question mark means it **needs your yes**. Settled grey dust means **paused**, and a still red core means it **stopped acting on your screen**.
 - What it heard and what it's answering show in a bubble beside it.
@@ -563,7 +564,7 @@ Open it with **Ctrl+,** or the sliders button at the bottom of the session list.
 
 **Find a setting** (**Ctrl+F**) searches every section by name and by everyday words, like "mic", "wake" or "dark". Press Enter to go to the first match. **Ctrl+K** finds settings too, from anywhere in the app.
 
-- **General:** the theme (light, dark, or follow the system), and **Send with Enter** (the default: Enter sends and Shift+Enter starts a new line; turn it off to send with Ctrl+Enter).
+- **General:** the theme (light, dark, or follow the system), the colour theme (see below), and **Send with Enter** (the default: Enter sends and Shift+Enter starts a new line; turn it off to send with Ctrl+Enter).
 - **Replies:** how long answers are, reactions, pushing back, and the preferences it keeps. See **How the AI talks to you**.
 - **New sessions:** the agent and trust level a new session starts with, where sessions run (on Windows, natively or in WSL), and a way to **Agents** for sign-in.
 - **Local model:** the llama-server address and **Run everything locally**.
@@ -573,3 +574,14 @@ Open it with **Ctrl+,** or the sliders button at the bottom of the session list.
 - **Pictures:** picture size, and reading the text in pictures.
 - **Screen:** what the main session may see and do in your other apps. Each switch waits for the one it depends on.
 - **About:** which build this is, and the folder with your tasks and logs.
+
+**Colour themes.** **Settings > General > Colour theme** has six, each in a dark and a light version:
+
+- **Switchboard:** blue graphite with a clear blue, the look agent-rs came with.
+- **Ink:** black, white and grey.
+- **Tide:** deep sea blue-green with bright cyan.
+- **Heather:** moorland green with heather purple.
+- **Plum:** dark plum with pink.
+- **Walnut:** warm brown with steel blue.
+
+Pick one and the whole app changes at once: sessions, terminals, diagrams and the companion orb. **Theme** above it still decides between dark and light. Whichever you use, amber always means that something needs you, red that something went wrong, and green that it's running. A few session colours change with the theme, so that none of them looks like its buttons.

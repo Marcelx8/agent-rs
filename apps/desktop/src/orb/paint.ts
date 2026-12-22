@@ -44,9 +44,9 @@ export function paint(g: CanvasRenderingContext2D, f: Field) {
 
   // The glass.
   const body = g.createRadialGradient(C - 12, C - 16, 4, C, C, BEAD);
-  body.addColorStop(0, "rgb(43,51,74)");
-  body.addColorStop(0.55, "rgb(23,28,43)");
-  body.addColorStop(1, "rgb(12,15,25)");
+  body.addColorStop(0, rgba(f.tint.glass[0], 1));
+  body.addColorStop(0.55, rgba(f.tint.glass[1], 1));
+  body.addColorStop(1, rgba(f.tint.glass[2], 1));
   disc(g, BEAD, body);
   const lit = g.createRadialGradient(C, C, 0, C, C, BEAD);
   lit.addColorStop(0, rgba(f.color, 0.3 * glow));

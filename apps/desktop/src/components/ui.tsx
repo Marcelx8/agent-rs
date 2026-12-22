@@ -293,7 +293,7 @@ export function Toggle({
           onClick={() => onChange(!checked)}
           className={`mt-0.5 relative block h-5 w-9 rounded-full transition-colors disabled:opacity-45 ${checked ? "bg-accent" : "bg-muted/45"}`}
         >
-          <span className={`absolute top-1/2 -translate-y-1/2 size-3.5 rounded-full bg-white shadow transition-[left] ${checked ? "left-[19px]" : "left-[3px]"}`} />
+          <span className={`absolute top-1/2 -translate-y-1/2 size-3.5 rounded-full shadow transition-[left] ${checked ? "left-[19px] bg-[var(--c-knob)]" : "left-[3px] bg-white"}`} />
         </button>
       )}
     </Row>

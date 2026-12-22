@@ -22,9 +22,22 @@ export type Phase =
 
 type Rgb = readonly [number, number, number];
 
+/** The colours that follow the app's colour theme. The orb is dark glass in light themes too. */
+export interface Tint {
+  /** Waiting for the wake words. */
+  idle: Rgb;
+  /** Listening to you, and answering. */
+  live: Rgb;
+  think: Rgb;
+  /** Starting, or paused. */
+  rest: Rgb;
+  /** The glass, from its lit side to its edge. */
+  glass: readonly [Rgb, Rgb, Rgb];
+}
+
 interface Look {
-  /** Particle and glow colour. The orb is dark glass in both themes, so there's one set. */
-  color: Rgb;
+  /** Particle and glow colour: the theme's, or one that is the same in every theme. */
+  color: Rgb | Exclude<keyof Tint, "glass">;
   /** How strongly it lights up the glass and the air around it, 0-1. */
   glow: number;
   /** Frames a second. 0 is a still picture: drawn once it has settled, then nothing runs. */
@@ -33,23 +46,33 @@ interface Look {
   calmFps?: number;
 }
 
-const BLUE: Rgb = [143, 179, 255];
 const GREEN: Rgb = [92, 200, 176];
-const VIOLET: Rgb = [179, 146, 240];
 const AMBER: Rgb = [242, 184, 75];
 const RED: Rgb = [229, 101, 91];
-const GREY: Rgb = [138, 147, 168];
 
-/** Colours follow the app's lamps: green hears you, amber needs you, red is wrong. */
+/** Switchboard's colours, until the page says otherwise. */
+export const SWITCHBOARD: Tint = {
+  idle: [150, 170, 214],
+  live: [143, 179, 255],
+  think: [179, 146, 240],
+  rest: [138, 147, 168],
+  glass: [
+    [43, 51, 74],
+    [23, 28, 43],
+    [12, 15, 25],
+  ],
+};
+
+/** Green hears you, amber needs you, red is wrong: the app's lamps, the same in every theme. */
 export const LOOK: Record<Phase, Look> = {
-  starting: { color: GREY, glow: 0.15, fps: 20 },
-  listening: { color: [150, 170, 214], glow: 0.22, fps: 20, calmFps: 10 },
-  awake: { color: BLUE, glow: 0.65, fps: 30 },
+  starting: { color: "rest", glow: 0.15, fps: 20 },
+  listening: { color: "idle", glow: 0.22, fps: 20, calmFps: 10 },
+  awake: { color: "live", glow: 0.65, fps: 30 },
   hearing: { color: GREEN, glow: 0.6, fps: 30 },
-  thinking: { color: VIOLET, glow: 0.6, fps: 30 },
-  speaking: { color: BLUE, glow: 0.55, fps: 30 },
+  thinking: { color: "think", glow: 0.6, fps: 30 },
+  speaking: { color: "live", glow: 0.55, fps: 30 },
   asking: { color: AMBER, glow: 0.55, fps: 30, calmFps: 15 },
-  paused: { color: GREY, glow: 0, fps: 0 },
+  paused: { color: "rest", glow: 0, fps: 0 },
   stopped: { color: RED, glow: 0.2, fps: 0 },
   error: { color: RED, glow: 0.3, fps: 0 },
 };
@@ -239,6 +262,7 @@ export class Field {
   /** The same, one step earlier, for the streaks behind fast ones. */
   readonly before = new Float32Array(COUNT * 4);
   readonly color: [number, number, number];
+  tint: Tint;
   glow: number;
   /** The loudness as drawn: it follows the reported one smoothly. */
   level = 0;
@@ -248,12 +272,25 @@ export class Field {
   private changedAt = -CHANGE_S;
   private spot = new Float32Array(4);
 
-  constructor(phase: Phase) {
+  constructor(phase: Phase, tint: Tint = SWITCHBOARD) {
     this.phase = phase;
-    this.color = [...LOOK[phase].color];
+    this.tint = tint;
+    this.color = [...this.target()];
     this.glow = LOOK[phase].glow;
     this.fill(this.now);
     this.before.set(this.now);
+  }
+
+  /** The colour of the state it's in. */
+  private target(): Rgb {
+    const { color } = LOOK[this.phase];
+    return typeof color === "string" ? this.tint[color] : color;
+  }
+
+  /** Take on another theme's colours, at once. */
+  dye(tint: Tint) {
+    this.tint = tint;
+    this.color.splice(0, 3, ...this.target());
   }
 
   /** Take on a new state from wherever the particles are now. */
@@ -270,7 +307,7 @@ export class Field {
     this.time = 0.6;
     this.changedAt = -CHANGE_S;
     this.level = 0.5;
-    this.color.splice(0, 3, ...LOOK[phase].color);
+    this.color.splice(0, 3, ...this.target());
     this.glow = LOOK[phase].glow;
     this.fill(this.now);
     this.before.set(this.now);
@@ -287,10 +324,10 @@ export class Field {
     dt = Math.min(dt, 0.12);
     this.time += dt;
     this.level += (Math.min(1, Math.max(0, level)) - this.level) * (1 - Math.exp(-dt * 11));
-    const look = LOOK[this.phase];
+    const color = this.target();
     const k = this.changing ? 1 - Math.exp(-dt * 7) : 1;
-    for (let c = 0; c < 3; c++) this.color[c] += (look.color[c] - this.color[c]) * k;
-    this.glow += (look.glow - this.glow) * k;
+    for (let c = 0; c < 3; c++) this.color[c] += (color[c] - this.color[c]) * k;
+    this.glow += (LOOK[this.phase].glow - this.glow) * k;
     this.before.set(this.now);
     this.fill(this.now);
   }

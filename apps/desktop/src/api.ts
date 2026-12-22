@@ -125,6 +125,8 @@ export interface Settings {
   defaultBackend: Backend;
   defaultLevel: Level;
   theme: "system" | "dark" | "light";
+  /** Which colours, in dark and in light: a value from themes.ts. */
+  palette: string;
   useLoginOnly: boolean;
   checkLoginOnStart: boolean;
   localUrl: string;

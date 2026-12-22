@@ -199,8 +199,14 @@ function themeVars() {
   };
 }
 
+/** Light or dark, and which colours: a drawing made for one doesn't fit another. */
+function themeNow() {
+  const { theme, palette } = document.documentElement.dataset;
+  return `${theme ?? "dark"} ${palette ?? ""}`;
+}
+
 async function renderMermaid(code: string): Promise<string> {
-  const theme = document.documentElement.dataset.theme ?? "dark";
+  const theme = themeNow();
   const key = `${theme}\n${code}`;
   const hit = cache.get(key);
   if (hit) return hit;
@@ -217,10 +223,10 @@ async function renderMermaid(code: string): Promise<string> {
 }
 
 function useTheme() {
-  const [theme, setTheme] = useState(() => document.documentElement.dataset.theme);
+  const [theme, setTheme] = useState(themeNow);
   useEffect(() => {
-    const o = new MutationObserver(() => setTheme(document.documentElement.dataset.theme));
-    o.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    const o = new MutationObserver(() => setTheme(themeNow()));
+    o.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-palette"] });
     return () => o.disconnect();
   }, []);
   return theme;

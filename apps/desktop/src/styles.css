@@ -36,6 +36,8 @@
   --s5: #e6c76b;
   --s6: #d98ce8;
   --s7: #c9b28a;
+  /* The dot in a switch that is on. */
+  --c-knob: #ffffff;
   --c-shadow: 0 18px 50px -12px rgba(0, 0, 0, 0.55);
   color-scheme: dark;
 }
@@ -67,6 +69,180 @@
   --s7: #86704a;
   --c-shadow: 0 18px 50px -14px rgba(28, 34, 48, 0.28);
   color-scheme: light;
+}
+
+/* Colour themes. Each one changes the panels, the text and the accent, in dark
+   and in light. The lamps (green, amber, red) stay as they are, so "needs you"
+   looks the same in all of them. Where a session colour would look like the
+   theme's accent, that slot turns blue instead: the accent belongs to the main
+   session. scripts/themes.test.mjs checks the contrast and the colours. */
+
+/* Ink: black and white, with no colour of its own. */
+[data-theme="dark"][data-palette="ink"] {
+  --c-base: #121214;
+  --c-panel: #1c1c1e;
+  --c-raised: #272729;
+  --c-line: #323234;
+  --c-text: #e8e8e9;
+  --c-muted: #959597;
+  --c-accent: #e7e7eb;
+  --c-knob: #121214;
+}
+[data-theme="light"][data-palette="ink"] {
+  --c-base: #eeeef0;
+  --c-panel: #ffffff;
+  --c-raised: #f5f5f7;
+  --c-line: #d9d9dc;
+  --c-text: #212123;
+  --c-muted: #636365;
+  --c-accent: #26262a;
+}
+
+/* Tide: deep sea blue-green, cyan accent. */
+[data-theme="dark"][data-palette="tide"] {
+  --c-base: #0d1e26;
+  --c-panel: #142932;
+  --c-raised: #1a343f;
+  --c-line: #253f4a;
+  --c-text: #e0eaee;
+  --c-muted: #819aa5;
+  --c-accent: #58cbef;
+  --s4: #8fb3ff;
+}
+[data-theme="light"][data-palette="tide"] {
+  --c-base: #e5f1f6;
+  --c-panel: #fcfefe;
+  --c-raised: #f0f7fa;
+  --c-line: #ccdce4;
+  --c-text: #11242d;
+  --c-muted: #4f6773;
+  --c-accent: #006f97;
+  --s4: #2f5fd0;
+}
+
+/* Heather: moorland green, heather purple accent. */
+[data-theme="dark"][data-palette="heather"] {
+  --c-base: #18201c;
+  --c-panel: #202a26;
+  --c-raised: #28352f;
+  --c-line: #34413a;
+  --c-text: #e4e9e7;
+  --c-muted: #8c9993;
+  --c-accent: #c19eed;
+  --s0: #5f97f4;
+  --s6: #9ad0ff;
+}
+[data-theme="light"][data-palette="heather"] {
+  --c-base: #e9f1ed;
+  --c-panel: #fcfefd;
+  --c-raised: #f2f7f5;
+  --c-line: #d1dcd7;
+  --c-text: #1a241f;
+  --c-muted: #5a6761;
+  --c-accent: #7842b1;
+  --s0: #2f5fd0;
+  --s6: #3b4a78;
+}
+
+/* Plum: dark plum, pink accent. */
+[data-theme="dark"][data-palette="plum"] {
+  --c-base: #231722;
+  --c-panel: #2f202d;
+  --c-raised: #3c2a3a;
+  --c-line: #483646;
+  --c-text: #ede5ec;
+  --c-muted: #a18e9f;
+  --c-accent: #f59ac5;
+  --s1: #8fb3ff;
+}
+[data-theme="light"][data-palette="plum"] {
+  --c-base: #f3ecf2;
+  --c-panel: #fefdfe;
+  --c-raised: #f9f4f8;
+  --c-line: #e0d5df;
+  --c-text: #2a1c28;
+  --c-muted: #6f5c6d;
+  --c-accent: #ab2f80;
+  --s1: #2f5fd0;
+}
+
+/* Walnut: warm brown, steel blue accent. */
+[data-theme="dark"][data-palette="walnut"] {
+  --c-base: #211a17;
+  --c-panel: #2c231f;
+  --c-raised: #372d27;
+  --c-line: #433833;
+  --c-text: #ece7e4;
+  --c-muted: #9e938d;
+  --c-accent: #90bce9;
+}
+[data-theme="light"][data-palette="walnut"] {
+  --c-base: #f3edea;
+  --c-panel: #fefdfd;
+  --c-raised: #f9f5f3;
+  --c-line: #e0d7d2;
+  --c-text: #281f1b;
+  --c-muted: #6b615b;
+  --c-accent: #2c5e8e;
+}
+
+/* The companion orb in each theme: its glass, and the colours for waiting, for
+   listening and answering, for thinking and for being off. It's dark glass in
+   light themes too. Green, amber and red are fixed, in orb/field.ts. */
+:root,
+[data-palette="switchboard"] {
+  --orb-idle: #96aad6;
+  --orb-live: #8fb3ff;
+  --orb-think: #b392f0;
+  --orb-rest: #8a93a8;
+  --orb-glass-1: #2b334a;
+  --orb-glass-2: #171c2b;
+  --orb-glass-3: #0c0f19;
+}
+[data-palette="ink"] {
+  --orb-idle: #a3a3a8;
+  --orb-live: #e4e6ee;
+  --orb-think: #a4b4d6;
+  --orb-rest: #8f8f94;
+  --orb-glass-1: #3a3a3e;
+  --orb-glass-2: #1d1d20;
+  --orb-glass-3: #0e0e10;
+}
+[data-palette="tide"] {
+  --orb-idle: #7fb2c6;
+  --orb-live: #58cbef;
+  --orb-think: #959bff;
+  --orb-rest: #7d929c;
+  --orb-glass-1: #1c4454;
+  --orb-glass-2: #0f2731;
+  --orb-glass-3: #08161d;
+}
+[data-palette="heather"] {
+  --orb-idle: #a9a0c4;
+  --orb-live: #c19eed;
+  --orb-think: #74a2f7;
+  --orb-rest: #8a9690;
+  --orb-glass-1: #2d4138;
+  --orb-glass-2: #18241f;
+  --orb-glass-3: #0c1411;
+}
+[data-palette="plum"] {
+  --orb-idle: #c79fb6;
+  --orb-live: #f59ac5;
+  --orb-think: #b392f0;
+  --orb-rest: #99869a;
+  --orb-glass-1: #4a2c45;
+  --orb-glass-2: #291826;
+  --orb-glass-3: #160c15;
+}
+[data-palette="walnut"] {
+  --orb-idle: #a8b4c0;
+  --orb-live: #90bce9;
+  --orb-think: #c0a2e0;
+  --orb-rest: #968b85;
+  --orb-glass-1: #47382f;
+  --orb-glass-2: #261d18;
+  --orb-glass-3: #140f0c;
 }
 
 @theme {

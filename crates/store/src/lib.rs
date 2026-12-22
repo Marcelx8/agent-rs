@@ -166,6 +166,10 @@ pub struct Settings {
     pub default_level: Level,
     #[serde(default = "default_theme")]
     pub theme: String,
+    /// The colour theme, a name from the app's `themes.ts`. A name the app
+    /// doesn't know looks like the default.
+    #[serde(default = "default_palette")]
+    pub palette: String,
     /// Claude Code uses only the saved /login: CLAUDE_CODE_OAUTH_TOKEN and
     /// ANTHROPIC_API_KEY are not passed on to the sessions.
     #[serde(default = "yes")]
@@ -383,6 +387,10 @@ fn default_theme() -> String {
     "system".into()
 }
 
+fn default_palette() -> String {
+    "switchboard".into()
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
@@ -393,6 +401,7 @@ impl Default for Settings {
             default_model: None,
             default_level: Level::Ask,
             theme: default_theme(),
+            palette: default_palette(),
             use_login_only: true,
             check_login_on_start: true,
             local_url: default_local_url(),

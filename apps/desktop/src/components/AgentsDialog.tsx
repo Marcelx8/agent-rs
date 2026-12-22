@@ -674,7 +674,7 @@ function SignStep({ n, state, title, children }: { n: number; state: "done" | "n
     <li className="flex gap-3">
       <span
         className={`grid place-items-center size-[20px] shrink-0 rounded-full text-[11px] font-semibold mt-px ${
-          state === "done" ? "bg-run/15 text-run" : state === "now" ? "bg-accent text-white" : "bg-raised text-muted"
+          state === "done" ? "bg-run/15 text-run" : state === "now" ? "bg-accent text-base" : "bg-raised text-muted"
         }`}
       >
         {state === "done" ? <CheckIcon className="size-3" /> : n}

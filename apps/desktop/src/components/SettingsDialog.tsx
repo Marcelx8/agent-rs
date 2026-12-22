@@ -27,7 +27,9 @@ import { changeSettings, flushSettings, freshSettings, getState, retrySettings, 
 import { Button, Dialog, Group, IconButton, inputClass, Row, Segments, TextInput, Toggle } from "./ui";
 import { VoiceSection } from "./VoiceSettings";
 import { CommandsSection, CompanionSection, PicturesSection } from "./CommandSettings";
+import { ThemePicker } from "./ThemePicker";
 import { findSettings, hiddenSections, SECTIONS, type SectionId } from "./settingsIndex";
+import { paletteOf } from "../themes";
 import { hasMod, isMac, shortcut } from "../platform";
 
 const STYLES = [
@@ -274,6 +276,9 @@ export function SettingsDialog({
                 <Group>
                   <Row label="Theme">
                     {() => <Segments label="Theme" value={s.theme} options={THEMES} onChange={(theme) => set({ theme })} />}
+                  </Row>
+                  <Row label="Colour theme" hint={paletteOf(s.palette).hint} wide>
+                    {(ids) => <ThemePicker {...ids} value={s.palette} onChange={(palette) => set({ palette })} />}
                   </Row>
                   <Toggle
                     checked={s.sendWithEnter}

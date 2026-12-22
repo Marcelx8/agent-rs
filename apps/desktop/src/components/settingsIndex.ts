@@ -27,7 +27,8 @@ export const SECTIONS: { id: SectionId; title: string; about: string }[] = [
 
 /** `label` is the name on screen; `words` are other things someone might type to find it. */
 export const SETTINGS: { section: SectionId; label: string; words?: string }[] = [
-  { section: "general", label: "Theme", words: "dark light system appearance colour color" },
+  { section: "general", label: "Theme", words: "dark light system appearance" },
+  { section: "general", label: "Colour theme", words: "color colors palette look accent switchboard ink black white monochrome tide cyan heather purple green plum pink walnut brown warm" },
   { section: "general", label: "Send with Enter", words: "ctrl shift new line composer keyboard" },
 
   { section: "replies", label: "Reply length", words: "brief balanced detailed short long style tone" },
