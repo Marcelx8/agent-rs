@@ -15,7 +15,8 @@ pub const GPU: bool = cfg!(feature = "gpu-whisper");
 
 /// The prompt Whisper is given: a short, natural sentence, since a bare list
 /// of names is sometimes typed back out on a quiet clip.
-pub fn prompt(wake_word: &str, apps: &[String]) -> String {
+/// `phrases`: what you had remembered steps kept under, newest first.
+pub fn prompt(wake_word: &str, apps: &[String], phrases: &[String]) -> String {
     let mut names: Vec<&str> = Vec::new();
     for a in apps {
         let a = a.trim();
@@ -33,11 +34,22 @@ pub fn prompt(wake_word: &str, apps: &[String]) -> String {
     }
     let wake = wake_word.trim().replace('\0', "");
     let wake = if wake.is_empty() { "Hey Claude" } else { &wake };
-    if names.is_empty() {
+    let mut out = if names.is_empty() {
         format!("{wake}, open the app.")
     } else {
         format!("{wake}, open {}.", names.join(", "))
+    };
+    for p in phrases
+        .iter()
+        .map(|p| p.trim())
+        .filter(|p| !p.is_empty() && p.len() <= 60 && !p.contains('\0'))
+        .take(5)
+    {
+        let mut c = p.chars();
+        let first = c.next().map(|f| f.to_uppercase().to_string());
+        out.push_str(&format!(" {}{}.", first.unwrap_or_default(), c.as_str()));
     }
+    out
 }
 
 #[cfg(feature = "whisper-cpp")]
@@ -145,9 +157,13 @@ mod tests {
         ]
         .map(String::from);
         assert_eq!(
-            prompt("Hey Claude", &apps),
+            prompt("Hey Claude", &apps, &[]),
             "Hey Claude, open WhatsApp, Spotify, Notepad."
         );
-        assert_eq!(prompt("", &[]), "Hey Claude, open the app.");
+        assert_eq!(prompt("", &[], &[]), "Hey Claude, open the app.");
+        assert_eq!(
+            prompt("", &[], &["turn bluetooth off".into(), " ".into()]),
+            "Hey Claude, open the app. Turn bluetooth off."
+        );
     }
 }

@@ -358,7 +358,7 @@ export type ScreenAct = {
 };
 
 /** Screen steps kept to run again when their words are said. */
-export type RoutineStep = { action: string; role?: string; name?: string; direction?: string; keys?: string };
+export type RoutineStep = { action: string; role?: string; name?: string; direction?: string; keys?: string; to?: "on" | "off" };
 export type Routine = { said: string; app: string; steps: RoutineStep[]; made: number; runs: number };
 
 /** What an action did, with the window after it. */
@@ -425,7 +425,8 @@ export const api = {
     invoke<boolean>("listen_feed", new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength), {
       headers: { "x-rate": String(rate), "x-listen": String(id) },
     }),
-  listenFinish: (id: number) => invoke<{ text: string; heard: boolean }>("listen_finish", { id }),
+  /** `heldMs` and `micMs` (how long the key was down, and the mic took to start) only go in the log. */
+  listenFinish: (id: number, heldMs?: number, micMs?: number) => invoke<{ text: string; heard: boolean }>("listen_finish", { id, heldMs, micMs }),
   listenCancel: () => invoke<void>("listen_cancel"),
   /** Hands-free: type out two stretches of speech together (a short one and the next). */
   listenJoin: (id: number, first: number, second: number) => invoke<string>("listen_join", { id, first, second }),

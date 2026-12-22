@@ -31,7 +31,7 @@ export function CommandPill({ onSettings }: { onSettings: () => void }) {
                 />
               ))}
             </span>
-            <span className="text-muted">{p.speech ? "Listening" : "Hold the key and talk"}</span>
+            <span className="text-muted">{p.speech ? "Listening" : p.ready ? "Hold the key and talk" : "Starting the mic…"}</span>
           </>
         ) : p.phase === "thinking" ? (
           <>

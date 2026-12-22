@@ -214,11 +214,13 @@ pub fn speech(v: &agent_store::VoiceSettings) -> String {
     };
     match (lang, size) {
         // Turbo knows every language; without it (no card, not downloaded,
-        // or a build without whisper.cpp) the base models are used.
+        // or a build without whisper.cpp) the best English model that's
+        // here is used, or the base one for other languages.
         (_, "turbo") if turbo_ready() => {
             format!("{}|turbo", if lang.is_empty() { "en" } else { lang })
         }
         ("" | "en", "small" | "distil-small") => format!("en|{size}"),
+        ("" | "en", "turbo") => format!("en|{}", best_english()),
         _ => lang.to_string(),
     }
 }

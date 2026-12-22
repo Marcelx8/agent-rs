@@ -92,6 +92,7 @@ impl Cmd {
             role: self.role.clone(),
             steps: Vec::new(),
             remember: None,
+            to: None,
         }
     }
 }

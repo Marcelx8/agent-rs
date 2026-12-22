@@ -50,6 +50,8 @@ struct Clip {
 const PREROLL: usize = 4_800;
 /// How much sound is kept for the lead-in, 20 s at 16 kHz.
 const HISTORY: usize = 320_000;
+/// How much sound a held key keeps, 5 minutes at 16 kHz.
+const HELD_MOST: usize = 4_800_000;
 /// Stretches kept for joining.
 const KEEP_CLIPS: usize = 4;
 
@@ -61,11 +63,14 @@ struct Live {
     /// 16 kHz samples waiting for a whole detector window.
     pending16: Vec<f32>,
     vad: SileroVad,
-    /// Whisper's work on each stretch of speech, in order.
-    jobs: Vec<tauri::async_runtime::JoinHandle<Result<String, String>>>,
+    /// While a key is held: all the cleaned 16 kHz sound. Holding the key
+    /// says it's speech, so nothing is cut out of it.
+    held: Vec<f32>,
+    /// While a key is held: stretches of speech the detector found.
+    stretches: u32,
     /// Whether the detector heard a voice at all.
     heard: bool,
-    /// Hands-free: stretches of speech go to one worker, in order, instead of `jobs`.
+    /// Hands-free: stretches of speech go to one worker, in order, instead of `held`.
     stream: Option<std::sync::mpsc::Sender<Piece>>,
     /// Hands-free: what the mic did lately, for companion.log.
     watch: MicWatch,
@@ -230,6 +235,15 @@ pub fn listen_start(
             .values()
             .cloned()
             .collect();
+        let phrases: Vec<String> = core
+            .store
+            .lock()
+            .unwrap()
+            .routines()
+            .iter()
+            .rev()
+            .map(|r| r.said.clone())
+            .collect();
         let wake = wake_word.clone();
         tauri::async_runtime::spawn(async move {
             let mut names = taught;
@@ -240,7 +254,7 @@ pub fn listen_start(
                     .map(|a| a.name)
                     .filter(|n| plain_app_name(n)),
             );
-            engine.set_hints(crate::gpu_whisper::prompt(&wake, &names));
+            engine.set_hints(crate::gpu_whisper::prompt(&wake, &names, &phrases));
         });
     }
     let stream = hands_free.then(|| {
@@ -259,7 +273,8 @@ pub fn listen_start(
         pending48: Vec::new(),
         pending16: Vec::new(),
         vad,
-        jobs: Vec::new(),
+        held: Vec::new(),
+        stretches: 0,
         heard: false,
         stream,
         watch: MicWatch::new(),
@@ -285,8 +300,6 @@ pub fn listen_start(
 pub fn listen_feed(
     app: AppHandle,
     request: Request<'_>,
-    core: CoreState<'_>,
-    engine: EngineState<'_>,
     listener: State<'_, Listener>,
 ) -> Result<bool, String> {
     let InvokeBody::Raw(bytes) = request.body() else {
@@ -309,7 +322,6 @@ pub fn listen_feed(
         .chunks_exact(4)
         .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
         .collect();
-    let lang = crate::voice_engine::speech(&core.settings().voice);
     let mut slot = listener.live.lock().unwrap();
     let Some(live) = slot.as_mut().filter(|l| l.id == id) else {
         // Stopped or replaced: late pieces are dropped.
@@ -320,7 +332,7 @@ pub fn listen_feed(
         let _ = app.emit_to("main", "wake-spotted", json!({ "id": id }));
     }
     let segments_before = live.heard;
-    live.collect(engine.inner(), &lang);
+    live.collect();
     let speaking = live.vad.is_speech();
     if live.stream.is_some() {
         let w = &mut live.watch;
@@ -373,13 +385,16 @@ pub fn listen_feed(
 /// Let go of the key: the rest is typed out and everything comes back joined.
 #[tauri::command]
 pub async fn listen_finish(
+    app: AppHandle,
     id: u64,
+    held_ms: Option<u32>,
+    mic_ms: Option<u32>,
     core: CoreState<'_>,
     engine: EngineState<'_>,
     listener: State<'_, Listener>,
 ) -> Result<Heard, String> {
     let lang = crate::voice_engine::speech(&core.settings().voice);
-    let jobs = {
+    let (sound, stretches, heard) = {
         let mut slot = listener.live.lock().unwrap();
         let Some(mut live) = slot.take().filter(|l| l.id == id) else {
             return Ok(Heard {
@@ -394,19 +409,40 @@ pub async fn listen_finish(
             live.vad.accept_waveform(rest);
         }
         live.vad.flush();
-        live.collect(engine.inner(), &lang);
-        (std::mem::take(&mut live.jobs), live.heard)
+        live.collect();
+        (std::mem::take(&mut live.held), live.stretches, live.heard)
     };
-    let (jobs, heard) = jobs;
-    let mut parts = Vec::new();
-    for j in jobs {
-        let t = j.await.map_err(|e| e.to_string())??;
-        if !t.trim().is_empty() {
-            parts.push(t.trim().to_string());
-        }
-    }
+    let secs = sound.len() as f32 / 16_000.0;
+    let started = std::time::Instant::now();
+    let text = if heard {
+        let engine = engine.inner().clone();
+        let lang = lang.clone();
+        // The whole of it at once: Whisper gets every word with the ones
+        // around it.
+        tauri::async_runtime::spawn_blocking(move || engine.transcribe_pcm(&level(sound), &lang))
+            .await
+            .map_err(|e| e.to_string())?
+    } else {
+        Ok(String::new())
+    };
+    let ms = |v: Option<u32>| v.map_or("?".to_string(), |v| format!("{:.1}", v as f32 / 1000.0));
+    // Lengths and counts only: never what was said.
+    crate::companion::log(
+        &app,
+        &format!(
+            "held key ({}): held {} s, mic ready after {} s, {secs:.1} s of sound, {stretches} stretches of speech, {} ({} ms)",
+            crate::voice_engine::whisper_for(&lang).id,
+            ms(held_ms),
+            ms(mic_ms),
+            match &text {
+                Ok(t) => format!("{} words", t.split_whitespace().count()),
+                Err(_) => "Whisper failed".into(),
+            },
+            started.elapsed().as_millis()
+        ),
+    );
     Ok(Heard {
-        text: crate::voice::tidy(&parts.join(" ")),
+        text: crate::voice::tidy(text?.trim()),
         heard,
     })
 }
@@ -451,6 +487,8 @@ impl Live {
                 let over = self.history.len().saturating_sub(HISTORY);
                 self.history.drain(..over);
                 self.history_start += over as i64;
+            } else if self.held.len() < HELD_MOST {
+                self.held.extend(chunk.iter().copied());
             }
             if let Some(sp) = self.spotter.as_mut() {
                 if sp.feed(&chunk) {
@@ -476,8 +514,9 @@ impl Live {
         )
     }
 
-    /// Hand each finished stretch of speech to Whisper.
-    fn collect(&mut self, engine: &Arc<Engine>, lang: &str) {
+    /// Take each finished stretch of speech from the detector: to Whisper's
+    /// worker hands-free, only counted while a key is held.
+    fn collect(&mut self) {
         while !self.vad.is_empty() {
             let seg = self.vad.front();
             self.vad.pop();
@@ -510,12 +549,7 @@ impl Live {
                 }
                 continue;
             }
-            let engine = engine.clone();
-            let lang = lang.to_string();
-            self.jobs
-                .push(tauri::async_runtime::spawn_blocking(move || {
-                    engine.transcribe_pcm(&seg.samples, &lang)
-                }));
+            self.stretches += 1;
         }
     }
 }
@@ -828,6 +862,83 @@ mod tests {
         assert_eq!(out[0], 1000.0);
         // Right at the start: nothing before.
         assert_eq!(lead_in(&history, 8000, None, 8000, speech.clone()), speech);
+    }
+
+    /// The old way (each stretch alone) against the whole held sound, on WAV
+    /// files (48 kHz, 16-bit, mono) with the models already downloaded:
+    /// `AGENTRS_WAVS=<dir> AGENTRS_MODELS=<dir> cargo test -p agent-desktop held_key -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn held_key_hears_whole_phrases() {
+        use super::*;
+        let dir = |k: &str| std::path::PathBuf::from(std::env::var(k).unwrap());
+        let engine = Engine::new(dir("AGENTRS_MODELS"));
+        let model = engine.vad_model().unwrap();
+        let mut files: Vec<_> = std::fs::read_dir(dir("AGENTRS_WAVS"))
+            .unwrap()
+            .map(|f| f.unwrap().path())
+            .collect();
+        files.sort();
+        for f in files {
+            let bytes = std::fs::read(&f).unwrap();
+            let sound: Vec<f32> = bytes[46..]
+                .chunks_exact(2)
+                .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32_768.0)
+                .collect();
+            let vad = SileroVad::new(
+                SileroVadConfig {
+                    model: model.to_string_lossy().into_owned(),
+                    threshold: 0.6,
+                    min_speech_duration: 0.3,
+                    min_silence_duration: 0.35,
+                    max_speech_duration: 25.0,
+                    sample_rate: 16_000,
+                    window_size: WINDOW as i32,
+                    provider: Some("cpu".into()),
+                    num_threads: Some(1),
+                    debug: false,
+                },
+                60.0,
+            )
+            .unwrap();
+            let mut live = Live {
+                id: 1,
+                denoise: Some(DenoiseState::new()),
+                pending48: Vec::new(),
+                pending16: Vec::new(),
+                vad,
+                held: Vec::new(),
+                stretches: 0,
+                heard: false,
+                stream: None,
+                watch: MicWatch::new(),
+                history: VecDeque::new(),
+                history_start: 0,
+                last_end: None,
+                seq: 0,
+                spotter: None,
+                spotted_at: None,
+            };
+            for piece in sound.chunks(2048) {
+                live.take(piece, 48_000);
+            }
+            live.vad.flush();
+            let mut stretches = Vec::new();
+            while !live.vad.is_empty() {
+                stretches.push(live.vad.front().samples.clone());
+                live.vad.pop();
+            }
+            let whole = level(std::mem::take(&mut live.held));
+            println!("{}", f.file_stem().unwrap().to_string_lossy());
+            for lang in ["en", "en|small"] {
+                let old: Vec<String> = stretches
+                    .iter()
+                    .map(|s| engine.transcribe_pcm(s, lang).unwrap())
+                    .collect();
+                let new = engine.transcribe_pcm(&whole, lang).unwrap();
+                println!("  {lang:9} old {:?}  new {new:?}", old.join(" "));
+            }
+        }
     }
 
     #[test]

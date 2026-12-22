@@ -501,6 +501,9 @@ pub struct RoutineStep {
     pub direction: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keys: Option<String>,
+    /// For a toggle: "on" or "off", what it was turned to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
 }
 
 /// Routines kept at most; the oldest goes first.
@@ -1246,6 +1249,7 @@ mod tests {
                 name: Some(name.into()),
                 direction: None,
                 keys: None,
+                to: Some("off".into()),
             }],
             made: 1,
             runs: 0,

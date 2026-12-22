@@ -387,6 +387,9 @@ pub struct Act {
     /// saying them again by voice runs the same steps without a model call.
     #[serde(default)]
     pub remember: Option<String>,
+    /// For a remembered toggle: "on" or "off". Never from a tool call.
+    #[serde(skip)]
+    pub to: Option<String>,
 }
 
 /// A control named rather than numbered.
@@ -458,6 +461,8 @@ pub struct Step {
     pub keys: Option<Keys>,
     /// Found by name when it runs; `pick` is filled in then.
     pub named: Option<Named>,
+    /// For a remembered toggle: what it should end up as.
+    pub to: Option<bool>,
 }
 
 /// Characters typed or set in one action, at most.
@@ -932,6 +937,11 @@ pub fn parse_step(act: &Act) -> Result<Step, String> {
         text,
         keys,
         named,
+        to: match act.to.as_deref() {
+            Some("on") if verb == Verb::Toggle => Some(true),
+            Some("off") if verb == Verb::Toggle => Some(false),
+            _ => None,
+        },
     })
 }
 
@@ -954,7 +964,20 @@ pub fn describe_named(step: &Step) -> String {
     if step.named.is_none() && step.verb == Verb::Key {
         return format!("press {input}");
     }
-    describe(step.verb, step.dir, &role, &name, None, &input)
+    // Worded by where it ends up: "turn off".
+    let now = step.to.map(|on| if on { "off" } else { "on" });
+    describe(step.verb, step.dir, &role, &name, now, &input)
+}
+
+/// What a toggle's own words say it would be turned to.
+fn turns(does: &str) -> Option<bool> {
+    if does.starts_with("turn on ") {
+        Some(true)
+    } else if does.starts_with("turn off ") {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// Whether a step not yet found looks risky from what's known of it: its
@@ -1542,7 +1565,10 @@ fn chain(act: &Act, who: Who) -> Result<ActResult, String> {
         Err(stale) => return Ok(stale),
     };
     let place = first_plan.place.clone();
-    let mut lines = vec![format!("1. {}", first_plan.does)];
+    let mut lines = vec![match first.to {
+        Some(_) => format!("1. {}", describe_named(&first)),
+        None => format!("1. {}", first_plan.does),
+    }];
     let mut risky_all = first_plan.risky;
     let mut care = first_plan.care;
     let mut clicks = first_plan.clicks;
@@ -1652,6 +1678,7 @@ fn chain(act: &Act, who: Who) -> Result<ActResult, String> {
                     text: None,
                     keys: None,
                     named: None,
+                    to: None,
                 };
                 let r = match imp::perform(&into_view) {
                     Ok(r) => r,
@@ -1690,6 +1717,42 @@ fn chain(act: &Act, who: Who) -> Result<ActResult, String> {
                 break;
             }
         };
+        // A remembered "turn off" never turns it on.
+        if let Some(want) = st.to {
+            match turns(&plan.does) {
+                Some(on) if on == want => {}
+                None => {
+                    stop = Some(format!(
+                        "Step {n}: it can't tell whether {} is on or off, so it was left alone.",
+                        plan.name
+                    ));
+                    break;
+                }
+                Some(_) => {
+                    // A page that's just opened may not show the real state yet.
+                    std::thread::sleep(std::time::Duration::from_millis(700));
+                    match imp::prepare(&st) {
+                        Ok(Ok(p)) if turns(&p.does) == Some(!want) => {
+                            said.push(format!(
+                                "{n}. Already {}: {}.",
+                                if want { "on" } else { "off" },
+                                plan.name
+                            ));
+                            continue;
+                        }
+                        Ok(Err(stale)) => {
+                            stop = Some(format!("Step {n}: {}", stale.said));
+                            last = Some(stale);
+                        }
+                        Err(e) => stop = Some(format!("Step {n}: {e}")),
+                        Ok(Ok(_)) => {
+                            stop = Some(format!("Step {n}: {} changed meanwhile.", plan.name))
+                        }
+                    }
+                    break;
+                }
+            }
+        }
         if plan.window != first_plan.window {
             stop = Some(format!(
                 "Step {n}: another window was looked at meanwhile, so it wasn't done. The user said yes to {place}."
@@ -1729,6 +1792,10 @@ fn chain(act: &Act, who: Who) -> Result<ActResult, String> {
                 .to_string()
             }),
             keys: st.keys.as_ref().map(Keys::label),
+            to: (st.verb == Verb::Toggle)
+                .then(|| turns(&plan.does))
+                .flatten()
+                .map(|on| if on { "on" } else { "off" }.to_string()),
         });
         let (done, front) = (r.done, r.front_changed);
         last = Some(r);
@@ -1748,12 +1815,7 @@ fn chain(act: &Act, who: Who) -> Result<ActResult, String> {
         say_stopped();
     }
     let finished = stop.is_none()
-        && kept.len()
-            + said
-                .iter()
-                .filter(|l| l.contains("Already in view"))
-                .count()
-            == total;
+        && kept.len() + said.iter().filter(|l| l.contains(". Already ")).count() == total;
     let mut text = said.join("\n");
     match &stop {
         Some(why) => {
@@ -1828,6 +1890,7 @@ pub fn replay(routine: &agent_store::Routine, app: &tauri::AppHandle) -> Result<
             role: s.role.clone(),
             steps: Vec::new(),
             remember: None,
+            to: s.to.clone(),
         })
         .collect();
     let act = Act {
@@ -1842,6 +1905,7 @@ pub fn replay(routine: &agent_store::Routine, app: &tauri::AppHandle) -> Result<
         role: None,
         steps,
         remember: None,
+        to: None,
     };
     chain(
         &act,
@@ -4776,6 +4840,7 @@ mod tests {
             role: None,
             steps: vec![],
             remember: None,
+            to: None,
         }
     }
 
@@ -5079,6 +5144,28 @@ mod tests {
         assert!(s.contains(r#"" the \"sea\"""#), "{s}");
         assert_eq!(left_to_type("why", &text, 0), "why");
         assert_eq!(left_to_type("why", &[], 17), "why");
+    }
+
+    #[test]
+    fn a_remembered_toggle_keeps_the_way_it_went() {
+        let mut a = named("toggle", "Bluetooth", Some("toggle"));
+        assert_eq!(
+            describe_named(&parse_step(&a).unwrap()),
+            "toggle toggle \"Bluetooth\""
+        );
+        a.to = Some("off".into());
+        let st = parse_step(&a).unwrap();
+        assert_eq!(st.to, Some(false));
+        assert_eq!(describe_named(&st), "turn off toggle \"Bluetooth\"");
+        // What the step would do now, by the switch's state.
+        let does = |state| describe(Verb::Toggle, None, "toggle", "Bluetooth", Some(state), "");
+        assert_eq!(turns(&does("on")), Some(false));
+        assert_eq!(turns(&does("off")), Some(true));
+        assert_eq!(turns(&does("mixed")), None);
+        // Only toggles have it.
+        let mut b = named("press", "Bluetooth", None);
+        b.to = Some("off".into());
+        assert_eq!(parse_step(&b).unwrap().to, None);
     }
 
     #[test]

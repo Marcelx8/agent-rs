@@ -41,6 +41,8 @@ export interface Pill {
   level: number;
   /** Speech is being heard right now (the detector's view). */
   speech: boolean;
+  /** The mic is open: what's said now is heard. */
+  ready?: boolean;
   /** A model to download before this works. */
   need: string | null;
   /** Open this task when the pill is clicked. */
@@ -90,7 +92,13 @@ interface Session {
   stop: () => void;
   /** Resolves once every piece sent so far has been taken. */
   feeding: () => Promise<unknown>;
+  /** When the key went down, and how long the mic took to start, ms. */
+  since: number;
+  micMs: number;
 }
+/** The mic stays open this long after the key goes up: people let go on the
+ *  last word. */
+const TAIL_MS = 250;
 let session: Session | null = null;
 /** Bumped on each key press, so a slow start that was let go of cleans up. */
 let press = 0;
@@ -192,10 +200,11 @@ export async function hearOnce(onLevel: (level: number) => void, maxMs = 6000): 
 
 async function startListening() {
   const mine = ++press;
+  const since = performance.now();
   window.clearTimeout(hideTimer);
   // Barge-in: the key always stops a reply being read.
   voice.stop();
-  setPill({ phase: "listening", text: "", level: 0, speech: false, need: null, open: null });
+  setPill({ phase: "listening", text: "", level: 0, speech: false, ready: false, need: null, open: null });
   let id: number;
   try {
     id = await api.listenStart();
@@ -216,7 +225,8 @@ async function startListening() {
     return;
   }
   const { stop, feeding } = mic;
-  session = { id, stop, feeding };
+  session = { id, stop, feeding, since, micMs: Math.round(performance.now() - since) };
+  setPill({ ready: true });
   // Let go before the mic was ready: finish now.
   if (mine !== press) await stopListening();
 }
@@ -229,11 +239,13 @@ async function stopListening() {
     press++;
     return;
   }
-  s.stop();
+  const heldMs = Math.round(performance.now() - s.since);
   setPill({ phase: "thinking", level: 0, speech: false, text: "" });
+  await new Promise((r) => window.setTimeout(r, TAIL_MS));
+  s.stop();
   try {
     await s.feeding();
-    const { text, heard } = await api.listenFinish(s.id);
+    const { text, heard } = await api.listenFinish(s.id, heldMs, s.micMs);
     if (!heard || !text.trim()) {
       settle({ phase: "done", text: "I didn't hear any speech." }, 2000);
       return;

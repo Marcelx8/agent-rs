@@ -537,6 +537,7 @@ pub(crate) fn call(
                 role: opt("role"),
                 steps,
                 remember: opt("remember"),
+                to: None,
             };
             crate::hands::set_app(app);
             let every = s.screen_ask == agent_store::ScreenAsk::Every;
