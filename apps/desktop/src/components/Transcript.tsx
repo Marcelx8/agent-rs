@@ -33,6 +33,7 @@ import { splitCode } from "../compose";
 import { StreamMd } from "./StreamMd";
 import { VoiceButtons } from "./VoiceButtons";
 import { isFollowing, play } from "../voice";
+import { follows, restAt, scrolled, type Hold } from "../scroll";
 import { Button } from "./ui";
 
 type Block = Record<string, any>;
@@ -246,21 +247,83 @@ export function Transcript({
     [task.id, a, pendingIds, pending],
   );
 
-  const end = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
-  // New items jump into view; text that is still arriving is followed smoothly below.
-  const isStreaming = !!streaming;
+  // The view moves when you send and when the answer is done, not while it's
+  // being written (see scroll.ts). A card that needs you still comes into view.
+  const hold = useRef<Hold>("end");
+  const lastReply = useRef<HTMLDivElement>(null);
+  const easing = useRef(0);
+  const lastSet = useRef(0);
+  const boxOf = (b: HTMLElement) => ({ top: b.scrollTop, full: b.scrollHeight, view: b.clientHeight });
+  const settle = (jump = false) => {
+    const target = (b: HTMLElement) => {
+      const el = lastReply.current;
+      const reply = el ? el.getBoundingClientRect().top - b.getBoundingClientRect().top + b.scrollTop : null;
+      return restAt(hold.current, boxOf(b), reply);
+    };
+    const put = (b: HTMLElement, top: number) => {
+      b.scrollTop = top;
+      lastSet.current = b.scrollTop;
+    };
+    const box = scroller.current;
+    if (!box) return;
+    if (jump || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      cancelAnimationFrame(easing.current);
+      easing.current = 0;
+      put(box, target(box));
+      return;
+    }
+    if (easing.current) return;
+    const step = () => {
+      const b = scroller.current;
+      easing.current = 0;
+      if (!b || hold.current === "free") return;
+      const gap = target(b) - b.scrollTop;
+      if (Math.abs(gap) < 1) return;
+      const was = b.scrollTop;
+      const far = Math.abs(gap) - 600;
+      put(b, was + Math.sign(gap) * (far > 0 ? far : Math.max(1, Math.abs(gap) * 0.3)));
+      // Stuck short of it (a rounded position): that's as close as it gets.
+      if (b.scrollTop !== was) easing.current = requestAnimationFrame(step);
+    };
+    easing.current = requestAnimationFrame(step);
+  };
+
+  // Another session, or its history arriving: start at the bottom.
+  const loaded = entries.length > 0;
+  useLayoutEffect(() => {
+    hold.current = "end";
+    settle(true);
+  }, [task.id, loaded]);
+  // You sent something: show it, wherever you were.
+  const sentAt = useMemo(() => [...entries].reverse().find((e) => e.kind === "prompt" && !e.from)?.ts, [entries]);
   useEffect(() => {
-    if (stick.current && !easing.current) end.current?.scrollIntoView({ block: "end" });
-  }, [entries.length, isStreaming, pending.length]);
-  // Replies that grow after they arrive (diagrams, charts, code) keep the view at the bottom.
+    hold.current = "end";
+    settle();
+  }, [sentAt]);
+  // A card is waiting for your answer.
+  useEffect(() => {
+    if (pending.length && hold.current !== "free") {
+      hold.current = "end";
+      settle();
+    }
+  }, [pending.length]);
+  // The turn is done: show its answer.
+  const wasRunning = useRef(active);
+  useEffect(() => {
+    if (wasRunning.current && !active && hold.current !== "free") {
+      hold.current = "reply";
+      settle();
+    }
+    wasRunning.current = active;
+  }, [active]);
+  // Content that grows after it arrives (diagrams, charts, code) keeps its place.
   const content = useRef<HTMLDivElement>(null);
+  const moves = useRef({ active, waiting: false });
   useEffect(() => {
     const el = content.current;
-    const box = scroller.current;
-    if (!el || !box) return;
+    if (!el) return;
     const ro = new ResizeObserver(() => {
-      if (stick.current && heightBefore.current == null) follow();
+      if (heightBefore.current == null && follows(moves.current.active, moves.current.waiting, hold.current)) settle();
     });
     ro.observe(el);
     return () => {
@@ -269,37 +332,6 @@ export function Transcript({
       easing.current = 0;
     };
   }, [task.id]);
-
-  // While a reply is being written, the view glides after it rather than jumping
-  // a line at a time. Scrolling up yourself stops the follow at once.
-  const easing = useRef(0);
-  const lastSet = useRef(0);
-  const follow = () => {
-    const box = scroller.current;
-    if (!box) return;
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      box.scrollTop = box.scrollHeight;
-      lastSet.current = box.scrollTop;
-      return;
-    }
-    if (easing.current) return;
-    const step = () => {
-      const b = scroller.current;
-      if (!b || !stick.current) {
-        easing.current = 0;
-        return;
-      }
-      const gap = b.scrollHeight - b.clientHeight - b.scrollTop;
-      if (gap < 1) {
-        easing.current = 0;
-        return;
-      }
-      b.scrollTop += gap > 600 ? gap - 600 : Math.max(1, gap * 0.3);
-      lastSet.current = b.scrollTop;
-      easing.current = requestAnimationFrame(step);
-    };
-    easing.current = requestAnimationFrame(step);
-  };
 
   // Loading earlier items keeps what you were reading where it was.
   const scroller = useRef<HTMLDivElement>(null);
@@ -310,7 +342,10 @@ export function Transcript({
   };
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && heightBefore.current != null) el.scrollTop += el.scrollHeight - heightBefore.current;
+    if (el && heightBefore.current != null) {
+      el.scrollTop += el.scrollHeight - heightBefore.current;
+      lastSet.current = el.scrollTop;
+    }
     heightBefore.current = null;
   }, [shown]);
 
@@ -329,6 +364,9 @@ export function Transcript({
   const settledAt = (i: number) => !active || i < a.settledBefore || i < a.sessionFrom;
   // Reactions sit under the newest reply; older replies show them on hover.
   const lastTextKey = [...items].reverse().find((it) => it.type === "text")?.key;
+  // The answer to your last message, if it has one.
+  const lastTurn = items.slice(items.map((it) => it.type === "entry" && it.e.kind === "prompt").lastIndexOf(true) + 1);
+  const answerKey = [...lastTurn].reverse().find((it) => it.type === "text")?.key;
   // Read aloud: when a turn ends while you're watching, its last reply is read.
   const autoRead = useApp((s) => !!s.settings?.voice?.autoRead);
   const openedAt = useRef(Date.now());
@@ -353,19 +391,15 @@ export function Transcript({
     active && !streaming && pending.length === 0 && lastItem?.type === "entry" && (lastItem.e.kind === "prompt" || lastItem.e.kind === "update")
       ? lastItem.e.ts
       : null;
+  moves.current = { active, waiting: waitingSince != null };
 
   return (
     <div
       ref={scroller}
       onScroll={(e) => {
         const el = e.currentTarget;
-        const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
-        // At the very bottom stays stuck, even when the page moved the view itself
-        // (a reply being swapped for its final version shortens the page for a moment).
-        // During our own glide, only a move back up is yours.
-        if (gap < 2) stick.current = true;
-        else if (easing.current) stick.current = el.scrollTop >= lastSet.current - 2;
-        else stick.current = gap < 80;
+        hold.current = scrolled(hold.current, boxOf(el), lastSet.current);
+        lastSet.current = el.scrollTop;
         if (el.scrollTop < 300 && hidden > 0 && heightBefore.current == null) showEarlier();
       }}
       className="flex-1 min-h-0 overflow-y-auto"
@@ -392,15 +426,16 @@ export function Transcript({
           }
           if (it.type === "text")
             return (
-              <Reply
-                key={it.key}
-                task={task}
-                text={it.text}
-                head={it.head}
-                target={entries[it.i].ts}
-                reacts={a.userReacts.get(entries[it.i].ts)}
-                showBar={!active && it.key === lastTextKey}
-              />
+              <div key={it.key} ref={it.key === answerKey ? lastReply : undefined} className="empty:hidden">
+                <Reply
+                  task={task}
+                  text={it.text}
+                  head={it.head}
+                  target={entries[it.i].ts}
+                  reacts={a.userReacts.get(entries[it.i].ts)}
+                  showBar={!active && it.key === lastTextKey}
+                />
+              </div>
             );
           if (it.type === "thinking") return <Thinking key={it.key} text={it.text} />;
           return <ToolItem key={it.key} b={it.b} ctx={ctx} settled={settledAt(it.i)} />;
@@ -412,7 +447,6 @@ export function Transcript({
           active && !streaming && pending.length === 0 && <Working task={task} />
         )}
         {!active && !streaming && <Restored task={task} entries={entries} hasProblem={lastProblem >= 0} />}
-        <div ref={end} />
       </div>
     </div>
   );
