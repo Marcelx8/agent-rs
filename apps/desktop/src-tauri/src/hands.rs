@@ -938,8 +938,8 @@ pub fn parse_step(act: &Act) -> Result<Step, String> {
         keys,
         named,
         to: match act.to.as_deref() {
-            Some("on") if verb == Verb::Toggle => Some(true),
-            Some("off") if verb == Verb::Toggle => Some(false),
+            Some("on") if matches!(verb, Verb::Toggle | Verb::Press) => Some(true),
+            Some("off") if matches!(verb, Verb::Toggle | Verb::Press) => Some(false),
             _ => None,
         },
     })
@@ -977,6 +977,29 @@ fn turns(does: &str) -> Option<bool> {
         Some(false)
     } else {
         None
+    }
+}
+
+/// Which way a task asks for this control to be turned, when it says so
+/// plainly: "turn on Bluetooth" and the Bluetooth switch.
+fn wanted(goal: &str, name: &str) -> Option<bool> {
+    let words = |s: &str| {
+        s.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    let (goal, name) = (words(goal), words(name).join(" "));
+    if name.is_empty() || !format!(" {} ", goal.join(" ")).contains(&format!(" {name} ")) {
+        return None;
+    }
+    let has = |w: &str| goal.iter().any(|g| g == w);
+    match goal.first()?.as_str() {
+        "enable" => Some(true),
+        "disable" => Some(false),
+        "turn" | "switch" if has("on") != has("off") => Some(has("on")),
+        _ => None,
     }
 }
 
@@ -1394,6 +1417,10 @@ impl Who<'_> {
 /// then do it. Blocks: up to a minute while the user decides.
 pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
     BY_MAIN.store(matches!(who, Who::Session { .. }), Ordering::SeqCst);
+    if !matches!(who, Who::Planner { .. }) {
+        // Something newer acted: a paused voice task is no longer what Go on means.
+        set_paused(None);
+    }
     if !act.steps.is_empty() {
         return chain(act, who);
     }
@@ -1410,10 +1437,32 @@ pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
         return Err(stopped_said());
     }
     imp::arm();
-    let planned = match imp::prepare(&step)? {
+    let mut planned = match imp::prepare(&step)? {
         Ok(p) => p,
         Err(stale) => return Ok(stale),
     };
+    if let Who::Planner { goal, .. } = &who {
+        // "Turn on Bluetooth" never turns it off, whatever the step says.
+        let want = step.to.or_else(|| wanted(goal, &planned.name));
+        if want.is_some_and(|w| turns(&planned.does) == Some(!w)) {
+            // A page that's just opened may not show the real state yet.
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            planned = match imp::prepare(&step)? {
+                Ok(p) => p,
+                Err(stale) => return Ok(stale),
+            };
+            if want.is_some_and(|w| turns(&planned.does) == Some(!w)) {
+                return Ok(ActResult::said(
+                    format!(
+                        "Already {}: {}. Left alone.",
+                        if want == Some(true) { "on" } else { "off" },
+                        planned.name
+                    ),
+                    &step.state,
+                ));
+            }
+        }
+    }
     if act.dry_run {
         let ask = match &who {
             Who::Panel { .. } if planned.clicks && planned.risky => " You'd be asked first.",
@@ -1506,7 +1555,7 @@ pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
         return imp::perform(&step);
     }
     // Moving the mouse or pressing a key while it acts hands control back.
-    let watch = imp::hands_off(true);
+    let watch = imp::hands_off(true, !matches!(who, Who::Planner { .. }));
     let mut r = imp::perform(&step)?;
     if watch.took_over() {
         say_stopped();
@@ -1621,7 +1670,7 @@ fn chain(act: &Act, who: Who) -> Result<ActResult, String> {
             ));
         }
     }
-    let watch = imp::hands_off(false);
+    let watch = imp::hands_off(false, true);
     let mut said: Vec<String> = Vec::new();
     let mut last: Option<ActResult> = None;
     let mut kept: Vec<agent_store::RoutineStep> = Vec::new();
@@ -1792,10 +1841,7 @@ fn chain(act: &Act, who: Who) -> Result<ActResult, String> {
                 .to_string()
             }),
             keys: st.keys.as_ref().map(Keys::label),
-            to: (st.verb == Verb::Toggle)
-                .then(|| turns(&plan.does))
-                .flatten()
-                .map(|on| if on { "on" } else { "off" }.to_string()),
+            to: turns(&plan.does).map(|on| if on { "on" } else { "off" }.to_string()),
         });
         let (done, front) = (r.done, r.front_changed);
         last = Some(r);
@@ -1978,6 +2024,19 @@ pub fn stopped_said_for(reason: u8) -> String {
     }
 }
 
+/// What the user is told when they stop a voice task themselves.
+pub fn stopped_for_user() -> &'static str {
+    for_user(STOP_REASON.load(Ordering::SeqCst))
+}
+
+pub fn for_user(reason: u8) -> &'static str {
+    match reason {
+        STOP_MOUSE => "I stopped because you moved the mouse. Press Go on in agent-rs to carry on.",
+        STOP_KEY => "I stopped because you pressed a key. Press Go on in agent-rs to carry on.",
+        _ => "I stopped because you pressed Esc twice. Press Go on in agent-rs to carry on.",
+    }
+}
+
 /// Stop every screen action, and answer no to one that's waiting.
 pub fn stop() {
     stop_for(STOP_ESC);
@@ -1991,6 +2050,7 @@ pub fn stop_for(reason: u8) {
 
 /// Allow screen actions again (the user's next message, or Go on).
 pub fn resume() {
+    imp::answered();
     STOPPED.store(false, Ordering::SeqCst);
 }
 
@@ -2077,17 +2137,7 @@ pub(crate) type HandsWatch = imp::HandsOff;
 /// Watch the user's mouse and keys between the planner's steps, while the
 /// model writes the next one. Touching them stops it, as during an action.
 pub(crate) fn watch_hands() -> HandsWatch {
-    imp::hands_off(false)
-}
-
-/// Whether the user took over during a watch; tells the app if so.
-pub(crate) fn took_back(watch: &HandsWatch) -> bool {
-    if watch.took_over() {
-        say_stopped();
-        true
-    } else {
-        false
-    }
+    imp::hands_off(false, false)
 }
 
 fn answer_pending(yes: bool) {
@@ -2131,6 +2181,7 @@ fn ask_user(app: &tauri::AppHandle, ask: Ask) -> Result<bool, String> {
     let yes = rx
         .recv_timeout(std::time::Duration::from_secs(ASK_SECONDS as u64))
         .unwrap_or(false);
+    imp::answered();
     ASK_WAITED_MS.fetch_add(asked_at.elapsed().as_millis() as u64, Ordering::SeqCst);
     {
         let mut p = PENDING.lock().unwrap_or_else(|e| e.into_inner());
@@ -2156,12 +2207,58 @@ pub fn screen_answer(id: u64, yes: bool) {
 /// Whether the latest action came from the main session.
 static BY_MAIN: AtomicBool = AtomicBool::new(false);
 
-/// Go on after a pause. True when it was the main session that was stopped:
-/// its turn is over, so it has to be told to carry on.
+/// A voice task the user stopped partway, kept so Go on can pick it up.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Paused {
+    pub goal: String,
+    /// The window it was working in.
+    pub window: Option<i64>,
+    /// The lines already run, with what came of each.
+    pub steps: Vec<String>,
+}
+
+static PAUSED: std::sync::Mutex<Option<Paused>> = std::sync::Mutex::new(None);
+
+pub fn set_paused(p: Option<Paused>) {
+    if p.is_some() {
+        BY_MAIN.store(false, Ordering::SeqCst);
+    }
+    *PAUSED.lock().unwrap_or_else(|e| e.into_inner()) = p;
+}
+
+/// The paused voice task, if it's this one. It can be taken once.
+pub fn take_paused(goal: &str) -> Option<Paused> {
+    let mut p = PAUSED.lock().unwrap_or_else(|e| e.into_inner());
+    if p.as_ref().is_some_and(|p| p.goal == goal) {
+        p.take()
+    } else {
+        None
+    }
+}
+
+/// What Go on has to pick up again.
+#[derive(Debug, Clone, Serialize)]
+pub struct Resumed {
+    /// The main session was stopped: its turn is over, so it has to be told
+    /// to carry on.
+    pub main: bool,
+    /// The voice task that was stopped, in the user's words.
+    pub plan: Option<String>,
+}
+
+/// Go on after a pause.
 #[tauri::command]
-pub fn screen_resume() -> bool {
+pub fn screen_resume() -> Resumed {
     resume();
-    BY_MAIN.load(Ordering::SeqCst)
+    let plan = PAUSED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|p| p.goal.clone());
+    Resumed {
+        main: plan.is_none() && BY_MAIN.load(Ordering::SeqCst),
+        plan,
+    }
 }
 
 /// An action from the screen panel.
@@ -2186,7 +2283,7 @@ pub fn set_app(app: &tauri::AppHandle) {
 
 /// Tell the app that screen actions stopped, and why: "esc", "mouse" or
 /// "key".
-fn say_stopped() {
+pub(crate) fn say_stopped() {
     use tauri::Emitter;
     if let Some(app) = APP.get() {
         let why = match STOP_REASON.load(Ordering::SeqCst) {
@@ -2308,7 +2405,9 @@ mod imp {
         }
     }
 
-    pub fn hands_off(_: bool) -> HandsOff {
+    pub fn answered() {}
+
+    pub fn hands_off(_: bool, _: bool) -> HandsOff {
         HandsOff
     }
 
@@ -2367,6 +2466,8 @@ mod imp {
     const APPEAR_WAIT: Duration = Duration::from_secs(3);
     /// How long a control gets to glide into view.
     const GLIDE_WAIT: Duration = Duration::from_millis(1500);
+    /// How long a switch gets to show its new state.
+    const FLIP_WAIT: Duration = Duration::from_secs(2);
     /// How the reason starts when a named control isn't there.
     const MISSING: &str = "there's no";
     /// How long to wait for a browser's page to show up in the tree, and how
@@ -2490,6 +2591,12 @@ mod imp {
     static FROM_X: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
     static FROM_Y: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
     static SINCE_MS: AtomicU64 = AtomicU64::new(0);
+    /// When the user last answered a card or pressed Go on.
+    static ANSWERED_MS: AtomicU64 = AtomicU64::new(0);
+
+    pub fn answered() {
+        ANSWERED_MS.store(now_ms(), Ordering::SeqCst);
+    }
     /// The watch is for one action, not a chain.
     static SINGLE: AtomicBool = AtomicBool::new(false);
     /// That one action has been done.
@@ -2544,7 +2651,10 @@ mod imp {
 
     /// Start watching. `single`: for one action, so the watch ends once it's
     /// done; a chain is watched to its last step.
-    pub fn hands_off(single: bool) -> HandsOff {
+    /// `fresh`: the user may still be letting go of the mouse, so the first
+    /// moments don't count. The planner's watches start one after another, so
+    /// theirs count from the user's last answer instead.
+    pub fn hands_off(single: bool, fresh: bool) -> HandsOff {
         TOOK.store(0, Ordering::SeqCst);
         SINGLE.store(single, Ordering::SeqCst);
         ACTED.store(false, Ordering::SeqCst);
@@ -2557,7 +2667,12 @@ mod imp {
         }
         FROM_X.store(pt.x, Ordering::SeqCst);
         FROM_Y.store(pt.y, Ordering::SeqCst);
-        SINCE_MS.store(now_ms(), Ordering::SeqCst);
+        let since = if fresh {
+            now_ms()
+        } else {
+            ANSWERED_MS.load(Ordering::SeqCst)
+        };
+        SINCE_MS.store(since, Ordering::SeqCst);
         let (tx, rx) = channel::<u32>();
         let started = std::thread::Builder::new()
             .name("agentrs-handsoff".into())
@@ -3246,6 +3361,7 @@ mod imp {
                 Ok(a) => a,
                 Err(r) => return self.stale(step, r).map(Err),
             };
+            let step = &pressed_switch(step, &aim);
             refuse_password(step, &aim)?;
             self.allowed(step, &aim)?;
             if let Some(el) = &aim.el {
@@ -3317,6 +3433,7 @@ mod imp {
                 Ok(a) => a,
                 Err(r) => return self.stale(step, r),
             };
+            let step = &pressed_switch(step, &aim);
             refuse_password(step, &aim)?;
             self.allowed(step, &aim)?;
             let what = self.what(step, &aim, Some(80));
@@ -3370,6 +3487,12 @@ mod imp {
             let was_within = self.last_within.is_some();
             let mut said = format!("Done: {what}.");
             let mut landed_ok = true;
+            if let (Some(el), Verb::Toggle) = (&aim.el, step.verb) {
+                if let Some(still) = not_flipped(el, aim.state.as_deref()) {
+                    landed_ok = false;
+                    said = format!("Not done: {what} was tried, but it still reads {still}. It may need a moment, or ask something first: check the window below before trying again.");
+                }
+            }
             if let Some((el, text, before)) = check {
                 let landed = match step.verb {
                     Verb::Set => set_landed(el, text),
@@ -4159,6 +4282,39 @@ mod imp {
         ))
     }
 
+    /// Pressing a switch flips it: a plain press can report success on one
+    /// (Settings' Bluetooth switch does) and change nothing.
+    fn pressed_switch(step: &Step, aim: &Aim) -> Step {
+        let mut step = step.clone();
+        let switch = |el| has::<IUIAutomationTogglePattern>(el, UIA_TogglePatternId);
+        if step.verb == Verb::Press && aim.el.as_ref().is_some_and(switch) {
+            step.verb = Verb::Toggle;
+        }
+        step
+    }
+
+    /// The state a switch still shows if it didn't move within two seconds.
+    /// None when it did, or when it can't be read any more.
+    fn not_flipped(el: &IUIAutomationElement, was: Option<&str>) -> Option<String> {
+        let was = was?;
+        let since = Instant::now();
+        loop {
+            let now = unsafe {
+                el.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+                    .and_then(|p| p.CurrentToggleState())
+            }
+            .ok()?;
+            let now = toggle_word(now)?;
+            if was.split(", ").next() != Some(now) {
+                return None;
+            }
+            if since.elapsed() > FLIP_WAIT {
+                return Some(now.to_string());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     /// Do one action through its UI Automation pattern.
     fn act_on(el: &IUIAutomationElement, verb: Verb) -> Result<(), String> {
         let e = |e: windows::core::Error| e.message().to_string();
@@ -4503,15 +4659,22 @@ mod imp {
         scroll_v: bool,
     }
 
+    #[allow(non_upper_case_globals)]
+    fn toggle_word(t: ToggleState) -> Option<&'static str> {
+        match t {
+            ToggleState_On => Some("on"),
+            ToggleState_Off => Some("off"),
+            ToggleState_Indeterminate => Some("mixed"),
+            _ => None,
+        }
+    }
+
     impl Info {
         #[allow(non_upper_case_globals)]
         fn state(&self) -> Option<String> {
             let mut parts: Vec<String> = Vec::new();
-            match self.toggle {
-                Some(ToggleState_On) => parts.push("on".into()),
-                Some(ToggleState_Off) => parts.push("off".into()),
-                Some(ToggleState_Indeterminate) => parts.push("mixed".into()),
-                _ => {}
+            if let Some(w) = self.toggle.and_then(toggle_word) {
+                parts.push(w.into());
             }
             match self.expand {
                 Some(ExpandCollapseState_Expanded) => parts.push("expanded".into()),
@@ -5162,10 +5325,24 @@ mod tests {
         assert_eq!(turns(&does("on")), Some(false));
         assert_eq!(turns(&does("off")), Some(true));
         assert_eq!(turns(&does("mixed")), None);
-        // Only toggles have it.
+        // Pressing a switch flips it, so a press keeps it too; nothing else.
         let mut b = named("press", "Bluetooth", None);
         b.to = Some("off".into());
-        assert_eq!(parse_step(&b).unwrap().to, None);
+        assert_eq!(parse_step(&b).unwrap().to, Some(false));
+        let mut c = named("focus", "Bluetooth", None);
+        c.to = Some("off".into());
+        assert_eq!(parse_step(&c).unwrap().to, None);
+    }
+
+    #[test]
+    fn a_task_says_which_way_its_switch_goes() {
+        assert_eq!(wanted("Turn on Bluetooth.", "Bluetooth"), Some(true));
+        assert_eq!(wanted("turn Bluetooth off.", "Bluetooth"), Some(false));
+        assert_eq!(wanted("disable night light", "Night light"), Some(false));
+        // Another switch, or no way said: up to the step.
+        assert_eq!(wanted("turn on Bluetooth", "Wi-Fi"), None);
+        assert_eq!(wanted("toggle Bluetooth", "Bluetooth"), None);
+        assert_eq!(wanted("turn on Bluetooth", ""), None);
     }
 
     #[test]

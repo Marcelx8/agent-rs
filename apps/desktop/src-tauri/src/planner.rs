@@ -42,6 +42,7 @@ pub const PLANNER_PROMPT: &str = r#"You are the hands planner in agent-rs, a des
 
 You get the window as a numbered list of its controls. Commands:
 press N, toggle N, expand N, collapse N, select N, focus N: act on control N of the latest list
+turn on N, turn off N: flip a switch that way; it's left alone if it's there already
 press button "Send": the same, by the role and name the list shows (the role can be left out)
 scroll N down, scroll N up, scroll down (the whole window), scroll oN (brings off-screen control oN into view)
 set N "text": replace a field's text
@@ -75,6 +76,8 @@ pub struct Cmd {
     pub dir: Option<String>,
     pub text: Option<String>,
     pub keys: Option<String>,
+    /// Which way "turn on" or "turn off" flips a switch.
+    pub to: Option<bool>,
 }
 
 impl Cmd {
@@ -92,7 +95,7 @@ impl Cmd {
             role: self.role.clone(),
             steps: Vec::new(),
             remember: None,
-            to: None,
+            to: self.to.map(|on| if on { "on" } else { "off" }.to_string()),
         }
     }
 }
@@ -164,8 +167,26 @@ fn tokenize(s: &str) -> Result<Vec<Tok>, String> {
 const HOW_TO_NAME: &str =
     "Name the control by its number, or by its role and name in quotes: press button \"Send\".";
 
+/// "12", "#12" or "o3".
+fn number(w: &str) -> Option<String> {
+    let n = w.trim_start_matches('#');
+    let digits = n.strip_prefix(['o', 'O']).unwrap_or(n);
+    (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())).then(|| n.to_lowercase())
+}
+
+/// A role as the list shows it.
+fn role_word(words: &[String]) -> Option<String> {
+    match words.join(" ").as_str() {
+        "" => None,
+        "switch" => Some("toggle".into()),
+        r => Some(r.to_string()),
+    }
+}
+
 /// The control a line names: a number ("12", "o3"), a name ("Send"), a
-/// role and a name (button "Send"), or nothing (the window).
+/// role and a name in either order (button "Send", "Bluetooth" toggle), or
+/// nothing (the window). With a number and a name, the name counts: it still
+/// finds the control when the numbers have moved on.
 fn target(cmd: &mut Cmd, toks: &[Tok]) -> Result<(), String> {
     let toks: Vec<&Tok> = toks
         .iter()
@@ -173,27 +194,29 @@ fn target(cmd: &mut Cmd, toks: &[Tok]) -> Result<(), String> {
         .collect();
     match toks.as_slice() {
         [] => {}
-        [Tok::Word(w)] => {
-            let n = w.trim_start_matches('#');
-            let digits = n.strip_prefix(['o', 'O']).unwrap_or(n);
-            if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
-                return Err(HOW_TO_NAME.into());
-            }
-            cmd.target = Some(n.to_lowercase());
-        }
-        [Tok::Quoted(name)] => cmd.name = Some(name.clone()),
-        [role @ .., Tok::Quoted(name)] if role.len() <= 2 => {
-            let mut words = Vec::new();
-            for t in role {
+        some => {
+            let (mut num, mut name, mut role) = (None, None, Vec::new());
+            for t in some {
                 match t {
-                    Tok::Word(w) => words.push(w.to_lowercase()),
+                    Tok::Quoted(q) if name.is_none() => name = Some(q.clone()),
                     Tok::Quoted(_) => return Err(HOW_TO_NAME.into()),
+                    Tok::Word(w) => match number(w) {
+                        Some(n) if num.is_none() => num = Some(n),
+                        Some(_) => return Err(HOW_TO_NAME.into()),
+                        None => role.push(w.to_lowercase()),
+                    },
                 }
             }
-            cmd.role = Some(words.join(" "));
-            cmd.name = Some(name.clone());
+            if role.len() > 2 || (name.is_none() && num.is_none()) {
+                return Err(HOW_TO_NAME.into());
+            }
+            if name.is_some() {
+                cmd.role = role_word(&role);
+                cmd.name = name;
+            } else {
+                cmd.target = num;
+            }
         }
-        _ => return Err(HOW_TO_NAME.into()),
     }
     Ok(())
 }
@@ -295,6 +318,28 @@ pub fn parse_line(raw: &str) -> Result<Option<Line>, String> {
             if toks.is_empty() {
                 return Err(HOW_TO_NAME.into());
             }
+            target(&mut cmd, &toks)?;
+            Line::Act(cmd)
+        }
+        "turn" => {
+            let mut toks = tokenize(rest)?;
+            let way = |t: &Tok| match t {
+                Tok::Word(w) if w.eq_ignore_ascii_case("on") => Some(true),
+                Tok::Word(w) if w.eq_ignore_ascii_case("off") => Some(false),
+                _ => None,
+            };
+            let Some(i) = toks.iter().position(|t| way(t).is_some()) else {
+                return Err("Say which way: turn on 4, or turn off 4.".into());
+            };
+            let to = way(&toks.remove(i));
+            if toks.is_empty() {
+                return Err(HOW_TO_NAME.into());
+            }
+            let mut cmd = Cmd {
+                verb: "toggle".into(),
+                to,
+                ..Cmd::default()
+            };
             target(&mut cmd, &toks)?;
             Line::Act(cmd)
         }
@@ -410,7 +455,15 @@ fn spawn(core: &Core, model: &str) -> Result<Warm, String> {
         "--strict-mcp-config".to_string(),
         "--system-prompt".to_string(),
         PLANNER_PROMPT.to_string(),
+        // For a Claude Code too old to know the variable below.
+        "--settings".to_string(),
+        r#"{"disableAllHooks":true}"#.to_string(),
     ]);
+    // None of the user's own hooks, plugins, skills or CLAUDE.md: they're for
+    // their work sessions, and cost this one about six seconds at the start.
+    launch
+        .env
+        .push(("CLAUDE_CODE_SAFE_MODE".to_string(), "1".to_string()));
     let (session, events) = ChatSession::spawn(&launch).map_err(|e| e.to_string())?;
     Ok(Warm {
         session,
@@ -528,13 +581,29 @@ impl Run {
         self.cut = true;
     }
 
+    /// The user stopped it: keep the task, so Go on can pick it up.
+    fn stopped_by_user(&mut self) {
+        if self.end.is_none() {
+            hands::set_paused(Some(hands::Paused {
+                goal: self.goal.clone(),
+                window: self.window,
+                steps: self.steps.clone(),
+            }));
+            // However it was noticed, the notice with Go on has to show.
+            hands::say_stopped();
+        }
+        self.finish(false, hands::stopped_for_user());
+        // Said once: the watch has done its job.
+        self.watch = None;
+    }
+
     /// Over a limit, or stopped: end here.
     fn check_limits(&mut self) -> bool {
         if self.end.is_some() {
             return true;
         }
         if hands::stopped() {
-            self.finish(false, hands::stopped_said());
+            self.stopped_by_user();
         } else if self.left().is_zero() {
             self.finish(
                 false,
@@ -553,7 +622,7 @@ impl Run {
     /// own). True if they took over in the meantime.
     fn pause_watch(&mut self) -> bool {
         match self.watch.take() {
-            Some(w) => hands::took_back(&w),
+            Some(w) => w.took_over(),
             None => false,
         }
     }
@@ -607,8 +676,14 @@ impl Run {
         if self.check_limits() {
             return;
         }
-        if self.pause_watch() {
-            self.finish(false, hands::stopped_said());
+        // An action watches on its own. Everything else, such as waiting for a
+        // window to open, stays under this watch.
+        let took = match parsed {
+            Line::Act(_) => self.pause_watch(),
+            _ => self.watch.as_ref().is_some_and(|w| w.took_over()),
+        };
+        if took {
+            self.stopped_by_user();
             return;
         }
         match parsed {
@@ -690,6 +765,9 @@ impl Run {
                 }
             }
         }
+        if self.end.is_none() && self.watch.as_ref().is_some_and(|w| w.took_over()) {
+            self.stopped_by_user();
+        }
         if self.cut && self.end.is_none() {
             // The rest of this reply was planned on what's no longer there.
             let _ = session.interrupt();
@@ -725,8 +803,9 @@ impl Run {
 
     async fn act(&mut self, shown: &str, cmd: Cmd) {
         // A number means the list the model saw; a name is found in the
-        // latest list, as in a chain.
-        let state = if cmd.name.is_some() {
+        // latest list, as in a chain. A key or scroll for the whole window
+        // names no control, so it goes by the latest list too.
+        let state = if cmd.name.is_some() || cmd.target.is_none() {
             self.latest.clone()
         } else {
             self.shown.clone()
@@ -755,7 +834,7 @@ impl Run {
             Err(e) | Ok(Err(e)) => {
                 self.note_step(shown, &e);
                 if hands::stopped() {
-                    self.finish(false, hands::stopped_said());
+                    self.stopped_by_user();
                 } else {
                     self.notes.push(format!("`{shown}`: {e}"));
                     self.cut = true;
@@ -767,12 +846,12 @@ impl Run {
                     self.saw(look);
                 }
                 if hands::stopped() {
-                    self.finish(false, hands::stopped_said());
+                    self.stopped_by_user();
                 } else if r.said.starts_with(hands::PLANNER_NO) {
                     self.finish(false, "OK, I stopped there, since you said no.");
                 } else {
                     self.view = Some(hands::result_for_model(&r));
-                    if !r.done {
+                    if !r.done || r.front_changed {
                         self.cut = true;
                     }
                 }
@@ -891,12 +970,14 @@ fn feedback(run: &Run) -> String {
 }
 
 /// Carry out a spoken screen task: ask once, then let the planner write and
-/// run its lines until it's done, fails, or reaches a limit.
+/// run its lines until it's done, fails, or reaches a limit. `go_on`: the
+/// user pressed Go on after stopping this same task, which is their yes.
 #[tauri::command]
 pub async fn screen_plan(
     app: AppHandle,
     core: CoreState<'_>,
     goal: String,
+    go_on: Option<bool>,
 ) -> Result<PlanRun, String> {
     let core = core.inner().clone();
     planner_on(&core)?;
@@ -905,15 +986,27 @@ pub async fn screen_plan(
     if goal.is_empty() {
         return Err("Say what to do on the screen.".into());
     }
+    let paused = match go_on {
+        // Only a task that really was stopped goes on without a card.
+        Some(true) => Some(
+            hands::take_paused(&goal)
+                .ok_or("That task isn't waiting any more. Say it again to start it.")?,
+        ),
+        _ => {
+            hands::set_paused(None);
+            None
+        }
+    };
     // Start the session while the user reads the card.
     let session = tauri::async_runtime::spawn({
         let core = core.clone();
         async move { take(&core).await }
     });
     let (a, g) = (app.clone(), goal.clone());
-    let yes = tauri::async_runtime::spawn_blocking(move || hands::ask_goal(&a, &g))
-        .await
-        .map_err(|e| e.to_string())??;
+    let yes = paused.is_some()
+        || tauri::async_runtime::spawn_blocking(move || hands::ask_goal(&a, &g))
+            .await
+            .map_err(|e| e.to_string())??;
     let mut warm = session.await.map_err(|e| e.to_string())??;
     if !yes {
         // Keep it for next time.
@@ -926,7 +1019,7 @@ pub async fn screen_plan(
     }
     // Their yes to this task is their go-ahead after an earlier stop.
     hands::resume();
-    let out = drive(&app, &goal, &mut warm).await;
+    let out = drive(&app, &goal, paused, &mut warm).await;
     warm.session.kill().await;
     // The next task starts on a fresh session, ready now.
     let core2 = core.clone();
@@ -941,15 +1034,33 @@ async fn warm_after(core: &Arc<Core>) -> Result<(), String> {
     warm(core).await
 }
 
-async fn drive(app: &AppHandle, goal: &str, warm: &mut Warm) -> Result<PlanRun, String> {
+/// What the planner is told about a task that was stopped and goes on.
+fn before_pause(steps: &[String]) -> String {
+    if steps.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\nYou started this task before and the user paused it; now they want it finished. Already run then:\n{}\nDon't repeat what's done, above all typing or sending. Check the list for where it stands and do only what's left.",
+        steps.join("\n")
+    )
+}
+
+async fn drive(
+    app: &AppHandle,
+    goal: &str,
+    paused: Option<hands::Paused>,
+    warm: &mut Warm,
+) -> Result<PlanRun, String> {
+    let (window, steps) = paused.map(|p| (p.window, p.steps)).unwrap_or_default();
+    let earlier = before_pause(&steps);
     let mut run = Run {
         app: app.clone(),
         goal: goal.to_string(),
-        window: None,
+        window,
         shown: String::new(),
         latest: String::new(),
         actions: 0,
-        steps: Vec::new(),
+        steps,
         started: Instant::now(),
         waited_from: hands::ask_waited_ms(),
         tokens: hands::tokens(PLANNER_PROMPT),
@@ -960,10 +1071,17 @@ async fn drive(app: &AppHandle, goal: &str, warm: &mut Warm) -> Result<PlanRun, 
         cut: false,
         ran: 0,
     };
-    let first = run.look(None).await?;
+    let first = match run.look(None).await {
+        // The window it was stopped in has closed: start from what's in front.
+        Err(_) if run.window.is_some() => {
+            run.window = None;
+            run.look(None).await?
+        }
+        l => l?,
+    };
     run.saw(&first);
     let mut msg = format!(
-        "Task (the user's own words): \"{goal}\"\n\n{}\n\nWrite your first lines.",
+        "Task (the user's own words): \"{goal}\"{earlier}\n\n{}\n\nWrite your first lines.",
         hands::for_model(&first)
     );
     let mut empty = 0u32;
@@ -1046,7 +1164,7 @@ async fn drive(app: &AppHandle, goal: &str, warm: &mut Warm) -> Result<PlanRun, 
         }
         run.tokens += hands::tokens(&reply);
         if run.pause_watch() {
-            run.finish(false, hands::stopped_said());
+            run.stopped_by_user();
         }
         if run.end.is_some() {
             break;
@@ -1110,6 +1228,35 @@ mod tests {
         assert_eq!(c.name.as_deref(), Some("Search"));
         let c = act("key ctrl+s");
         assert_eq!(c.keys.as_deref(), Some("ctrl+s"));
+        // A number and a name together, a role after the name, "switch".
+        for l in ["toggle 29 \"Bluetooth\"", "toggle \"Bluetooth\""] {
+            let c = act(l);
+            assert_eq!(
+                (c.target, c.role, c.name.as_deref()),
+                (None, None, Some("Bluetooth")),
+                "{l}"
+            );
+        }
+        for l in [
+            "press \"Bluetooth\" toggle",
+            "press 29 switch \"Bluetooth\"",
+        ] {
+            let c = act(l);
+            assert_eq!(
+                (c.target, c.role.as_deref(), c.name.as_deref()),
+                (None, Some("toggle"), Some("Bluetooth")),
+                "{l}"
+            );
+        }
+        let c = act("turn on 20");
+        assert_eq!(
+            (c.verb.as_str(), c.target.as_deref(), c.to),
+            ("toggle", Some("20"), Some(true))
+        );
+        let c = act("turn \"Bluetooth\" off");
+        assert_eq!((c.name.as_deref(), c.to), (Some("Bluetooth"), Some(false)));
+        assert!(parse_line("turn 20").is_err());
+        assert_eq!(act("press toggle 20").target.as_deref(), Some("20"));
         // List marks and numbering are dropped.
         assert_eq!(act("1. press 3").target.as_deref(), Some("3"));
         assert_eq!(act("- `press 3`").target.as_deref(), Some("3"));
@@ -1152,6 +1299,8 @@ mod tests {
             "Sure! I'll turn on Bluetooth.",
             "press",
             "press send button",
+            "press 3 4",
+            "press \"Send\" \"Cancel\"",
             "type 4 hello",
             "type \"hello\"",
             "settings bluetooth; del *",
@@ -1162,6 +1311,31 @@ mod tests {
         ] {
             assert!(parse_line(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_paused_task_says_what_was_done() {
+        assert_eq!(before_pause(&[]), "");
+        let s = before_pause(&["type 4 'Thanks' → Done".to_string()]);
+        assert!(s.contains("type 4 'Thanks' → Done") && s.contains("Don't repeat"));
+    }
+
+    #[test]
+    fn go_on_picks_up_only_the_task_that_was_stopped() {
+        hands::set_paused(Some(hands::Paused {
+            goal: "turn on Bluetooth".into(),
+            window: None,
+            steps: Vec::new(),
+        }));
+        let r = hands::screen_resume();
+        assert_eq!(
+            (r.main, r.plan.as_deref()),
+            (false, Some("turn on Bluetooth"))
+        );
+        assert!(hands::take_paused("something else").is_none());
+        assert!(hands::take_paused("turn on Bluetooth").is_some());
+        assert!(hands::take_paused("turn on Bluetooth").is_none());
+        assert!(hands::screen_resume().plan.is_none());
     }
 
     #[test]

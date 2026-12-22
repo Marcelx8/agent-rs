@@ -306,6 +306,28 @@ export async function run(text: string, opts: { speak?: boolean; companion?: boo
   await act(r.intent, text, current, r.tier, r.confidence, how, opts.speak ?? false, opts);
 }
 
+/** A screen task in a few steps: the hands planner (Haiku) writes one step
+ *  per line and each runs as it's written. The card asks once; `goOn` picks
+ *  up a task the user paused, with no second card. */
+export async function runPlan(goal: string, opts: { companion?: boolean; log?: (line: string) => void } = {}, goOn = false) {
+  setPill({ phase: "thinking", level: 0, speech: false, text: `Working on "${goal}"…` });
+  const off = listen<PlanStep>("screen-plan-step", ({ payload: p }) => {
+    opts.log?.(`planner ${p.n}: ${p.line} -> ${p.said}`);
+    setPill({ phase: "thinking", level: 0, speech: false, text: `Step ${p.n}: ${p.line}` });
+  });
+  let r;
+  try {
+    r = await api.screenPlan(goal, goOn);
+  } catch (e) {
+    if (opts.companion) void voice.play(`plan:${Date.now()}`, String(e));
+    return settle({ phase: "error", text: String(e) }, 6000);
+  } finally {
+    void off.then((f) => f());
+  }
+  if (opts.companion) void voice.play(`plan:${Date.now()}`, r.said);
+  return settle({ phase: r.done ? "done" : "error", text: r.said }, 6000);
+}
+
 // ---- A question the orb asked and waits on ----
 
 /** How long a question waits for its answer. */
@@ -436,24 +458,7 @@ async function act(intent: Intent, heard: string, current: string | null, tier: 
       return settle({ phase: r.done ? "done" : "error", text: r.said }, 6000);
     }
     case "plan": {
-      // A screen task in a few steps: the hands planner (Haiku) writes one
-      // step per line and each runs as it's written. The card asks once.
-      setPill({ phase: "thinking", level: 0, speech: false, text: `Working on "${intent.text}"…` });
-      const off = listen<PlanStep>("screen-plan-step", ({ payload: p }) => {
-        opts.log?.(`planner ${p.n}: ${p.line} -> ${p.said}`);
-        setPill({ phase: "thinking", level: 0, speech: false, text: `Step ${p.n}: ${p.line}` });
-      });
-      let r;
-      try {
-        r = await api.screenPlan(intent.text);
-      } catch (e) {
-        if (opts.companion) void voice.play(`plan:${Date.now()}`, String(e));
-        return settle({ phase: "error", text: String(e) }, 6000);
-      } finally {
-        void off.then((f) => f());
-      }
-      if (opts.companion) void voice.play(`plan:${Date.now()}`, r.said);
-      return settle({ phase: r.done ? "done" : "error", text: r.said }, 6000);
+      return runPlan(intent.text, opts);
     }
     case "openApp": {
       if (intent.confirm) {

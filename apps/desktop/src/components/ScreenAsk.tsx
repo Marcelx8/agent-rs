@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Keyboard, ListOrdered, MousePointerClick, OctagonX } from "lucide-react";
 import { api, on, type ScreenAsk as Ask } from "../api";
+import { runPlan } from "../commands";
 import { getState } from "../state";
 import { Button } from "./ui";
 
@@ -156,7 +157,8 @@ export function ScreenAsk() {
             setStopped(null);
             void api
               .screenResume()
-              .then((main) => {
+              .then(({ main, plan }) => {
+                if (plan) return runPlan(plan, {}, true);
                 // The main session's turn ended with the pause: ask it to carry on.
                 const id = main && Object.values(getState().tasks).find((t) => t.role === "main")?.id;
                 if (id) return api.send(id, "Go on with what you were doing on screen.", []);

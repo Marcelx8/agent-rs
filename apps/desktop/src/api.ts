@@ -451,12 +451,13 @@ export const api = {
     invoke<ScreenLook>("screen_look", { window, within }),
   screenAct: (act: ScreenAct, confirmed = false) => invoke<ScreenActResult>("screen_act", { act, confirmed }),
   screenAnswer: (id: number, yes: boolean) => invoke<void>("screen_answer", { id, yes }),
-  screenResume: () => invoke<boolean>("screen_resume"),
+  /** Lift a pause; says what to pick up: the main session, or a voice task. */
+  screenResume: () => invoke<{ main: boolean; plan: string | null }>("screen_resume"),
   screenRoutines: () => invoke<Routine[]>("screen_routines"),
   screenForgetRoutine: (said: string) => invoke<void>("screen_forget_routine", { said }),
   screenReplay: (said: string) => invoke<{ done: boolean; said: string }>("screen_replay", { said }),
   /** A spoken screen task for the hands planner: asks once, then runs its steps. */
-  screenPlan: (goal: string) => invoke<PlanRun>("screen_plan", { goal }),
+  screenPlan: (goal: string, goOn = false) => invoke<PlanRun>("screen_plan", { goal, goOn }),
   /** Start the planner's session ahead of the first task. */
   screenPlanWarm: () => invoke<void>("screen_plan_warm"),
   captureWindow: (id: number, readText: boolean, marks: boolean) => invoke<WindowCapture>("capture_window", { id, readText, marks }),
