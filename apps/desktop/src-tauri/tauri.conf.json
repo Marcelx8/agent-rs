@@ -18,6 +18,7 @@
         "height": 880,
         "minWidth": 900,
         "minHeight": 600,
+        "dragDropEnabled": false,
         "backgroundColor": "#1A1F2B",
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows"
       }

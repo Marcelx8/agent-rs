@@ -534,12 +534,12 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
                 </>
               )}
               <MicButton compact onText={insertSpoken} onError={setError} />
-              <span className="flex-1 min-w-0 truncate text-right text-[11.5px] text-muted/70 px-2 inline-flex items-center justify-end gap-1" title={hint}>
+              <span className="flex-1 min-w-0 truncate text-right text-[11.5px] text-muted px-2 inline-flex items-center justify-end gap-1" title={hint}>
                 {coding && <Code2 className="size-3 shrink-0" aria-hidden />}
                 <span className="truncate">{hint}</span>
               </span>
               {busy && (
-                <IconButton label="Interrupt: stop this step" onClick={() => api.interrupt(taskId)} className="size-8 rounded-full">
+                <IconButton label="Interrupt: stop this step" onClick={() => api.interrupt(taskId).catch((e) => setError(`Couldn't interrupt it: ${e}`))} className="size-8 rounded-full">
                   <Hand />
                 </IconButton>
               )}

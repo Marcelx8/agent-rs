@@ -41,6 +41,11 @@ export function Resizer({
   const [dragging, setDragging] = useState(false);
   const start = useRef({ x: 0, w: 0 });
   const dir = side === "left" ? 1 : -1;
+  const letGo = () => {
+    setDragging(false);
+    document.body.style.cursor = "";
+    document.body.style.userSelect = "";
+  };
   return (
     <div
       role="separator"
@@ -62,19 +67,14 @@ export function Resizer({
         if (!dragging) return;
         const w = start.current.w + (e.clientX - start.current.x) * dir;
         if (onCollapse && w < 120) {
-          setDragging(false);
-          document.body.style.cursor = "";
-          document.body.style.userSelect = "";
+          letGo();
           onCollapse();
           return;
         }
         onWidth(w);
       }}
-      onPointerUp={() => {
-        setDragging(false);
-        document.body.style.cursor = "";
-        document.body.style.userSelect = "";
-      }}
+      onPointerUp={letGo}
+      onPointerCancel={letGo}
       onDoubleClick={() => onWidth(initial)}
       onKeyDown={(e) => {
         if (e.key === "ArrowLeft") onWidth(width - 16 * dir);

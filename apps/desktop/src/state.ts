@@ -444,9 +444,19 @@ async function start() {
     }),
     on<{ taskId: string }>("task-deleted", ({ taskId }) =>
       set((s) => {
-        const tasks = { ...s.tasks };
-        delete tasks[taskId];
-        return { tasks, selected: s.selected === taskId ? null : s.selected };
+        const drop = <T,>(of: Record<string, T>) => {
+          const left = { ...of };
+          delete left[taskId];
+          return left;
+        };
+        return {
+          tasks: drop(s.tasks),
+          live: drop(s.live),
+          logs: drop(s.logs),
+          streaming: drop(s.streaming),
+          commands: drop(s.commands),
+          selected: s.selected === taskId ? null : s.selected,
+        };
       }),
     ),
     on<Live>("task-live", (l) => {
