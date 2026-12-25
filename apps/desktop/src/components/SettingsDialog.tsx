@@ -28,7 +28,7 @@ import { Button, Dialog, Group, IconButton, inputClass, Row, Segments, TextInput
 import { VoiceSection } from "./VoiceSettings";
 import { CommandsSection, CompanionSection, PicturesSection } from "./CommandSettings";
 import { ThemePicker } from "./ThemePicker";
-import { findSettings, hiddenSections, SECTIONS, type SectionId } from "./settingsIndex";
+import { findSettings, hiddenSections, SECTIONS, startOf, type SectionId } from "./settingsIndex";
 import { paletteOf } from "../themes";
 import { hasMod, isMac, shortcut } from "../platform";
 
@@ -132,7 +132,7 @@ export function SettingsDialog({
     const row = page.current?.querySelector<HTMLElement>(`[data-setting="${CSS.escape(target.label)}"]`);
     if (!row) return;
     row.scrollIntoView({ block: "center" });
-    row.querySelector<HTMLElement>("button:not(:disabled), input:not(:disabled), select, textarea")?.focus({ preventScroll: true });
+    startOf(row)?.focus({ preventScroll: true });
     row.classList.add("found");
     const t = setTimeout(() => row.classList.remove("found"), 1600);
     return () => {

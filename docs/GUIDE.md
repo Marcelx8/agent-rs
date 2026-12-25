@@ -560,7 +560,7 @@ Or, in Terminal: `xattr -dr com.apple.quarantine /Applications/agent-rs.app`. Yo
 
 Press **Ctrl+K**, or click **Find or do something** at the top of the session list. Type a few letters, move with the up and down arrows, and press Enter. Esc closes it.
 
-- **Sessions:** the ones waiting on you come first, then the ones you used last. Archived sessions show up when you type part of their name.
+- **Sessions:** the ones waiting on you come first, then the ones you used last. Archived sessions show up when you type part of their name, and so does the one you're in: Enter then just stays in it.
 - **Actions:** start a session, open the main session, end or archive the one you're in, show or hide the panels, turn the companion on or off, and open the guide, the agents or screen reading. The shortcut for each is beside it.
 - **Settings:** type a setting's name or an everyday word, like "dark" or "mic", and Enter opens Settings with that one highlighted.
 

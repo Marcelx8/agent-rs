@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Search, SlidersHorizontal } from "lucide-react";
 import { AGENT_INFO } from "../agents";
-import { find, sessionOrder, type Entry } from "../find";
+import { boxSessions, find, type Entry } from "../find";
 import { folderName } from "../format";
 import { getState, selectTask, useApp, useNow } from "../state";
 import { sessionLine } from "../status";
@@ -49,9 +49,6 @@ function dropHeldEnter() {
   window.addEventListener("keyup", drop, true);
 }
 
-/** Sessions listed before anything is typed. */
-const FIRST = 6;
-
 /** Ctrl+K: go to a session, do something, or find a setting, without the mouse. */
 export function FindBox({
   actions,
@@ -74,23 +71,21 @@ export function FindBox({
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => input.current?.focus(), []);
 
-  // The one you're in isn't somewhere to go, and the main session is under Actions.
-  // The rest keep the order they had when the box opened, so one replying doesn't move them
+  // They keep the order they had when the box opened, so one replying doesn't move them
   // under your finger.
   const [tasks] = useState(() => {
     const s = getState();
-    return sessionOrder(Object.values(s.tasks), (id) => s.live[id]?.state === "waiting").filter((t) => t.id !== s.selected && t.role !== "main");
+    return boxSessions(Object.values(s.tasks), s.selected, (id) => s.live[id]?.state === "waiting");
   });
 
   const items = useMemo<Item[]>(() => {
-    const open = tasks.filter((t) => !t.archived);
     return [
-      ...tasks.map((t) => ({
+      ...tasks.map(({ task: t, here, quiet }) => ({
         id: t.id,
         group: "Sessions" as const,
         label: t.name,
         words: `session ${folderName(t.cwd)} ${AGENT_INFO[t.agent].label} ${t.archived ? "archived" : ""}`,
-        quiet: t.archived || open.indexOf(t) >= FIRST,
+        quiet,
         icon: (
           <span className="relative">
             <AgentMark agent={t.agent} size={20} />
@@ -99,7 +94,9 @@ export function FindBox({
             </span>
           </span>
         ),
-        side: t.archived ? (
+        side: here ? (
+          "You're here"
+        ) : t.archived ? (
           "Archived"
         ) : (
           <span className={live[t.id]?.state === "waiting" ? "text-wait" : ""}>{sessionLine(t, live[t.id], now)}</span>

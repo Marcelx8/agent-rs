@@ -81,6 +81,11 @@ export const SETTINGS: { section: SectionId; label: string; words?: string }[] =
   { section: "about", label: "Tasks and logs", words: "data folder files path" },
 ];
 
+/** What gets the keyboard when search goes to a setting: the choice that's picked, or else its first control. */
+export const startOf = (row: ParentNode) =>
+  row.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]') ??
+  row.querySelector<HTMLElement>("button:not(:disabled), input:not(:disabled), select, textarea");
+
 /** The companion is not in the Mac app. */
 export const hiddenSections = (mac: boolean): SectionId[] => (mac ? ["companion"] : []);
 

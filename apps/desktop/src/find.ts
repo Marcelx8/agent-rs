@@ -46,3 +46,25 @@ export function find<T extends Entry>(entries: T[], text: string): { group: Grou
 export function sessionOrder<T extends { id: string; updatedAt: number }>(tasks: T[], waiting: (id: string) => boolean): T[] {
   return [...tasks].sort((a, b) => Number(waiting(b.id)) - Number(waiting(a.id)) || b.updatedAt - a.updatedAt);
 }
+
+/** Sessions listed before anything is typed. */
+const FIRST = 6;
+
+/**
+ * The sessions in the box. The one you're in comes last and only once its
+ * name is typed: Enter then stays in it, instead of taking End or Archive,
+ * which have that name in them too. The main session is under Actions, so
+ * it's only here while you're in it.
+ */
+export function boxSessions<T extends { id: string; updatedAt: number; archived: boolean; role?: string | null }>(
+  tasks: T[],
+  selected: string | null | undefined,
+  waiting: (id: string) => boolean,
+): { task: T; here: boolean; quiet: boolean }[] {
+  const others = sessionOrder(tasks, waiting).filter((t) => t.id !== selected && t.role !== "main");
+  const open = others.filter((t) => !t.archived);
+  return [
+    ...others.map((task) => ({ task, here: false, quiet: task.archived || open.indexOf(task) >= FIRST })),
+    ...tasks.filter((t) => t.id === selected).map((task) => ({ task, here: true, quiet: true })),
+  ];
+}

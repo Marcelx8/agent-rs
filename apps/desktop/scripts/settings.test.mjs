@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { findSettings, SECTIONS, SETTINGS } from "../src/components/settingsIndex.ts";
+import { findSettings, SECTIONS, SETTINGS, startOf } from "../src/components/settingsIndex.ts";
 
 const FILES = ["SettingsDialog", "VoiceSettings", "CommandSettings", "Teach"];
 
@@ -31,4 +31,11 @@ test("search finds a setting by its name or by another word for it", () => {
   assert.equal(findSettings("hotkey").some((s) => s.label === "Key to hold"), true);
   assert.deepEqual(findSettings("wake", ["companion"]), []);
   assert.deepEqual(findSettings("  "), []);
+});
+
+test("going to a setting with choices starts on the one that's picked", () => {
+  const row = (has) => ({ querySelector: (q) => (q.includes("aria-checked") ? (has.picked ?? null) : (has.first ?? null)) });
+  assert.equal(startOf(row({ picked: "tide", first: "switchboard" })), "tide");
+  assert.equal(startOf(row({ first: "switch" })), "switch");
+  assert.equal(startOf(row({})), null);
 });
