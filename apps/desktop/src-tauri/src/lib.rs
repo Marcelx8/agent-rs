@@ -11,6 +11,7 @@ mod conn;
 mod correct;
 mod gpu_whisper;
 mod hands;
+mod instant;
 mod listen;
 mod local;
 mod mcp;
@@ -849,6 +850,7 @@ pub fn run() {
             hands::screen_resume,
             correct::screen_correct,
             correct::screen_hold,
+            instant::screen_instant,
             capture::capture_window,
             capture::read_image_text,
             listen::listen_start,

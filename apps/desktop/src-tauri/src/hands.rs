@@ -2324,6 +2324,52 @@ pub async fn screen_act(
         .map_err(|e| e.to_string())?
 }
 
+/// The window an instant command is about.
+pub struct Front {
+    pub id: i64,
+    pub title: String,
+    pub app: String,
+}
+
+/// A spoken command that's one key or one switch in the window the user is
+/// in. It's their own go-ahead, like a click in the panel; what closes
+/// something still asks, and the same windows and fields are off limits.
+pub fn instant(app: &tauri::AppHandle, what: crate::instant::Instant) -> Result<String, String> {
+    let front = imp::front(what)?;
+    if what.asks()
+        && !ask_user(
+            app,
+            Ask {
+                question: format!(
+                    "Close this tab in {}: \"{}\"?",
+                    clean(&front.app, 40),
+                    clean(&front.title, 60)
+                ),
+                text: None,
+                steps: None,
+                routine: None,
+                planner: None,
+                start: false,
+                risky: true,
+            },
+        )?
+    {
+        return Ok("Left it open.".into());
+    }
+    imp::instant(what, front)?;
+    Ok(what.done().to_string())
+}
+
+/// Sound and media, for the whole computer.
+pub fn sound(what: crate::instant::Instant) -> Result<String, String> {
+    imp::sound(what)
+}
+
+/// Whether agent-rs's own window is the one in front.
+pub fn own_front() -> bool {
+    imp::own_front()
+}
+
 static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
 /// Keep the app, so the Esc watcher can say it stopped.
@@ -2462,6 +2508,22 @@ mod imp {
         HandsOff
     }
 
+    pub fn front(_: crate::instant::Instant) -> Result<Front, String> {
+        Err(WINDOWS_ONLY.into())
+    }
+
+    pub fn instant(_: crate::instant::Instant, _: Front) -> Result<(), String> {
+        Err(WINDOWS_ONLY.into())
+    }
+
+    pub fn sound(_: crate::instant::Instant) -> Result<String, String> {
+        Err("Changing the sound by voice works on Windows only for now.".into())
+    }
+
+    pub fn own_front() -> bool {
+        false
+    }
+
     pub fn prepare(_: &Step) -> Result<Result<Planned, ActResult>, String> {
         Err(WINDOWS_ONLY.into())
     }
@@ -2502,11 +2564,12 @@ mod imp {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow, GetMessageW,
-        GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PeekMessageW,
-        PostThreadMessageW, SetForegroundWindow, SetWindowsHookExW, UnhookWindowsHookEx, HC_ACTION,
-        KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE,
-        WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL,
-        WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_XBUTTONDOWN,
+        GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
+        PeekMessageW, PostThreadMessageW, SetForegroundWindow, SetWindowsHookExW, ShowWindowAsync,
+        UnhookWindowsHookEx, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG,
+        MSLLHOOKSTRUCT, PM_NOREMOVE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, WH_KEYBOARD_LL,
+        WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+        WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_XBUTTONDOWN,
     };
 
     const MAX_ELEMENTS: u32 = 1500;
@@ -2564,6 +2627,7 @@ mod imp {
         Perform(Step),
         Resolve(Step),
         ResolveSoon(Step),
+        Instant(crate::instant::Instant, Front),
     }
 
     enum Out {
@@ -2572,6 +2636,7 @@ mod imp {
         Done(ActResult),
         Resolved(Step),
         Soon(Result<Step, String>, Option<Box<Look>>),
+        Pressed,
     }
 
     type Reply = Sender<Result<Out, String>>;
@@ -2626,6 +2691,159 @@ mod imp {
         match run(Job::ResolveSoon(step), WAIT)? {
             Out::Soon(s, l) => Ok((s, l.map(|l| *l))),
             _ => Err("The screen reader answered out of turn.".into()),
+        }
+    }
+
+    // --- Instant commands: one key or one switch, with no look first --------
+
+    /// The window agent-rs last minimized, for "restore the window".
+    static MINIMIZED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+    /// The window an instant command is about: the one in front, or the one
+    /// just behind agent-rs.
+    pub fn front(what: crate::instant::Instant) -> Result<Front, String> {
+        let last = MINIMIZED.load(Ordering::SeqCst);
+        let gone = HWND(last as isize as *mut _);
+        let back = what == crate::instant::Instant::Restore
+            && last != 0
+            && unsafe { IsWindow(Some(gone)).as_bool() && IsIconic(gone).as_bool() };
+        let id = if back {
+            last
+        } else {
+            pick_window(None)?.0 as isize as i64
+        };
+        if matches!(
+            class_of(id).as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+        ) {
+            return Err("There's no window in front to do that in.".into());
+        }
+        let (title, app) = names_of(id);
+        Ok(Front { id, title, app })
+    }
+
+    pub fn own_front() -> bool {
+        let mut pid = 0u32;
+        unsafe {
+            GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+            pid == GetCurrentProcessId()
+        }
+    }
+
+    pub fn instant(what: crate::instant::Instant, f: Front) -> Result<(), String> {
+        match run(Job::Instant(what, f), ACT_WAIT)? {
+            Out::Pressed => Ok(()),
+            _ => Err("The screen reader answered out of turn.".into()),
+        }
+    }
+
+    /// Maximize, minimize or restore, and check that it happened.
+    fn size_window(what: crate::instant::Instant, id: i64) -> Result<(), String> {
+        use crate::instant::Instant as I;
+        let h = HWND(id as isize as *mut _);
+        let (how, small, large) = match what {
+            I::Minimize => (SW_MINIMIZE, true, false),
+            I::Maximize => (SW_MAXIMIZE, false, true),
+            _ => (SW_RESTORE, false, false),
+        };
+        // Coming back from minimized, a window may be maximized again.
+        let was_small = unsafe { IsIconic(h) }.as_bool();
+        let there = || unsafe {
+            IsIconic(h).as_bool() == small
+                && ((what == I::Restore && was_small) || small || IsZoomed(h).as_bool() == large)
+        };
+        if there() {
+            return Ok(());
+        }
+        // Async: a window that hangs can't hold agent-rs up.
+        unsafe {
+            let _ = ShowWindowAsync(h, how);
+        }
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(25));
+            if there() {
+                if what == I::Minimize {
+                    MINIMIZED.store(id, Ordering::SeqCst);
+                } else if was_small {
+                    unsafe {
+                        let _ = SetForegroundWindow(h);
+                    }
+                }
+                return Ok(());
+            }
+        }
+        Err("That window didn't change. Some windows can't be resized, and one running as administrator can't be reached from agent-rs.".into())
+    }
+
+    /// The volume and what's playing. These go to Windows by name, not as the
+    /// keyboard's media keys, so "mute" never unmutes and "pause" never plays.
+    pub fn sound(what: crate::instant::Instant) -> Result<String, String> {
+        use crate::instant::Instant as I;
+        use windows::Media::Control::{
+            GlobalSystemMediaTransportControlsSession as Session,
+            GlobalSystemMediaTransportControlsSessionManager as Sessions,
+            GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
+        };
+        use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+        use windows::Win32::Media::Audio::{
+            eMultimedia, eRender, IMMDeviceEnumerator, MMDeviceEnumerator,
+        };
+        let say = |e: windows::core::Error| format!("Windows wouldn't do that: {}", e.message());
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        if matches!(what, I::VolumeUp | I::VolumeDown | I::SoundOff | I::SoundOn) {
+            return (|| unsafe {
+                let all: IMMDeviceEnumerator =
+                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER)?;
+                let v: IAudioEndpointVolume = all
+                    .GetDefaultAudioEndpoint(eRender, eMultimedia)?
+                    .Activate(CLSCTX_INPROC_SERVER, None)?;
+                if let I::SoundOff | I::SoundOn = what {
+                    v.SetMute(what == I::SoundOff, std::ptr::null())?;
+                    return Ok(what.done().to_string());
+                }
+                let to = crate::instant::louder(v.GetMasterVolumeLevelScalar()?, what);
+                v.SetMasterVolumeLevelScalar(to, std::ptr::null())?;
+                if what == I::VolumeUp {
+                    v.SetMute(false, std::ptr::null())?;
+                }
+                Ok(format!("Volume {}%.", (to * 100.0).round()))
+            })()
+            .map_err(say);
+        }
+        let sessions = Sessions::RequestAsync()
+            .and_then(|r| r.join())
+            .map_err(say)?;
+        let playing = |s: &Session| {
+            s.GetPlaybackInfo()
+                .and_then(|i| i.PlaybackStatus())
+                .is_ok_and(|p| p == Status::Playing)
+        };
+        let on = sessions
+            .GetSessions()
+            .ok()
+            .and_then(|l| l.into_iter().find(|s| playing(s)));
+        let s = match (what, on) {
+            (I::Play, Some(_)) => return Ok("It's already playing.".into()),
+            (I::Pause, None) => return Err("Nothing is playing.".into()),
+            (_, Some(s)) => s,
+            (_, None) => sessions
+                .GetCurrentSession()
+                .map_err(|_| "No music or video app is open.".to_string())?,
+        };
+        let took = match what {
+            I::Play => s.TryPlayAsync(),
+            I::Pause => s.TryPauseAsync(),
+            I::NextTrack => s.TrySkipNextAsync(),
+            _ => s.TrySkipPreviousAsync(),
+        }
+        .and_then(|r| r.join())
+        .map_err(say)?;
+        if took {
+            Ok(what.done().to_string())
+        } else {
+            Err("The player didn't take that.".into())
         }
     }
 
@@ -2952,6 +3170,7 @@ mod imp {
                                 let (s, l) = actor.resolve_soon(s);
                                 Ok(Out::Soon(s, l.map(Box::new)))
                             }
+                            Job::Instant(what, f) => actor.instant(what, &f).map(|()| Out::Pressed),
                         }))
                         .unwrap_or_else(|_| Err("Reading the window failed.".into()));
                     let _ = reply.send(out);
@@ -3657,6 +3876,17 @@ mod imp {
         /// Bring the window to the front and put the cursor in the control,
         /// then check where keys would land.
         fn ready_for_keys(&self, aim: &Aim) -> Result<(), String> {
+            self.bring_front()?;
+            if let Some(el) = &aim.el {
+                unsafe { el.SetFocus() }
+                    .map_err(|e| format!("the cursor couldn't be put in it ({})", e.message()))?;
+                std::thread::sleep(Duration::from_millis(60));
+            }
+            self.keys_clear()?;
+            self.keys_land(aim)
+        }
+
+        fn bring_front(&self) -> Result<(), String> {
             unsafe {
                 if let Some(web) = self.last_web {
                     // A page in its own window (WhatsApp) only gets keys once
@@ -3673,15 +3903,8 @@ mod imp {
                         "its window wouldn't come to the front, so nothing was typed".into(),
                     );
                 }
-                if let Some(el) = &aim.el {
-                    el.SetFocus().map_err(|e| {
-                        format!("the cursor couldn't be put in it ({})", e.message())
-                    })?;
-                    std::thread::sleep(Duration::from_millis(60));
-                }
             }
-            self.keys_clear()?;
-            self.keys_land(aim)
+            Ok(())
         }
 
         /// Wait until nothing the user holds would mix with what's typed:
@@ -3853,9 +4076,96 @@ mod imp {
 
         /// Press a key with its modifiers.
         fn press_keys(&self, aim: &Aim, k: &Keys) -> Result<(), String> {
-            let (vk, extended) = vk_of(&k.key)?;
+            vk_of(&k.key)?;
             self.ready_for_keys(aim)
                 .map_err(|e| format!("{e}, so no key was pressed"))?;
+            self.strike(k)
+        }
+
+        /// An instant command, in the window it was said about. No look is
+        /// taken for a key, so it's quick; the refusals are the same ones.
+        fn instant(&mut self, what: crate::instant::Instant, f: &Front) -> Result<(), String> {
+            use crate::instant::Instant as I;
+            let (title, app) = names_of(f.id);
+            if what.asks() && (&title, &app) != (&f.title, &f.app) {
+                return Err("The window changed while I asked, so nothing was closed.".into());
+            }
+            let run_box = class_of(f.id) == "#32770"
+                && (title.trim().eq_ignore_ascii_case("run")
+                    || app.eq_ignore_ascii_case("explorer"));
+            let may = |verb| {
+                allowed_in(verb, &app, &title, run_box, "", None).map_err(|e| {
+                    if e.contains("security prompt") {
+                        "That's a Windows security prompt, which is yours to answer.".to_string()
+                    } else {
+                        "I don't press keys in a terminal, the Run box or an app I can't tell."
+                            .to_string()
+                    }
+                })
+            };
+            may(Verb::Scroll)?;
+            if let I::Minimize | I::Maximize | I::Restore = what {
+                return size_window(what, f.id);
+            }
+            let dir = match what {
+                I::ScrollDown | I::ScrollBottom => Some(Dir::Down),
+                I::ScrollUp | I::ScrollTop => Some(Dir::Up),
+                _ => None,
+            };
+            if let Some(dir) = dir {
+                self.look(Target {
+                    window: Some(f.id),
+                    within: None,
+                })?;
+                if let Ok(p) = self.window_scroller(Some(dir)) {
+                    let by = |e: windows::core::Error| e.message().to_string();
+                    return unsafe {
+                        match what {
+                            // -1: leave sideways as it is.
+                            I::ScrollTop => p.SetScrollPercent(-1.0, 0.0).map_err(by),
+                            I::ScrollBottom => p.SetScrollPercent(-1.0, 100.0).map_err(by),
+                            I::ScrollUp => p
+                                .Scroll(ScrollAmount_NoAmount, ScrollAmount_LargeDecrement)
+                                .map_err(by),
+                            _ => p
+                                .Scroll(ScrollAmount_NoAmount, ScrollAmount_LargeIncrement)
+                                .map_err(by),
+                        }
+                    };
+                }
+            }
+            may(Verb::Key)?;
+            let keys = parse_keys(what.keys().ok_or("There's no key for that.")?)?;
+            // What the last look was of stays as it was, for whoever took it.
+            let looked_at = (self.last_window, self.last_web);
+            (self.last_window, self.last_web) = (f.id, web_window(f.id));
+            let window = Aim {
+                el: None,
+                role: String::new(),
+                name: String::new(),
+                state: None,
+                password: false,
+            };
+            let done = self
+                .bring_front()
+                .and_then(|()| {
+                    crate::correct::wait_quiet();
+                    wait_for_modifiers()
+                })
+                .and_then(|()| self.keys_land(&window))
+                .map_err(|e| format!("Not done: {e}."))
+                .and_then(|()| {
+                    if self.given_up.load(Ordering::SeqCst) {
+                        return Err("It took too long, so nothing was pressed.".into());
+                    }
+                    self.strike(&keys)
+                });
+            (self.last_window, self.last_web) = looked_at;
+            done
+        }
+
+        fn strike(&self, k: &Keys) -> Result<(), String> {
+            let (vk, extended) = vk_of(&k.key)?;
             let mods: Vec<VIRTUAL_KEY> =
                 [(k.ctrl, VK_CONTROL), (k.alt, VK_MENU), (k.shift, VK_SHIFT)]
                     .into_iter()

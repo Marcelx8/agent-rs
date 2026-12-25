@@ -294,6 +294,7 @@ export type Intent =
   | { kind: "chooseApp"; heardAs: string; options: AppOption[] }
   | { kind: "openWhat" }
   | { kind: "look" }
+  | { kind: "instant"; what: string }
   | { kind: "replay"; said: string }
   | { kind: "plan"; text: string }
   | { kind: "quick"; text: string }
@@ -463,6 +464,8 @@ export const api = {
   screenCorrect: (text: string) => invoke<Heard>("screen_correct", { text }),
   /** Hold a running screen task back while the user speaks, or let it go on. */
   screenHold: (on: boolean) => invoke<void>("screen_hold", { on }),
+  /** One key or one switch, straight away ("next tab"). Answers with a few words on what happened. */
+  screenInstant: (what: string) => invoke<string>("screen_instant", { what }),
   /** Start the planner's session ahead of the first task. */
   screenPlanWarm: () => invoke<void>("screen_plan_warm"),
   captureWindow: (id: number, readText: boolean, marks: boolean) => invoke<WindowCapture>("capture_window", { id, readText, marks }),

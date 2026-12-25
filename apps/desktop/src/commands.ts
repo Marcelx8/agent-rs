@@ -473,6 +473,16 @@ async function act(intent: Intent, heard: string, current: string | null, tier: 
       if (opts.companion) void voice.play(`look:${Date.now()}`, text);
       return settle({ phase: "done", text }, 5000);
     }
+    case "instant": {
+      // One key or one switch, done straight away. The result is there to
+      // see or hear, so only a problem is said out loud.
+      try {
+        return settle({ phase: "done", text: await api.screenInstant(intent.what) }, 1200);
+      } catch (e) {
+        if (opts.companion) void voice.play(`instant:${Date.now()}`, String(e));
+        return settle({ phase: "error", text: String(e) }, 5000);
+      }
+    }
     case "replay": {
       // Remembered screen steps: run here, no model call. The card in the
       // main window still asks once.

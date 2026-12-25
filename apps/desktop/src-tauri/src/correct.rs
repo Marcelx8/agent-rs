@@ -205,7 +205,7 @@ pub enum Meaning {
     PressYes,
     /// Nothing changes.
     CarryOn,
-    /// About agent-rs's own voice, not the task.
+    /// About agent-rs's own voice or the computer's sound, not the task.
     Voice,
     /// A correction, for the task.
     Change,
@@ -232,6 +232,7 @@ pub fn meaning(text: &str, card: bool) -> Meaning {
         }
         "mute" | "quiet" | "be quiet" | "shut up" | "stop talking" | "stop reading" | "silence"
         | "hush" => Meaning::Voice,
+        s if crate::instant::parse(s).is_some_and(|i| i.is_sound()) => Meaning::Voice,
         _ => Meaning::Change,
     }
 }
@@ -513,6 +514,14 @@ mod tests {
         }
         for s in ["mute", "be quiet", "stop talking"] {
             assert_eq!(m(s), Meaning::Voice, "{s}");
+        }
+        // The sound isn't what the task is about, so it goes on undisturbed.
+        for s in ["volume down", "Pause the music.", "next song"] {
+            assert_eq!(m(s), Meaning::Voice, "{s}");
+        }
+        // In the window, it is.
+        for s in ["next tab", "scroll down", "go back"] {
+            assert_eq!(m(s), Meaning::Change, "{s}");
         }
         for s in [
             "no, the other one",

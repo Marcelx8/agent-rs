@@ -97,6 +97,10 @@ pub enum Intent {
     Plan {
         text: String,
     },
+    /// One key or one switch, done here straight away ("next tab").
+    Instant {
+        what: crate::instant::Instant,
+    },
     /// A command that named something that isn't open.
     Unclear {
         reason: String,
@@ -139,8 +143,35 @@ pub async fn route_command(
     let s = core.settings();
     let replays = s.screen_reading && s.screen_actions && s.screen_routines;
     let plans = s.screen_reading && s.screen_actions && s.screen_planner && !s.local_only;
-    // Windows and apps are listed only when a command needs them.
     let said = normalize(&text);
+    // Words taught for remembered steps come before the built-in ones.
+    let taught = replays && replay_match(&said, &routines).is_some();
+    let instant = (!taught)
+        .then(|| {
+            crate::instant::choose(
+                &said,
+                &crate::instant::Now {
+                    acting: s.screen_reading && s.screen_actions,
+                    own_front: !companion && crate::hands::own_front(),
+                    last: crate::instant::last(),
+                },
+            )
+        })
+        .flatten();
+    crate::instant::said(instant);
+    if let Some(what) = instant {
+        return Ok(routed(Intent::Instant { what }, "grammar", 0.95));
+    }
+    if plans && !taught && crate::instant::several(&text) {
+        return Ok(routed(
+            Intent::Plan {
+                text: text.trim().to_string(),
+            },
+            "match",
+            0.8,
+        ));
+    }
+    // Windows and apps are listed only when a command needs them.
     let opening = opens_app(&said).is_some() || (companion && open_lead(&said).is_some());
     let windows = if needs_windows(&said) || opening {
         crate::capture::list_windows().await.unwrap_or_default()
@@ -398,6 +429,12 @@ const REPEAT: &[&str] = &[
     "again",
     "what did you say",
 ];
+/// Every phrase that controls agent-rs's own voice.
+#[cfg(test)]
+pub fn voice_words() -> impl Iterator<Item = &'static str> {
+    [STOP, PAUSE, RESUME, REPEAT].into_iter().flatten().copied()
+}
+
 /// "What's on screen": the opener, then the screen, in any of these forms.
 const LOOK_OPEN: &[&str] = &[
     "what's on",
