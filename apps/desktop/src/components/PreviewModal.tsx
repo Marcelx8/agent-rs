@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { ExternalLink, Eye, Monitor, Smartphone, Tablet, X } from "lucide-react";
 import { api } from "../api";
 import { showPreview, type Preview } from "../state";
-import { Chart, parseChart } from "./Chart";
+import { parseChart } from "../chartSpec";
+import { Chart } from "./Chart";
 import { Diagram, Md } from "./Rich";
 import { Button, IconButton } from "./ui";
 

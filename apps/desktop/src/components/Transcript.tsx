@@ -35,6 +35,7 @@ import { VoiceButtons } from "./VoiceButtons";
 import { isFollowing, play } from "../voice";
 import { follows, restAt, scrolled, type Hold } from "../scroll";
 import { Button } from "./ui";
+import { PieceGuard } from "./Crash";
 
 type Block = Record<string, any>;
 type Result = { text: string; isError: boolean };
@@ -422,7 +423,11 @@ export function Transcript({
             if (e.kind === "crash" || e.kind === "net_error")
               return <TroubleCard key={it.key} taskId={task.id} e={e} open={it.i === lastProblem && !active} retry={e.retry ?? lastPrompt} />;
             if (e.kind === "system" && e.subtype === "compacting" && compactingDone.has(it.i)) return null;
-            return <EntryRow key={it.key} e={e} ctx={ctx} current={it.i >= a.sessionFrom} quiet={quietResults.has(it.i)} />;
+            return (
+              <PieceGuard key={it.key} what="this message" resetKey={e}>
+                <EntryRow e={e} ctx={ctx} current={it.i >= a.sessionFrom} quiet={quietResults.has(it.i)} />
+              </PieceGuard>
+            );
           }
           if (it.type === "text")
             return (

@@ -3,7 +3,9 @@ import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, Copy, Eye, Maximize2 } from "lucide-react";
 import { getState, showPreview } from "../state";
-import { Chart, parseChart } from "./Chart";
+import { parseChart } from "../chartSpec";
+import { Chart } from "./Chart";
+import { PieceGuard } from "./Crash";
 
 /** Markdown from a session, with diagrams, charts, previews and roomy tables. */
 export const Md = memo(function Md({ text }: { text: string }) {
@@ -42,7 +44,11 @@ function codeOf(children: ReactNode): { lang: string; code: string } {
 const COMPONENTS: Components = {
   pre({ children }) {
     const { lang, code } = codeOf(children);
-    if (lang === "mermaid" || lang === "chart") return <Drawing lang={lang} code={code} />;
+    if (lang === "mermaid" || lang === "chart") return (
+        <PieceGuard what="this drawing" resetKey={code}>
+          <Drawing lang={lang} code={code} />
+        </PieceGuard>
+      );
     return <CodeBlock lang={lang} code={code} />;
   },
   table({ children }) {
