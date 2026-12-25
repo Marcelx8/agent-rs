@@ -55,12 +55,10 @@ fn main() {
         }
         _ => {}
     }
-    // Debug builds on Windows: sherpa-rs-sys links msvcrtd (the debug C
-    // runtime), while Tauri links the C runtime statically by default. With
-    // both in one program, memory from one heap is freed on the other, and
-    // the debug heap stops the app at start with "Debug Assertion Failed:
-    // _CrtIsValidHeapPointer(block)". Use the DLL runtime there; release
-    // builds (and the installer) keep Tauri's static one.
+    // Debug builds on Windows use the C runtime's DLL, and release builds (and
+    // the installer) Tauri's static one. Never let two C runtimes into one
+    // program: memory or files from one break in the other. sherpa-rs-sys used
+    // to add the debug one here; the root Cargo.toml turns that off.
     let debug = std::env::var("PROFILE").as_deref() == Ok("debug");
     let attrs = tauri_build::Attributes::new().windows_attributes(
         tauri_build::WindowsAttributes::new().static_vc_runtime(!debug),

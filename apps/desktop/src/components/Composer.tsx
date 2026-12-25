@@ -2,12 +2,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { ArrowUp, Camera, Code2, Hand, ImagePlus } from "lucide-react";
 import { api, type LiveState, type SlashCommand } from "../api";
 import { AGENT_INFO } from "../agents";
-import { loadCommands, requestSignIn, useApp } from "../state";
+import { getState, loadCommands, requestSignIn, useApp } from "../state";
 import { IconButton } from "./ui";
 import { MicButton } from "./MicButton";
 import { ModelOffer } from "./ModelOffer";
 import { needModel } from "../voiceModels";
 import { flushDraft, getDraft, setDraft } from "../drafts";
+import { sentPrompts, step, type Recall } from "../recall";
 import { MOD, isWindows } from "../platform";
 import {
   DEFAULT_MAX_SIDE,
@@ -61,6 +62,10 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
   const ref = useRef<HTMLTextAreaElement>(null);
   /** Where the cursor was when the box lost focus, for speech typed in after. */
   const lastCaret = useRef<[number, number] | null>(null);
+  /** Where Up has got to in the messages you sent here. */
+  const recall = useRef<Recall | null>(null);
+  /** A recalled message just went in: the cursor belongs at its front. */
+  const toFront = useRef(false);
   const warmed = useRef(false);
   const remote = useApp((s) => s.commands[taskId]);
   const busy = state === "running" || state === "waiting" || state === "starting";
@@ -94,6 +99,9 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
+    // Straight away, not on the next frame: a quick second Up needs it there.
+    if (toFront.current) el.setSelectionRange(0, 0);
+    toFront.current = false;
   }, [text, taskId]);
 
   /** Apply an edit from the code helpers and put the caret where it belongs. */
@@ -186,6 +194,7 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
   useEffect(() => {
     // Each session keeps its own unsent text, with the cursor at its end.
     const draft = getDraft(taskId);
+    recall.current = null;
     setTextState(draft);
     setImagesState(getImages(taskId));
     requestAnimationFrame(() => ref.current?.setSelectionRange(draft.length, draft.length));
@@ -327,6 +336,22 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
     }
     const el = e.currentTarget;
     const [from, to] = [el.selectionStart, el.selectionEnd];
+    // Up with the cursor at the very front brings back what you sent here;
+    // Down comes forward again. Anywhere else they move the cursor.
+    const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.nativeEvent.isComposing;
+    if ((e.key === "ArrowUp" || e.key === "ArrowDown") && plain && from === 0 && to === 0) {
+      const next = step(recall.current, e.key === "ArrowUp" ? -1 : 1, text, () => sentPrompts(getState().logs[taskId] ?? []));
+      if (next) {
+        e.preventDefault();
+        recall.current = next.now;
+        toFront.current = next.text !== text;
+        setText(next.text);
+        setCaret(0);
+        // A recalled /command shouldn't open the menu, which takes the arrows.
+        setMenuClosed(/^\/[\w:.-]*$/.test(next.text));
+        return;
+      }
+    }
     // ` around a selection makes it `code` (or a ``` block over several lines).
     if (e.key === "`" && !e.ctrlKey && !e.metaKey && !e.altKey) {
       const edit = wrapInCode(text, from, to);

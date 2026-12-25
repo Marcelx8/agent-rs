@@ -307,6 +307,8 @@ Pictures cost tokens by their size: about width × height ÷ 750. Claude scales 
 
 The message box floats over the bottom of the conversation, and the conversation scrolls underneath it. Under the text is one row of icons: the **camera** (capture a window, Windows only), the **picture** (pick image files from your computer), the **mic**, and **Send** at the end. The faint line beside them lists the keys: **Enter** sends, **Shift+Enter** starts a new line, **/** opens commands, and **Ctrl+V** or dropping a file adds a picture. While a reply is coming in, a **hand** button interrupts it.
 
+With the cursor at the very front of the box, **Up** brings back the last message you sent in this chat, and more presses go further back. **Down** comes forward again, ending at what you were typing. You can change a message before you send it again. Pictures aren't brought back, only the words.
+
 The picture button and **Ctrl+V** end in the same place. Use whichever is closer: **Ctrl+V** for a screenshot you just took, the picture button for a file on disk.
 
 ### Pasting and dropping
