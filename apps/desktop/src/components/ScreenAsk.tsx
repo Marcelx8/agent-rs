@@ -105,8 +105,8 @@ export function ScreenAsk() {
             )}
             {chain && (
               <ol aria-label="The steps" className="mt-1.5 space-y-0.5 text-[13px] max-h-48 overflow-auto">
-                {ask.steps?.map((line) => (
-                  <li key={line} className="break-words">
+                {ask.steps?.map((line, i) => (
+                  <li key={i} className="break-words">
                     {line}
                   </li>
                 ))}

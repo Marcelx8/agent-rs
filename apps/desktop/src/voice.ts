@@ -6,6 +6,7 @@
 
 import { useSyncExternalStore } from "react";
 import { api, type LogEntry, type Sentence, type VoiceSettings } from "./api";
+import { speakable } from "./session";
 import { getState } from "./state";
 
 export interface Player {
@@ -71,6 +72,8 @@ export function loudness(): number {
 }
 
 let source: AudioBufferSourceNode | null = null;
+/** Ends the wait on the sentence being played. */
+let finish: (() => void) | null = null;
 /** Bumped on every start or stop, so a run that was replaced stops itself. */
 let run = 0;
 /** Audio already made for the current reply, by sentence, at the current voice and speed. */
@@ -160,10 +163,11 @@ function playBuffer(buf: AudioBuffer): Promise<void> {
     g.connect(ear);
     s.onended = () => {
       g.disconnect();
-      if (source === s) source = null;
+      if (source === s) source = finish = null;
       done();
     };
     source = s;
+    finish = done;
     s.start(t);
   });
 }
@@ -190,7 +194,8 @@ export function stop() {
 
 function stopSource() {
   const s = source;
-  source = null;
+  const over = finish;
+  source = finish = null;
   if (s) {
     s.onended = null;
     try {
@@ -199,6 +204,9 @@ function stopSource() {
       // Already ended.
     }
   }
+  // Whoever waits on it goes on and sees it was replaced. Left waiting, a
+  // followed session would count as followed for good and never be read again.
+  over?.();
 }
 
 async function waitWhilePaused(mine: number) {
@@ -270,14 +278,6 @@ function lastCut(seg: string, from: number): number {
     if (fences % 2 === 0) cut = at;
   }
   return cut;
-}
-
-/** The reply's own marker lines (a reaction first, a learned note last) aren't read. */
-function speakable(chunk: string): string {
-  return chunk
-    .split("\n")
-    .filter((l) => !/^\s*(react|learn):/.test(l))
-    .join("\n");
 }
 
 function replyText(e: LogEntry): string {

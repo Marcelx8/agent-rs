@@ -143,6 +143,8 @@ test("a reply can point at what it made", async () => {
   // Half a line doesn't flash by while it's written.
   assert.equal(parseReply("Done.\nsho", true).body, "Done.");
   assert.equal(parseReply("Done.\nsho").body, "Done.\nsho");
+  const { speakable } = await import("../src/session.ts");
+  assert.equal(speakable("react: 👍\nTwo to pick from.\nshow: a.glb\nlearn: two").trim(), "Two to pick from.");
 });
 
 test("a show line is a file or a server on this computer", () => {

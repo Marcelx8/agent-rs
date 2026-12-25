@@ -321,6 +321,8 @@ export async function stopCompanion() {
 let awakeTick = 0;
 
 async function openTheMic() {
+  // Closed or paused while the orb was still opening: the mic stays shut.
+  if (!on || paused) return;
   failed = "";
   push();
   let id: number;
@@ -333,6 +335,7 @@ async function openTheMic() {
     push();
     return;
   }
+  if (!on || paused) return void api.listenCancel().catch(() => {});
   listenId = id;
   owed = 0;
   misses = [];
@@ -340,8 +343,9 @@ async function openTheMic() {
   lastClip = null;
   toldClipping = false;
   clog(`mic opened (listening ${id}, ${settings().mode === "open" ? "open mic" : `wake words "${settings().wakeWord}"`})`);
+  let opened: Mic;
   try {
-    mic = await openMic(id, {
+    opened = await openMic(id, {
       handsFree: true,
       onLevel: (l) => {
         level = l;
@@ -367,6 +371,13 @@ async function openTheMic() {
     push();
     return;
   }
+  // Closing or pausing while Windows was still opening the mic found nothing to stop.
+  if (!on || paused || listenId !== id) {
+    opened.stop();
+    clog("the mic opened after it was closed: shut again");
+    return;
+  }
+  mic = opened;
   // The awake ring fades on its own.
   window.clearInterval(awakeTick);
   awakeTick = window.setInterval(() => {

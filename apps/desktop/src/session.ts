@@ -62,6 +62,15 @@ export function parseReply(text: string, streaming = false): Reply {
   return { body: lines.join("\n").trim(), react, learn, show: show.slice(0, SHOWS) };
 }
 
+/** What to read aloud from a piece of a reply still being written: not its
+ *  marker lines (a reaction, files to show, a note learned). */
+export function speakable(chunk: string): string {
+  return chunk
+    .split("\n")
+    .filter((l) => !/^\s*(react|learn|show):/.test(l))
+    .join("\n");
+}
+
 /** The reactions you can put on a reply, and what each tells the session. */
 export const REACTIONS = [
   { emoji: "👍", label: "Yes, go ahead", short: "Go ahead" },
