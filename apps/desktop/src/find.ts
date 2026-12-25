@@ -1,6 +1,6 @@
 /** What the Ctrl+K box lists, and which of it matches what you typed. */
 
-export type Group = "Sessions" | "Actions" | "Settings";
+export type Group = "Sessions" | "Actions" | "Settings" | "Said in your sessions";
 const ORDER: Group[] = ["Sessions", "Actions", "Settings"];
 
 export interface Entry {
@@ -45,6 +45,20 @@ export function find<T extends Entry>(entries: T[], text: string): { group: Grou
 /** Sessions you'd most likely go to next: ones waiting on you, then the newest used. */
 export function sessionOrder<T extends { id: string; updatedAt: number }>(tasks: T[], waiting: (id: string) => boolean): T[] {
   return [...tasks].sort((a, b) => Number(waiting(b.id)) - Number(waiting(a.id)) || b.updatedAt - a.updatedAt);
+}
+
+/** Fewest letters worth looking for in everything that was said. */
+export const SAID_FROM = 3;
+
+/** Cut a piece of text into parts, the ones that match a typed word marked. */
+export function marked(text: string, query: string): { text: string; hit: boolean }[] {
+  const words = [...new Set(query.toLowerCase().split(/\s+/).filter(Boolean))].sort((a, b) => b.length - a.length);
+  if (!words.length) return [{ text, hit: false }];
+  const any = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "giu");
+  return text
+    .split(any)
+    .map((part, i) => ({ text: part, hit: i % 2 === 1 }))
+    .filter((p) => p.text);
 }
 
 /** Sessions listed before anything is typed. */

@@ -177,6 +177,30 @@ Both side panels can be resized and hidden.
 
 Widths and what's open are remembered between runs.
 
+## The Studio
+
+The Studio is the space beside the chat for looking at what a session makes, and for pointing at what should change. Open it with **Ctrl+O**, the Studio button above the chat, or by saying "open the studio". It has three tabs: **Files**, **Changes** and **Site**.
+
+**New work opens by itself.** When a session has made something to see or hear, it ends its reply with a card for it, and the Studio opens on it, unless you're in another session, going through changes or comparing versions. Turn that off under **Settings > Replies > Open new work beside the chat**: the card then waits for a click. With more than one thing to show, **Compare** puts them side by side, up to four.
+
+**Files** lists what this session made first, then the rest of the folder. What opens, and what you can do with it:
+
+- **Pages** (HTML): phone, tablet or full width, and it reloads as the file changes. Click **something on the page** to write about it: the message gets its place in the page, so "this button" is never a guess.
+- **3D** (GLB, glTF, FBX, OBJ, STL, PLY, 3MF): turn it, play its animations, change the light, see the wireframe. **What's in it** lists size, triangles, textures and materials, and warns about what will be slow on a phone. Click a part to write about that part, or hide it.
+- **Video:** step one frame at a time with `,` and `.`, repeat a piece, change the speed. MP4 plays where Windows has the codec, which is nearly always.
+- **Sound:** the waveform, its loudness in LUFS with the peak (what Spotify and YouTube go by), and drag over a piece to repeat it or write about it.
+- **Pictures:** zoom, read a colour off any pixel, the main colours, and the size on disk. When git has an older version, a slider shows before and after.
+- **Tables** (CSV, TSV, JSON rows): sort, search, a short summary of each column, and a chart you can put in the message.
+- **Documents and code:** read or see the source. Click a line's number to write about it.
+
+**Mark up.** On a page, model, video or picture, the camera button takes a picture you can draw on: arrow, box, pen, numbered points. **Add to message** attaches it with your note. Taking a picture of a page works on Windows.
+
+**Changes** shows the git diff of the session's folder: what isn't committed, or the whole branch. Click a line to leave a note, leave as many as you like, and send them in one message. The Studio only reads: it never stages, commits or undoes anything.
+
+**Site** shows dev servers running on this computer, like Vite or Next, and frames them beside the chat. A page that refuses to be framed has **Open in your browser**.
+
+The main session can open things here too ("show me the logo it made"), and so can your voice: "show me what it made", "show me the changes", "open my dev server".
+
 ## Previews, diagrams and charts
 
 **Mock previews.** When a session writes an HTML or SVG file, its line has a **Preview** button, and so does the file in the details panel. HTML or SVG pasted in a reply gets **Open the preview**. The preview opens in a window inside the app, where you can switch between full, tablet and phone widths, or **Open in browser**.
@@ -623,6 +647,9 @@ Press **Ctrl+K**, or click **Find or do something** at the top of the session li
 - **Sessions:** the ones waiting on you come first, then the ones you used last. Archived sessions show up when you type part of their name, and so does the one you're in: Enter then just stays in it.
 - **Actions:** start a session, open the main session, end or archive the one you're in, show or hide the panels, turn the companion on or off, and open the guide, the agents or screen reading. The shortcut for each is beside it.
 - **Settings:** type a setting's name or an everyday word, like "dark" or "mic", and Enter opens Settings with that one highlighted.
+- **Said in your sessions:** from three letters on, the box also looks through your messages and the replies in every session, archived ones too. All the words you type have to be in the same message. Enter opens the session at that message and lights it up. It looks back as far as a session shows, its last 3,000 entries, and leaves out what tools printed.
+
+The main session can search the same way, so you can ask "where did we settle the price of the box of six?" and it finds the session.
 
 A question about acting on your screen always shows above the box, and Esc answers it first. In a **Terminal** session that has the keyboard, Ctrl+K goes to the terminal: click the box in the session list instead.
 

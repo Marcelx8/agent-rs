@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boxSessions, find, sessionOrder } from "../src/find.ts";
+import { boxSessions, find, marked, sessionOrder } from "../src/find.ts";
 
 const ENTRIES = [
   { id: "s1", group: "Sessions", label: "Fix the voice bug", words: "session agent-rs claude" },
@@ -51,4 +51,15 @@ test("typing the name of the session you're in stays in it, and doesn't end or a
   assert.equal(first("here", "end")[0], "end");
   assert.equal(first("here", "archive nine")[0], "archive");
   assert.deepEqual(first("here", ""), ["other", "end", "archive"]);
+});
+
+test("the words you typed are marked in what was said", () => {
+  const hits = (text, q) => marked(text, q).filter((p) => p.hit).map((p) => p.text);
+  assert.deepEqual(marked("The Pricing page", "pricing"), [
+    { text: "The ", hit: false },
+    { text: "Pricing", hit: true },
+    { text: " page", hit: false },
+  ]);
+  assert.deepEqual(hits("use a+b (or a)", "a+b (or"), ["a+b", "(or"]);
+  assert.deepEqual(hits("anything", "  "), []);
 });

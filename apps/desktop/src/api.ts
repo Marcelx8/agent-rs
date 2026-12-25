@@ -347,6 +347,14 @@ export interface Connections {
 }
 
 /** One line of a task's log, as written by the Rust side. */
+/** A message that holds the words looked for, cut down to the part around them. */
+export interface Said {
+  task: string;
+  ts: number;
+  /** Said by you (or for you), not by the agent. */
+  you: boolean;
+  text: string;
+}
 export type LogEntry = { kind: string; ts: number } & Record<string, any>;
 
 /** An image pasted into the message box: the full image for Claude, a small preview for the log. */
@@ -612,6 +620,8 @@ export const api = {
   forgetAlwaysAllow: (taskId: string) => invoke<void>("forget_always_allow", { taskId }),
   archiveTask: (taskId: string, archived: boolean) => invoke<void>("archive_task", { taskId, archived }),
   deleteTask: (taskId: string) => invoke<void>("delete_task", { taskId }),
+  /** What was said in your sessions that holds all these words, newest used session first. */
+  searchSaid: (query: string) => invoke<Said[]>("search_said", { query }),
   history: (taskId: string) => invoke<LogEntry[]>("task_history", { taskId }),
   getSettings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),

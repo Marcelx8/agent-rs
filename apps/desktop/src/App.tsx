@@ -46,7 +46,7 @@ const GuideDialog = lazy(() => import("./components/GuideDialog").then((m) => ({
 type DialogName = "new" | "settings" | "agents" | "shortcuts" | "guide";
 
 const SHORTCUTS: [string[], string][] = [
-  [[MOD, "K"], "Find a session, an action or a setting"],
+  [[MOD, "K"], "Find a session, an action, a setting or anything that was said"],
   [[MOD, "M"], "Open the main session"],
   [[MOD, "T"], "New session in the folder you used last"],
   [[MOD, "N"], "New session, choosing folder and agent"],

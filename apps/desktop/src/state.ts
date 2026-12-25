@@ -28,6 +28,8 @@ interface State {
   /** Text being written right now, per task. */
   streaming: Record<string, string>;
   selected: string | null;
+  /** A message to scroll to, once its session is drawn. */
+  jump: { taskId: string; ts: number } | null;
   settings: Settings | null;
   /** How the last change to the settings went. */
   save: { status: SaveStatus; canUndo: boolean };
@@ -111,6 +113,7 @@ let state: State = {
   logs: {},
   streaming: {},
   selected: null,
+  jump: null,
   settings: null,
   save: { status: { phase: "idle" }, canUndo: false },
   keyError: null,
@@ -244,6 +247,17 @@ export async function selectTask(id: string | null) {
       ),
     );
   }
+}
+
+/** Open a session at something that was said in it. */
+export async function openAt(taskId: string, ts: number) {
+  set({ jump: { taskId, ts } });
+  await selectTask(taskId);
+}
+
+/** The message is on screen (or isn't there any more). */
+export function jumped() {
+  set({ jump: null });
 }
 
 /** Run once the browser has painted what was just rendered. */

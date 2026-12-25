@@ -1,6 +1,8 @@
 //! agent-rs desktop: several coding-agent tasks side by side (Claude Code,
 //! Codex, Gemini CLI), each in its own folder, with Claude's permission asks
 //! answered in one place.
+// The list of tools for the main session is one long json!, which nests deep.
+#![recursion_limit = "256"]
 
 mod apps;
 mod capture;
@@ -285,7 +287,33 @@ fn task_history(core: CoreState<'_>, task_id: String) -> Result<Vec<Value>, Stri
     core.store
         .lock()
         .unwrap()
-        .read_events(&task_id, 3000)
+        .read_events(&task_id, agent_store::SHOWN_EVENTS)
+        .map_err(|e| e.to_string())
+}
+
+/// What was said in your sessions, newest used first, that holds these words.
+/// Archived ones count too: that's often where the old decision is. It reads
+/// files for up to a second and a half, so not on the main thread.
+pub(crate) fn find_said(
+    core: &Core,
+    query: &str,
+    each: usize,
+    most: usize,
+) -> Vec<agent_store::Said> {
+    let (dir, tasks) = {
+        let s = core.store.lock().unwrap();
+        (s.dir().to_path_buf(), s.tasks())
+    };
+    let ids: Vec<String> = tasks.into_iter().map(|t| t.id).collect();
+    let time = std::time::Duration::from_millis(1500);
+    agent_store::search_said(&dir, &ids, query, each, most, time)
+}
+
+#[tauri::command]
+async fn search_said(core: CoreState<'_>, query: String) -> Result<Vec<agent_store::Said>, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || find_said(&core, &query, 3, 12))
+        .await
         .map_err(|e| e.to_string())
 }
 
@@ -858,6 +886,7 @@ pub fn run() {
             archive_task,
             delete_task,
             task_history,
+            search_said,
             get_settings,
             save_settings,
             set_task_model,

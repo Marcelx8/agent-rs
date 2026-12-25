@@ -25,7 +25,7 @@ import {
 import { api, type Ask, type LogEntry, type Task } from "../api";
 import { AGENT_INFO } from "../agents";
 import { money, took, toolSummary, toolTitle } from "../format";
-import { BOOTED_AT, refreshConnections, requestSignIn, changeSettings, selectTask, openFile, timed, useApp, useNow, useRenderTimer } from "../state";
+import { BOOTED_AT, refreshConnections, requestSignIn, changeSettings, jumped, selectTask, openFile, timed, useApp, useNow, useRenderTimer } from "../state";
 import { ShownCards } from "./studio/Shown";
 import { fileOf, isCreation, nameOf } from "../studio";
 import { isRich, parseReply, REACTIONS, scVar } from "../session";
@@ -359,6 +359,29 @@ export function Transcript({
     heightBefore.current = null;
   }, [shown]);
 
+  // Opened at something that was said (from Ctrl+K): draw back to it, show it, light it up.
+  const jump = useApp((s) => (s.jump?.taskId === task.id ? s.jump : null));
+  useLayoutEffect(() => {
+    if (!jump || !loaded) return;
+    const at = items.findIndex((it) => (it.type === "text" || it.type === "entry") && entries[it.i].ts === jump.ts);
+    if (at < 0) return jumped();
+    const need = items.length - at + 8;
+    if (need > shown) return setShown(need);
+    const box = scroller.current;
+    const el = box?.querySelector<HTMLElement>(`[data-ts="${jump.ts}"]`);
+    if (box && el) {
+      cancelAnimationFrame(easing.current);
+      easing.current = 0;
+      hold.current = "free";
+      box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 72;
+      lastSet.current = box.scrollTop;
+      el.classList.remove("found");
+      void el.offsetWidth;
+      el.classList.add("found");
+    }
+    jumped();
+  }, [jump, loaded, items, shown]);
+
   const hidden = Math.max(0, items.length - shown);
   const visible = hidden ? items.slice(hidden) : items;
   // Streaming text starts a new turn unless a reply already opened this one.
@@ -434,13 +457,15 @@ export function Transcript({
             if (e.kind === "system" && e.subtype === "compacting" && compactingDone.has(it.i)) return null;
             return (
               <PieceGuard key={it.key} what="this message" resetKey={e}>
-                <EntryRow e={e} ctx={ctx} current={it.i >= a.sessionFrom} quiet={quietResults.has(it.i)} />
+                <div data-ts={e.kind === "prompt" ? e.ts : undefined} className="empty:hidden">
+                  <EntryRow e={e} ctx={ctx} current={it.i >= a.sessionFrom} quiet={quietResults.has(it.i)} />
+                </div>
               </PieceGuard>
             );
           }
           if (it.type === "text")
             return (
-              <div key={it.key} ref={it.key === answerKey ? lastReply : undefined} className="empty:hidden">
+              <div key={it.key} ref={it.key === answerKey ? lastReply : undefined} data-ts={entries[it.i].ts} className="empty:hidden">
                 <Reply
                   task={task}
                   text={it.text}

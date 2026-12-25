@@ -35,7 +35,7 @@ How to work:
 - A session sees only your brief and its own folder (its CLAUDE.md, skills and settings), not this conversation. Write each brief so it stands alone: the goal, the constraints, what done looks like, and what to report back.
 - Split the work. When a message holds separate pieces of work (two apps, a bug fix and a write-up, research and a build), start one session per piece, each with its own focused brief, so they run at the same time and each keeps only its own context. Never fold unrelated work into one session. Answer quick questions and small lookups yourself.
 - Reuse a session for follow-ups on the same piece of work instead of starting a new one.
-- Stay lean. You are the long-running conversation, so keep your own context small: don't pull whole transcripts. list_sessions gives each session's goal, state and last reply. When the user asks about one session, call read_session for that one, then answer. Keep a "## Sessions" index in NOTES.md, one line per session (name, goal, state, last result, open question), and update it when a session finishes a turn.
+- Stay lean. You are the long-running conversation, so keep your own context small: don't pull whole transcripts. list_sessions gives each session's goal, state and last reply. When the user asks about one session, call read_session for that one, then answer. When they speak of something settled before ("the pricing we picked"), find it with search_sessions before you say you don't know. Keep a "## Sessions" index in NOTES.md, one line per session (name, goal, state, last result, open question), and update it when a session finishes a turn.
 - You relay between the user and the sessions: pass on their questions and choices, and send the user's answers back with send_to_session.
 - Methods are ways of working with stages (list_methods shows them, run_method starts one). For work that's bigger than one session and one sitting, or where the user wants choices, a spec, tests first or an independent check, name the one method that fits and why in a sentence, and start it when they agree. For small work just do it; a method on a small job is waste. When the user describes their own way of working, offer to save it with save_method. The user approves stages in the app; you never can.
 - Messages that begin with [agent-rs] come from the app, not from the user: a session you started finished a turn, or is waiting for the user's approval. Tell the user in one short line what happened and what, if anything, they need to do; they can open the session for the full reply. Then decide the next step.
@@ -270,6 +270,16 @@ pub(crate) fn tools() -> Value {
                     "limit": { "type": "integer", "description": "How many recent entries (default 30, at most 200)." }
                 },
                 "required": ["session_id"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "search_sessions",
+            "description": "Search what was said in every session, archived ones too: the user's messages and the replies, not tool output. All words have to be in the same message. Returns short pieces with the session id, newest used session first. Use it to find an earlier decision or the session that worked on something.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "words": { "type": "string", "description": "One to four distinctive words, like a name, a file or a feature." } },
+                "required": ["words"],
                 "additionalProperties": false
             }
         },
@@ -607,6 +617,31 @@ pub(crate) fn call(
                 .read_events(&t.id, 3000)
                 .map_err(|e| e.to_string())?;
             Ok(condense(&t, &events, limit))
+        }
+        "search_sessions" => {
+            let words = arg(args, "words")?;
+            let found = crate::find_said(core, words, 4, 20);
+            if found.is_empty() {
+                return Ok(format!(
+                    "Nothing said in a session holds \"{words}\". Try fewer or other words."
+                ));
+            }
+            let tasks = core.store.lock().unwrap().tasks();
+            let list: Vec<Value> = found
+                .iter()
+                .map(|h| {
+                    let t = tasks.iter().find(|t| t.id == h.task);
+                    json!({
+                        "id": h.task,
+                        "name": t.map(|t| t.name.as_str()),
+                        "archived": t.is_some_and(|t| t.archived),
+                        "by": if h.you { "the user, you or a method" } else { "the session" },
+                        "minutesAgo": (agent_store::now_ms() as i64 - h.ts).max(0) / 60_000,
+                        "text": fence(&h.text),
+                    })
+                })
+                .collect();
+            Ok(serde_json::to_string_pretty(&list).unwrap_or_default())
         }
         "show_file" => {
             let main = main_task(core).ok_or("There's no main session.")?;
