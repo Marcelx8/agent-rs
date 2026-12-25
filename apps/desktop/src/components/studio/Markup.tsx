@@ -40,7 +40,7 @@ function draw(g: CanvasRenderingContext2D, shapes: Shape[], u: number) {
       g.fillStyle = INK;
       g.fill();
       g.strokeStyle = "#fff";
-      g.lineWidth = u * 2;
+      g.lineWidth = u * 3;
       g.stroke();
       g.fillStyle = "#fff";
       g.font = `600 ${r * 1.2}px "IBM Plex Sans", system-ui`;
@@ -49,10 +49,10 @@ function draw(g: CanvasRenderingContext2D, shapes: Shape[], u: number) {
       g.fillText(String(++n), s.to[0], s.to[1] + r * 0.06);
     } else {
       g.strokeStyle = "rgba(255,255,255,.85)";
-      g.lineWidth = u * 6;
+      g.lineWidth = u * 7;
       g.stroke(path);
       g.strokeStyle = INK;
-      g.lineWidth = u * 3;
+      g.lineWidth = u * 4;
       g.stroke(path);
     }
   }
@@ -137,10 +137,12 @@ export function Markup({ shot, onDone, onClose }: { shot: Shot; onDone: (blob: B
         </IconButton>
       </div>
       {error && <p className="px-3 py-2 text-[13px] text-err">{error}</p>}
-      <div className="flex-1 min-h-0 grid place-items-center p-4 bg-base overflow-hidden">
+      <div className="flex-1 min-h-0 grid place-items-center p-4 bg-base overflow-hidden select-none">
         <canvas
           ref={canvas}
           className="max-w-full max-h-full min-h-0 rounded border border-line cursor-crosshair touch-none"
+          // A drag here draws; without this the browser selects the picture and drags that.
+          onMouseDown={(e) => e.preventDefault()}
           onPointerDown={(e) => {
             if (!img || e.button) return;
             e.currentTarget.setPointerCapture(e.pointerId);

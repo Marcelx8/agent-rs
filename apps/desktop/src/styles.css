@@ -579,3 +579,8 @@ select {
 .diff-del .diff-part {
   background: color-mix(in srgb, var(--c-err) 32%, transparent);
 }
+
+/* Sliders in the theme's colour. */
+input[type="range"] {
+  accent-color: var(--c-accent);
+}

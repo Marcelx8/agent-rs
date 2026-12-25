@@ -106,6 +106,34 @@ function factsOf(root: THREE.Object3D, clips: THREE.AnimationClip[], size: THREE
 
 export type Look = { wire: boolean; grid: boolean; spin: boolean; light: number };
 
+/** A box around one part that turns with it. three's own BoxHelper stays square to the world, so it grows as the part turns. */
+class PartBox extends THREE.Group {
+  private lines: THREE.Box3Helper;
+  constructor(
+    private mesh: THREE.Mesh,
+    color: THREE.ColorRepresentation,
+  ) {
+    super();
+    this.matrixAutoUpdate = false;
+    this.lines = new THREE.Box3Helper(new THREE.Box3(), new THREE.Color(color));
+    this.add(this.lines);
+    this.update();
+  }
+  update() {
+    const skin = this.mesh as THREE.SkinnedMesh;
+    if (skin.isSkinnedMesh) skin.computeBoundingBox();
+    else if (!this.mesh.geometry.boundingBox) this.mesh.geometry.computeBoundingBox();
+    const box = skin.isSkinnedMesh ? skin.boundingBox : this.mesh.geometry.boundingBox;
+    if (box) this.lines.box.copy(box);
+    this.mesh.updateWorldMatrix(true, false);
+    this.matrix.copy(this.mesh.matrixWorld);
+    this.updateMatrixWorld(true);
+  }
+  dispose() {
+    this.lines.dispose();
+  }
+}
+
 export class Stage {
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
@@ -116,7 +144,7 @@ export class Stage {
   private root: THREE.Object3D | null = null;
   private mixer: THREE.AnimationMixer | null = null;
   private action: THREE.AnimationAction | null = null;
-  private box: THREE.BoxHelper | null = null;
+  private box: PartBox | null = null;
   private picked: THREE.Mesh | null = null;
   private frame = 0;
   private last = 0;
@@ -227,7 +255,7 @@ export class Stage {
   fit = () => {
     const target = this.picked ?? this.root;
     if (!target) return;
-    const sphere = new THREE.Box3().setFromObject(target).getBoundingSphere(new THREE.Sphere());
+    const sphere = new THREE.Box3().setFromObject(target, true).getBoundingSphere(new THREE.Sphere());
     const half = (this.camera.fov * Math.PI) / 360;
     const far = sphere.radius / Math.sin(Math.min(half, Math.atan(Math.tan(half) * this.camera.aspect)));
     const way = this.camera.position.clone().sub(this.controls.target);
@@ -290,9 +318,9 @@ export class Stage {
     this.picked = mesh;
     this.draw();
     if (!mesh) return null;
-    this.box = new THREE.BoxHelper(mesh, this.lines.accent);
+    this.box = new PartBox(mesh, this.lines.accent);
     this.scene.add(this.box);
-    const size = new THREE.Box3().setFromObject(mesh).getSize(new THREE.Vector3());
+    const size = new THREE.Box3().setFromObject(mesh, true).getSize(new THREE.Vector3());
     // Exporters often leave the mesh unnamed and name what holds it.
     let named: THREE.Object3D | null = mesh;
     while (named && !named.name && named !== this.root) named = named.parent;

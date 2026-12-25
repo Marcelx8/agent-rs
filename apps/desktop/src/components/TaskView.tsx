@@ -155,7 +155,7 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
                 <span className="truncate">{shortPath(task.cwd)}</span>
               </span>
             )}
-            <span className="shrink-0 @max-[640px]:hidden">{AGENT_INFO[task.agent].label}{task.backend.kind === "wsl" ? ` in ${backendLabel(task)}` : ""}</span>
+            <span className="shrink-0 @max-[820px]:hidden">{AGENT_INFO[task.agent].label}{task.backend.kind === "wsl" ? ` in ${backendLabel(task)}` : ""}</span>
             {task.readsOnly && (
               <span className="shrink-0" title="A checking session: it has no tools that change files.">
                 Reads only

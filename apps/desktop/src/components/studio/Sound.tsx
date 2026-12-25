@@ -9,7 +9,7 @@ import type { Opened } from "../../api";
 import { lufsText, peakText, soundNote, type SoundFacts } from "../../sound";
 import { clock, sizeText, timeNote } from "../../studio";
 import { Button } from "../ui";
-import { Bar, css, Facts, Gap, Tool, useStudio, whereIs } from "./parts";
+import { Bar, css, Facts, Tool, useStudio, whereIs } from "./parts";
 import { LoopChip, Speed, type Loop } from "./Loop";
 import { useMedia } from "./Video";
 
@@ -175,17 +175,19 @@ export function SoundView({ opened }: { opened: Opened }) {
         <Tool label={long > WHOLE ? "Pitch over time is for sounds up to 10 minutes" : "Pitch over time"} on={pitch} disabled={!ready || long > WHOLE} onClick={() => setPitch((p) => !p)}>
           <Activity />
         </Tool>
-        <LoopChip loop={loop} onClear={drop} />
-        <Gap />
-        <Button small disabled={!ready} onClick={() => (wave.current?.pause(), tell(loop ? timeNote(where, loop.from, loop.to) : timeNote(where, at)))}>
-          <PenLine />
-          Note here
-        </Button>
       </Bar>
       {error && <p className="px-3 py-2 text-[13px] text-err border-b border-line">{error}</p>}
       <div className="flex-1 min-h-0 overflow-auto bg-base p-4">
         <div ref={host} className="min-h-[150px]" />
-        {ready && !loop && <p className="mt-2 text-[12px] text-muted">Drag over a piece to repeat it or write about it.</p>}
+        {ready && (
+          <div className="mt-2 flex flex-wrap items-center gap-2 min-h-8">
+            <Button small onClick={() => (wave.current?.pause(), tell(loop ? timeNote(where, loop.from, loop.to) : timeNote(where, at)))}>
+              <PenLine />
+              {loop ? "Write about this piece" : `Write about ${clock(at, true)}`}
+            </Button>
+            {loop ? <LoopChip loop={loop} onClear={drop} /> : <p className="text-[12px] text-muted">Drag over a piece to repeat it.</p>}
+          </div>
+        )}
         {facts && (
           <div className="mt-5 max-w-[560px]">
             <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3">

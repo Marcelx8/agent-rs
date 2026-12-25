@@ -172,7 +172,7 @@ export function PictureView({ opened, version }: { opened: Opened; version: numb
             <div className="relative max-h-full max-w-full" style={zoom ? { maxWidth: "none", maxHeight: "none" } : { display: "grid" }}>
               <img ref={img} src={now.url} alt={opened.name} draggable={false} style={{ ...size, background: CHECKS, ...(zoom ? {} : { maxHeight: "calc(100% - 0px)", minHeight: 0 }) }} />
               {comparing && was && (
-                <div className="absolute inset-0 cursor-ew-resize touch-none" onPointerDown={(e) => (e.currentTarget.setPointerCapture(e.pointerId), drag(e))} onPointerMove={(e) => e.buttons && drag(e)}>
+                <div className="absolute inset-0 cursor-ew-resize touch-none select-none" onMouseDown={(e) => e.preventDefault()} onPointerDown={(e) => (e.currentTarget.setPointerCapture(e.pointerId), drag(e))} onPointerMove={(e) => e.buttons && drag(e)}>
                   <img src={was.url} alt="Before" draggable={false} className="absolute inset-0 size-full max-w-none object-fill bg-base" style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }} />
                   <span className="absolute inset-y-0 w-0.5 -ml-px bg-accent" style={{ left: `${split}%` }} />
                   <span className="absolute top-2 left-2 rounded bg-panel/90 px-1.5 text-[11.5px]">Before</span>
