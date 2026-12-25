@@ -980,20 +980,27 @@ fn turns(does: &str) -> Option<bool> {
     }
 }
 
+fn plain_words(s: &str) -> Vec<String> {
+    s.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Whether the user's words name this control.
+pub(crate) fn names(said: &str, name: &str) -> bool {
+    let name = plain_words(name).join(" ");
+    !name.is_empty() && format!(" {} ", plain_words(said).join(" ")).contains(&format!(" {name} "))
+}
+
 /// Which way a task asks for this control to be turned, when it says so
 /// plainly: "turn on Bluetooth" and the Bluetooth switch.
-fn wanted(goal: &str, name: &str) -> Option<bool> {
-    let words = |s: &str| {
-        s.to_lowercase()
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|w| !w.is_empty())
-            .map(str::to_string)
-            .collect::<Vec<_>>()
-    };
-    let (goal, name) = (words(goal), words(name).join(" "));
-    if name.is_empty() || !format!(" {} ", goal.join(" ")).contains(&format!(" {name} ")) {
+pub(crate) fn wanted(goal: &str, name: &str) -> Option<bool> {
+    if !names(goal, name) {
         return None;
     }
+    let goal = plain_words(goal);
     let has = |w: &str| goal.iter().any(|g| g == w);
     match goal.first()?.as_str() {
         "enable" => Some(true),
@@ -1390,6 +1397,8 @@ pub enum Who<'a> {
     Planner {
         app: &'a tauri::AppHandle,
         goal: &'a str,
+        /// What the user corrected since, oldest first.
+        fixes: &'a [String],
         every: bool,
     },
 }
@@ -1410,6 +1419,25 @@ impl Who<'_> {
             self,
             Who::Session { every: false, .. } | Who::Planner { every: false, .. }
         )
+    }
+}
+
+/// How a step dropped because the user corrected the task begins.
+const CORRECTED: &str = "Not done: the user said something new";
+
+/// While the user corrects their voice task, its next step waits. Once they
+/// have, the step they hadn't heard about is dropped, whatever was answered.
+fn corrected(planned: &Planned, state: &str) -> Option<ActResult> {
+    crate::correct::wait_quiet();
+    crate::correct::waiting()
+        .then(|| ActResult::said(format!("{CORRECTED}, so I didn't {}.", planned.what), state))
+}
+
+/// The task a card belongs to, with the user's latest correction.
+pub(crate) fn task_label(goal: &str, fixes: &[String]) -> String {
+    match fixes.last() {
+        Some(f) => format!("{goal}, corrected: {f}"),
+        None => goal.to_string(),
     }
 }
 
@@ -1441,9 +1469,11 @@ pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
         Ok(p) => p,
         Err(stale) => return Ok(stale),
     };
-    if let Who::Planner { goal, .. } = &who {
+    if let Who::Planner { goal, fixes, .. } = &who {
         // "Turn on Bluetooth" never turns it off, whatever the step says.
-        let want = step.to.or_else(|| wanted(goal, &planned.name));
+        let want = step
+            .to
+            .or_else(|| crate::correct::wanted_after(goal, fixes, &planned.name));
         if want.is_some_and(|w| turns(&planned.does) == Some(!w)) {
             // A page that's just opened may not show the real state yet.
             std::thread::sleep(std::time::Duration::from_millis(700));
@@ -1518,21 +1548,30 @@ pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
                 step.refocus = true;
             }
         }
-        Who::Planner { app, goal, .. } => {
-            if planner_asks(&step, &planned, every)
-                && !ask_user(
+        Who::Planner {
+            app, goal, fixes, ..
+        } => {
+            if let Some(r) = corrected(&planned, &step.state) {
+                return Ok(r);
+            }
+            let yes = !planner_asks(&step, &planned, every)
+                || ask_user(
                     app,
                     Ask {
                         question: planned.question(),
                         text: planned.text.clone(),
                         steps: None,
                         routine: None,
-                        planner: Some(goal.to_string()),
+                        planner: Some(task_label(goal, fixes)),
                         start: false,
                         risky: planned.risky,
                     },
-                )?
-            {
+                )?;
+            // A yes pressed before the correction isn't one after it.
+            if let Some(r) = corrected(&planned, &step.state) {
+                return Ok(r);
+            }
+            if !yes {
                 if stopped() {
                     return Err(stopped_said());
                 }
@@ -1991,6 +2030,7 @@ static STOP_REASON: AtomicU8 = AtomicU8::new(STOP_ESC);
 pub const STOP_ESC: u8 = 1;
 pub const STOP_MOUSE: u8 = 2;
 pub const STOP_KEY: u8 = 3;
+pub const STOP_VOICE: u8 = 4;
 
 pub fn stopped() -> bool {
     STOPPED.load(Ordering::SeqCst)
@@ -2005,6 +2045,7 @@ pub fn why_for(reason: u8) -> &'static str {
     match reason {
         STOP_MOUSE => "the user moved the mouse",
         STOP_KEY => "the user pressed a key",
+        STOP_VOICE => "the user said to stop",
         _ => "the user pressed Esc twice",
     }
 }
@@ -2016,6 +2057,7 @@ pub fn stopped_said() -> String {
 
 pub fn stopped_said_for(reason: u8) -> String {
     match reason {
+        STOP_VOICE => "The user said to stop. Don't act on the screen again until they ask you to.".into(),
         STOP_MOUSE | STOP_KEY => format!(
             "Screen actions paused: {} while agent-rs was acting, which hands control back to them. Don't act on the screen again until they ask you to.",
             why_for(reason)
@@ -2033,6 +2075,7 @@ pub fn for_user(reason: u8) -> &'static str {
     match reason {
         STOP_MOUSE => "I stopped because you moved the mouse. Press Go on in agent-rs to carry on.",
         STOP_KEY => "I stopped because you pressed a key. Press Go on in agent-rs to carry on.",
+        STOP_VOICE => "OK, I stopped. Press Go on in agent-rs to carry on.",
         _ => "I stopped because you pressed Esc twice. Press Go on in agent-rs to carry on.",
     }
 }
@@ -2109,7 +2152,11 @@ pub fn ask_goal(app: &tauri::AppHandle, goal: &str) -> Result<bool, String> {
     ask_user(
         app,
         Ask {
-            question: format!("Work on your screen for \"{}\"?", clean(goal, 120)),
+            // The whole task: it's what the yes is for.
+            question: format!(
+                "Work on your screen for \"{}\"?",
+                clean(goal, crate::planner::MAX_GOAL)
+            ),
             text: None,
             steps: None,
             routine: None,
@@ -2140,7 +2187,12 @@ pub(crate) fn watch_hands() -> HandsWatch {
     imp::hands_off(false, false)
 }
 
-fn answer_pending(yes: bool) {
+/// Whether a question is waiting for the user's answer.
+pub(crate) fn asking() -> bool {
+    PENDING.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
+pub(crate) fn answer_pending(yes: bool) {
     if let Some((_, tx)) = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take() {
         let _ = tx.send(yes);
     }
@@ -2208,13 +2260,17 @@ pub fn screen_answer(id: u64, yes: bool) {
 static BY_MAIN: AtomicBool = AtomicBool::new(false);
 
 /// A voice task the user stopped partway, kept so Go on can pick it up.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Paused {
     pub goal: String,
     /// The window it was working in.
     pub window: Option<i64>,
     /// The lines already run, with what came of each.
     pub steps: Vec<String>,
+    /// What the user corrected while it ran, oldest first.
+    pub fixes: Vec<String>,
+    /// Its checklist, if it had one.
+    pub parts: crate::checklist::List,
 }
 
 static PAUSED: std::sync::Mutex<Option<Paused>> = std::sync::Mutex::new(None);
@@ -2236,6 +2292,12 @@ pub fn take_paused(goal: &str) -> Option<Paused> {
     }
 }
 
+/// The stopped voice task that can go on, in the user's words.
+pub fn paused_goal() -> Option<String> {
+    let p = PAUSED.lock().unwrap_or_else(|e| e.into_inner());
+    p.as_ref().map(|p| p.goal.clone())
+}
+
 /// What Go on has to pick up again.
 #[derive(Debug, Clone, Serialize)]
 pub struct Resumed {
@@ -2250,11 +2312,7 @@ pub struct Resumed {
 #[tauri::command]
 pub fn screen_resume() -> Resumed {
     resume();
-    let plan = PAUSED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .map(|p| p.goal.clone());
+    let plan = paused_goal();
     Resumed {
         main: plan.is_none() && BY_MAIN.load(Ordering::SeqCst),
         plan,
@@ -2274,6 +2332,52 @@ pub async fn screen_act(
         .map_err(|e| e.to_string())?
 }
 
+/// The window an instant command is about.
+pub struct Front {
+    pub id: i64,
+    pub title: String,
+    pub app: String,
+}
+
+/// A spoken command that's one key or one switch in the window the user is
+/// in. It's their own go-ahead, like a click in the panel; what closes
+/// something still asks, and the same windows and fields are off limits.
+pub fn instant(app: &tauri::AppHandle, what: crate::instant::Instant) -> Result<String, String> {
+    let front = imp::front(what)?;
+    if what.asks()
+        && !ask_user(
+            app,
+            Ask {
+                question: format!(
+                    "Close this tab in {}: \"{}\"?",
+                    clean(&front.app, 40),
+                    clean(&front.title, 60)
+                ),
+                text: None,
+                steps: None,
+                routine: None,
+                planner: None,
+                start: false,
+                risky: true,
+            },
+        )?
+    {
+        return Ok("Left it open.".into());
+    }
+    imp::instant(what, front)?;
+    Ok(what.done().to_string())
+}
+
+/// Sound and media, for the whole computer.
+pub fn sound(what: crate::instant::Instant) -> Result<String, String> {
+    imp::sound(what)
+}
+
+/// Whether agent-rs's own window is the one in front.
+pub fn own_front() -> bool {
+    imp::own_front()
+}
+
 static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
 /// Keep the app, so the Esc watcher can say it stopped.
@@ -2281,14 +2385,15 @@ pub fn set_app(app: &tauri::AppHandle) {
     let _ = APP.set(app.clone());
 }
 
-/// Tell the app that screen actions stopped, and why: "esc", "mouse" or
-/// "key".
+/// Tell the app that screen actions stopped, and why: "esc", "mouse", "key"
+/// or "voice".
 pub(crate) fn say_stopped() {
     use tauri::Emitter;
     if let Some(app) = APP.get() {
         let why = match STOP_REASON.load(Ordering::SeqCst) {
             STOP_MOUSE => "mouse",
             STOP_KEY => "key",
+            STOP_VOICE => "voice",
             _ => "esc",
         };
         let _ = app.emit("screen-stopped", why);
@@ -2411,6 +2516,22 @@ mod imp {
         HandsOff
     }
 
+    pub fn front(_: crate::instant::Instant) -> Result<Front, String> {
+        Err(WINDOWS_ONLY.into())
+    }
+
+    pub fn instant(_: crate::instant::Instant, _: Front) -> Result<(), String> {
+        Err(WINDOWS_ONLY.into())
+    }
+
+    pub fn sound(_: crate::instant::Instant) -> Result<String, String> {
+        Err("Changing the sound by voice works on Windows only for now.".into())
+    }
+
+    pub fn own_front() -> bool {
+        false
+    }
+
     pub fn prepare(_: &Step) -> Result<Result<Planned, ActResult>, String> {
         Err(WINDOWS_ONLY.into())
     }
@@ -2451,11 +2572,12 @@ mod imp {
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow, GetMessageW,
-        GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PeekMessageW,
-        PostThreadMessageW, SetForegroundWindow, SetWindowsHookExW, UnhookWindowsHookEx, HC_ACTION,
-        KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, PM_NOREMOVE,
-        WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL,
-        WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_XBUTTONDOWN,
+        GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
+        PeekMessageW, PostThreadMessageW, SetForegroundWindow, SetWindowsHookExW, ShowWindowAsync,
+        UnhookWindowsHookEx, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG,
+        MSLLHOOKSTRUCT, PM_NOREMOVE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, WH_KEYBOARD_LL,
+        WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+        WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_XBUTTONDOWN,
     };
 
     const MAX_ELEMENTS: u32 = 1500;
@@ -2513,6 +2635,7 @@ mod imp {
         Perform(Step),
         Resolve(Step),
         ResolveSoon(Step),
+        Instant(crate::instant::Instant, Front),
     }
 
     enum Out {
@@ -2521,6 +2644,7 @@ mod imp {
         Done(ActResult),
         Resolved(Step),
         Soon(Result<Step, String>, Option<Box<Look>>),
+        Pressed,
     }
 
     type Reply = Sender<Result<Out, String>>;
@@ -2575,6 +2699,159 @@ mod imp {
         match run(Job::ResolveSoon(step), WAIT)? {
             Out::Soon(s, l) => Ok((s, l.map(|l| *l))),
             _ => Err("The screen reader answered out of turn.".into()),
+        }
+    }
+
+    // --- Instant commands: one key or one switch, with no look first --------
+
+    /// The window agent-rs last minimized, for "restore the window".
+    static MINIMIZED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+    /// The window an instant command is about: the one in front, or the one
+    /// just behind agent-rs.
+    pub fn front(what: crate::instant::Instant) -> Result<Front, String> {
+        let last = MINIMIZED.load(Ordering::SeqCst);
+        let gone = HWND(last as isize as *mut _);
+        let back = what == crate::instant::Instant::Restore
+            && last != 0
+            && unsafe { IsWindow(Some(gone)).as_bool() && IsIconic(gone).as_bool() };
+        let id = if back {
+            last
+        } else {
+            pick_window(None)?.0 as isize as i64
+        };
+        if matches!(
+            class_of(id).as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+        ) {
+            return Err("There's no window in front to do that in.".into());
+        }
+        let (title, app) = names_of(id);
+        Ok(Front { id, title, app })
+    }
+
+    pub fn own_front() -> bool {
+        let mut pid = 0u32;
+        unsafe {
+            GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+            pid == GetCurrentProcessId()
+        }
+    }
+
+    pub fn instant(what: crate::instant::Instant, f: Front) -> Result<(), String> {
+        match run(Job::Instant(what, f), ACT_WAIT)? {
+            Out::Pressed => Ok(()),
+            _ => Err("The screen reader answered out of turn.".into()),
+        }
+    }
+
+    /// Maximize, minimize or restore, and check that it happened.
+    fn size_window(what: crate::instant::Instant, id: i64) -> Result<(), String> {
+        use crate::instant::Instant as I;
+        let h = HWND(id as isize as *mut _);
+        let (how, small, large) = match what {
+            I::Minimize => (SW_MINIMIZE, true, false),
+            I::Maximize => (SW_MAXIMIZE, false, true),
+            _ => (SW_RESTORE, false, false),
+        };
+        // Coming back from minimized, a window may be maximized again.
+        let was_small = unsafe { IsIconic(h) }.as_bool();
+        let there = || unsafe {
+            IsIconic(h).as_bool() == small
+                && ((what == I::Restore && was_small) || small || IsZoomed(h).as_bool() == large)
+        };
+        if there() {
+            return Ok(());
+        }
+        // Async: a window that hangs can't hold agent-rs up.
+        unsafe {
+            let _ = ShowWindowAsync(h, how);
+        }
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(25));
+            if there() {
+                if what == I::Minimize {
+                    MINIMIZED.store(id, Ordering::SeqCst);
+                } else if was_small {
+                    unsafe {
+                        let _ = SetForegroundWindow(h);
+                    }
+                }
+                return Ok(());
+            }
+        }
+        Err("That window didn't change. Some windows can't be resized, and one running as administrator can't be reached from agent-rs.".into())
+    }
+
+    /// The volume and what's playing. These go to Windows by name, not as the
+    /// keyboard's media keys, so "mute" never unmutes and "pause" never plays.
+    pub fn sound(what: crate::instant::Instant) -> Result<String, String> {
+        use crate::instant::Instant as I;
+        use windows::Media::Control::{
+            GlobalSystemMediaTransportControlsSession as Session,
+            GlobalSystemMediaTransportControlsSessionManager as Sessions,
+            GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
+        };
+        use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+        use windows::Win32::Media::Audio::{
+            eMultimedia, eRender, IMMDeviceEnumerator, MMDeviceEnumerator,
+        };
+        let say = |e: windows::core::Error| format!("Windows wouldn't do that: {}", e.message());
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        if matches!(what, I::VolumeUp | I::VolumeDown | I::SoundOff | I::SoundOn) {
+            return (|| unsafe {
+                let all: IMMDeviceEnumerator =
+                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_INPROC_SERVER)?;
+                let v: IAudioEndpointVolume = all
+                    .GetDefaultAudioEndpoint(eRender, eMultimedia)?
+                    .Activate(CLSCTX_INPROC_SERVER, None)?;
+                if let I::SoundOff | I::SoundOn = what {
+                    v.SetMute(what == I::SoundOff, std::ptr::null())?;
+                    return Ok(what.done().to_string());
+                }
+                let to = crate::instant::louder(v.GetMasterVolumeLevelScalar()?, what);
+                v.SetMasterVolumeLevelScalar(to, std::ptr::null())?;
+                if what == I::VolumeUp {
+                    v.SetMute(false, std::ptr::null())?;
+                }
+                Ok(format!("Volume {}%.", (to * 100.0).round()))
+            })()
+            .map_err(say);
+        }
+        let sessions = Sessions::RequestAsync()
+            .and_then(|r| r.join())
+            .map_err(say)?;
+        let playing = |s: &Session| {
+            s.GetPlaybackInfo()
+                .and_then(|i| i.PlaybackStatus())
+                .is_ok_and(|p| p == Status::Playing)
+        };
+        let on = sessions
+            .GetSessions()
+            .ok()
+            .and_then(|l| l.into_iter().find(|s| playing(s)));
+        let s = match (what, on) {
+            (I::Play, Some(_)) => return Ok("It's already playing.".into()),
+            (I::Pause, None) => return Err("Nothing is playing.".into()),
+            (_, Some(s)) => s,
+            (_, None) => sessions
+                .GetCurrentSession()
+                .map_err(|_| "No music or video app is open.".to_string())?,
+        };
+        let took = match what {
+            I::Play => s.TryPlayAsync(),
+            I::Pause => s.TryPauseAsync(),
+            I::NextTrack => s.TrySkipNextAsync(),
+            _ => s.TrySkipPreviousAsync(),
+        }
+        .and_then(|r| r.join())
+        .map_err(say)?;
+        if took {
+            Ok(what.done().to_string())
+        } else {
+            Err("The player didn't take that.".into())
         }
     }
 
@@ -2711,11 +2988,24 @@ mod imp {
         }
     }
 
+    /// Whether this key going down is the user reaching for their voice key.
+    fn voice_key_down(vk: u16) -> bool {
+        crate::correct::voice_key().is_some_and(|c| {
+            let down =
+                |k: VIRTUAL_KEY| unsafe { GetAsyncKeyState(k.0 as i32) } as u16 & 0x8000 != 0;
+            let all = (!c.ctrl || down(VK_CONTROL))
+                && (!c.alt || down(VK_MENU))
+                && (!c.shift || down(VK_SHIFT))
+                && (!c.win || down(VK_LWIN) || down(VK_RWIN));
+            c.is_voice(vk, all, crate::correct::held())
+        })
+    }
+
     unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         if code == HC_ACTION as i32 && counts() {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
             let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-            if down && (k.flags.0 & LLKHF_INJECTED.0) == 0 {
+            if down && (k.flags.0 & LLKHF_INJECTED.0) == 0 && !voice_key_down(k.vkCode as u16) {
                 took(STOP_KEY);
             }
         }
@@ -2729,7 +3019,9 @@ mod imp {
                 match w.0 as u32 {
                     // Still letting go of the Yes button: measure from where
                     // the mouse ends up, not from where it was pressed.
-                    WM_MOUSEMOVE if !past_grace() => {
+                    // Talking to the task with a hand on the mouse is fine
+                    // too; a click still takes over.
+                    WM_MOUSEMOVE if !past_grace() || crate::correct::held() => {
                         FROM_X.store(m.pt.x, Ordering::SeqCst);
                         FROM_Y.store(m.pt.y, Ordering::SeqCst);
                     }
@@ -2775,7 +3067,21 @@ mod imp {
         if job.is_some() {
             return Err("The screen reader couldn't start.".into());
         }
-        rx.recv_timeout(wait).map_err(|_| {
+        // Time the user spends talking isn't the window being slow.
+        let (from, held) = (Instant::now(), crate::correct::held_ms());
+        let out = loop {
+            let more = crate::correct::held_ms().saturating_sub(held);
+            let left = (wait + Duration::from_millis(more)).saturating_sub(from.elapsed());
+            match rx.recv_timeout(left.max(Duration::from_millis(50))) {
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                    if crate::correct::held_ms().saturating_sub(held) > more =>
+                {
+                    continue
+                }
+                r => break r,
+            }
+        };
+        out.map_err(|_| {
             given_up.store(true, Ordering::SeqCst);
             if acts {
                 "The window took too long to answer. The action was called off, but part of it may have happened: look at the window before trying anything again."
@@ -2872,6 +3178,7 @@ mod imp {
                                 let (s, l) = actor.resolve_soon(s);
                                 Ok(Out::Soon(s, l.map(Box::new)))
                             }
+                            Job::Instant(what, f) => actor.instant(what, &f).map(|()| Out::Pressed),
                         }))
                         .unwrap_or_else(|_| Err("Reading the window failed.".into()));
                     let _ = reply.send(out);
@@ -3104,6 +3411,8 @@ mod imp {
         fn halted(&self) -> Option<&'static str> {
             if stopped() {
                 Some(stop_why())
+            } else if crate::correct::waiting() {
+                Some("the user said something new")
             } else if self.given_up.load(Ordering::SeqCst) {
                 Some("it took too long")
             } else {
@@ -3445,6 +3754,8 @@ mod imp {
                 }
                 std::thread::sleep(Duration::from_millis(80));
             }
+            // They started talking just now: wait for the words first.
+            crate::correct::wait_quiet();
             if let Some(why) = self.halted() {
                 return Ok(ActResult::said(
                     format!("Not done: {what}, because {why}."),
@@ -3573,6 +3884,17 @@ mod imp {
         /// Bring the window to the front and put the cursor in the control,
         /// then check where keys would land.
         fn ready_for_keys(&self, aim: &Aim) -> Result<(), String> {
+            self.bring_front()?;
+            if let Some(el) = &aim.el {
+                unsafe { el.SetFocus() }
+                    .map_err(|e| format!("the cursor couldn't be put in it ({})", e.message()))?;
+                std::thread::sleep(Duration::from_millis(60));
+            }
+            self.keys_clear()?;
+            self.keys_land(aim)
+        }
+
+        fn bring_front(&self) -> Result<(), String> {
             unsafe {
                 if let Some(web) = self.last_web {
                     // A page in its own window (WhatsApp) only gets keys once
@@ -3589,15 +3911,24 @@ mod imp {
                         "its window wouldn't come to the front, so nothing was typed".into(),
                     );
                 }
-                if let Some(el) = &aim.el {
-                    el.SetFocus().map_err(|e| {
-                        format!("the cursor couldn't be put in it ({})", e.message())
-                    })?;
-                    std::thread::sleep(Duration::from_millis(60));
+            }
+            Ok(())
+        }
+
+        /// Wait until nothing the user holds would mix with what's typed:
+        /// they're not talking to agent-rs, and Ctrl, Alt and Windows are up.
+        fn keys_clear(&self) -> Result<(), String> {
+            loop {
+                crate::correct::wait_quiet();
+                if let Some(why) = self.halted() {
+                    return Err(why.into());
+                }
+                let clear = wait_for_modifiers();
+                // Ctrl and Alt may have been the voice key going down.
+                if !crate::correct::held() {
+                    return clear;
                 }
             }
-            self.keys_land(aim)?;
-            wait_for_modifiers()
         }
 
         /// Where keys would go right now: into the window in front, inside
@@ -3668,8 +3999,13 @@ mod imp {
             let mut done = 0;
             for batch in chars.chunks(TYPE_BATCH) {
                 self.keys_land(aim).map_err(|e| partly(done, e))?;
-                wait_for_modifiers().map_err(|e| partly(done, e))?;
                 for &c in batch {
+                    let was = crate::correct::held_ms();
+                    self.keys_clear().map_err(|e| partly(done, e))?;
+                    if crate::correct::held_ms() != was {
+                        // They may have clicked elsewhere while they talked.
+                        self.keys_land(aim).map_err(|e| partly(done, e))?;
+                    }
                     if let Some(why) = self.halted() {
                         return Err(left_to_type(
                             &partly(done, why.into()),
@@ -3721,6 +4057,7 @@ mod imp {
                                 done,
                             ));
                         }
+                        self.keys_clear().map_err(|e| partly(done, e))?;
                         self.keys_land(aim).map_err(|e| partly(done, e))?;
                         send(&inputs).map_err(|e| partly(done, e))?;
                         tries += 1;
@@ -3747,9 +4084,96 @@ mod imp {
 
         /// Press a key with its modifiers.
         fn press_keys(&self, aim: &Aim, k: &Keys) -> Result<(), String> {
-            let (vk, extended) = vk_of(&k.key)?;
+            vk_of(&k.key)?;
             self.ready_for_keys(aim)
                 .map_err(|e| format!("{e}, so no key was pressed"))?;
+            self.strike(k)
+        }
+
+        /// An instant command, in the window it was said about. No look is
+        /// taken for a key, so it's quick; the refusals are the same ones.
+        fn instant(&mut self, what: crate::instant::Instant, f: &Front) -> Result<(), String> {
+            use crate::instant::Instant as I;
+            let (title, app) = names_of(f.id);
+            if what.asks() && (&title, &app) != (&f.title, &f.app) {
+                return Err("The window changed while I asked, so nothing was closed.".into());
+            }
+            let run_box = class_of(f.id) == "#32770"
+                && (title.trim().eq_ignore_ascii_case("run")
+                    || app.eq_ignore_ascii_case("explorer"));
+            let may = |verb| {
+                allowed_in(verb, &app, &title, run_box, "", None).map_err(|e| {
+                    if e.contains("security prompt") {
+                        "That's a Windows security prompt, which is yours to answer.".to_string()
+                    } else {
+                        "I don't press keys in a terminal, the Run box or an app I can't tell."
+                            .to_string()
+                    }
+                })
+            };
+            may(Verb::Scroll)?;
+            if let I::Minimize | I::Maximize | I::Restore = what {
+                return size_window(what, f.id);
+            }
+            let dir = match what {
+                I::ScrollDown | I::ScrollBottom => Some(Dir::Down),
+                I::ScrollUp | I::ScrollTop => Some(Dir::Up),
+                _ => None,
+            };
+            if let Some(dir) = dir {
+                self.look(Target {
+                    window: Some(f.id),
+                    within: None,
+                })?;
+                if let Ok(p) = self.window_scroller(Some(dir)) {
+                    let by = |e: windows::core::Error| e.message().to_string();
+                    return unsafe {
+                        match what {
+                            // -1: leave sideways as it is.
+                            I::ScrollTop => p.SetScrollPercent(-1.0, 0.0).map_err(by),
+                            I::ScrollBottom => p.SetScrollPercent(-1.0, 100.0).map_err(by),
+                            I::ScrollUp => p
+                                .Scroll(ScrollAmount_NoAmount, ScrollAmount_LargeDecrement)
+                                .map_err(by),
+                            _ => p
+                                .Scroll(ScrollAmount_NoAmount, ScrollAmount_LargeIncrement)
+                                .map_err(by),
+                        }
+                    };
+                }
+            }
+            may(Verb::Key)?;
+            let keys = parse_keys(what.keys().ok_or("There's no key for that.")?)?;
+            // What the last look was of stays as it was, for whoever took it.
+            let looked_at = (self.last_window, self.last_web);
+            (self.last_window, self.last_web) = (f.id, web_window(f.id));
+            let window = Aim {
+                el: None,
+                role: String::new(),
+                name: String::new(),
+                state: None,
+                password: false,
+            };
+            let done = self
+                .bring_front()
+                .and_then(|()| {
+                    crate::correct::wait_quiet();
+                    wait_for_modifiers()
+                })
+                .and_then(|()| self.keys_land(&window))
+                .map_err(|e| format!("Not done: {e}."))
+                .and_then(|()| {
+                    if self.given_up.load(Ordering::SeqCst) {
+                        return Err("It took too long, so nothing was pressed.".into());
+                    }
+                    self.strike(&keys)
+                });
+            (self.last_window, self.last_web) = looked_at;
+            done
+        }
+
+        fn strike(&self, k: &Keys) -> Result<(), String> {
+            let (vk, extended) = vk_of(&k.key)?;
             let mods: Vec<VIRTUAL_KEY> =
                 [(k.ctrl, VK_CONTROL), (k.alt, VK_MENU), (k.shift, VK_SHIFT)]
                     .into_iter()

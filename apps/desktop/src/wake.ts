@@ -175,7 +175,28 @@ const NOISE = new Set([
 ]);
 
 /** Single words that are commands in their own right. */
-const ONE_WORD = new Set(["stop", "pause", "wait", "continue", "resume", "repeat", "cancel", "quiet", "enough"]);
+const ONE_WORD = new Set([
+  "stop",
+  "pause",
+  "wait",
+  "continue",
+  "resume",
+  "repeat",
+  "cancel",
+  "quiet",
+  "enough",
+  // Instant commands (instant.rs). Not "back", "copy", "play" or "skip": too easily misheard.
+  "undo",
+  "redo",
+  "again",
+  "louder",
+  "quieter",
+  "minimize",
+  "minimise",
+  "maximize",
+  "maximise",
+  "unmute",
+]);
 
 /** Whether open-mic text looks like a real request, not a noise Whisper typed out. */
 export function meant(text: string): boolean {

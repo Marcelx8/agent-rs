@@ -97,6 +97,14 @@ pub enum Intent {
     Plan {
         text: String,
     },
+    /// "Carry on with the list": the screen task that stopped part way.
+    GoOn {
+        goal: String,
+    },
+    /// One key or one switch, done here straight away ("next tab").
+    Instant {
+        what: crate::instant::Instant,
+    },
     /// A command that named something that isn't open.
     Unclear {
         reason: String,
@@ -139,8 +147,45 @@ pub async fn route_command(
     let s = core.settings();
     let replays = s.screen_reading && s.screen_actions && s.screen_routines;
     let plans = s.screen_reading && s.screen_actions && s.screen_planner && !s.local_only;
-    // Windows and apps are listed only when a command needs them.
     let said = normalize(&text);
+    // Words taught for remembered steps come before the built-in ones.
+    let taught = replays && replay_match(&said, &routines).is_some();
+    let instant = (!taught)
+        .then(|| {
+            crate::instant::choose(
+                &said,
+                &crate::instant::Now {
+                    acting: s.screen_reading && s.screen_actions,
+                    own_front: !companion && crate::hands::own_front(),
+                    last: crate::instant::last(),
+                },
+            )
+        })
+        .flatten();
+    crate::instant::said(instant);
+    if let Some(what) = instant {
+        return Ok(routed(Intent::Instant { what }, "grammar", 0.95));
+    }
+    if plans && !taught && goes_on(&said) {
+        if let Some(goal) = crate::hands::paused_goal() {
+            return Ok(routed(Intent::GoOn { goal }, "grammar", 0.95));
+        }
+        // The companion's quick questions couldn't help with it.
+        if companion {
+            let reason = "There's no list waiting to go on.".to_string();
+            return Ok(routed(Intent::Unclear { reason }, "grammar", 0.9));
+        }
+    }
+    if plans && !taught && crate::instant::several(&text) {
+        return Ok(routed(
+            Intent::Plan {
+                text: text.trim().to_string(),
+            },
+            "match",
+            0.8,
+        ));
+    }
+    // Windows and apps are listed only when a command needs them.
     let opening = opens_app(&said).is_some() || (companion && open_lead(&said).is_some());
     let windows = if needs_windows(&said) || opening {
         crate::capture::list_windows().await.unwrap_or_default()
@@ -324,6 +369,33 @@ pub fn screen_task(said: &str) -> bool {
         || ((w.starts_with("set ") || w.starts_with("change ")) && w.contains(" in settings"))
 }
 
+/// "Carry on with the list": pick up a screen task that stopped part way.
+/// It names the list: "carry on" alone is for the voice that reads aloud.
+pub fn goes_on(said: &str) -> bool {
+    const VERBS: &[&str] = &[
+        "carry on with",
+        "continue with",
+        "continue",
+        "go on with",
+        "keep going with",
+        "resume",
+        "finish",
+        "pick up",
+    ];
+    const WHAT: &[&str] = &[
+        "list",
+        "checklist",
+        "rest of the list",
+        "rest of the checklist",
+        "screen task",
+    ];
+    VERBS.iter().any(|v| {
+        said.strip_prefix(v)
+            .and_then(|r| r.trim_start().split_once(' '))
+            .is_some_and(|(the, what)| ["the", "my", "that"].contains(&the) && WHAT.contains(&what))
+    })
+}
+
 fn routed(intent: Intent, tier: &'static str, confidence: f32) -> Routed {
     Routed {
         intent,
@@ -398,6 +470,12 @@ const REPEAT: &[&str] = &[
     "again",
     "what did you say",
 ];
+/// Every phrase that controls agent-rs's own voice.
+#[cfg(test)]
+pub fn voice_words() -> impl Iterator<Item = &'static str> {
+    [STOP, PAUSE, RESUME, REPEAT].into_iter().flatten().copied()
+}
+
 /// "What's on screen": the opener, then the screen, in any of these forms.
 const LOOK_OPEN: &[&str] = &[
     "what's on",
@@ -1360,6 +1438,33 @@ mod tests {
             "check the weather",
         ] {
             assert!(!screen_task(&normalize(no)), "{no}");
+        }
+    }
+
+    #[test]
+    fn a_stopped_list_goes_on_by_name() {
+        for yes in [
+            "Carry on with the list.",
+            "continue the list",
+            "keep going with my checklist",
+            "resume the screen task",
+            "finish the rest of the list",
+            "go on with that list please",
+        ] {
+            assert!(goes_on(&normalize(yes)), "{yes}");
+        }
+        for no in [
+            // These are for its own voice.
+            "carry on",
+            "continue",
+            "go on",
+            // And these are for Claude.
+            "carry on with the tests",
+            "finish the list component",
+            "continue with the task list page",
+            "show me the list",
+        ] {
+            assert!(!goes_on(&normalize(no)), "{no}");
         }
     }
 

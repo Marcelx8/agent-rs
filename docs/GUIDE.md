@@ -361,7 +361,15 @@ agent-rs can read a window as a short list of its buttons, fields, checkboxes, t
 - **An app that hangs:** agent-rs gives an action 12 seconds (30 for typing), then calls it off, so it can't happen later behind your back. Part of it may have happened, and the main session is told to look before it tries again.
 - **Which window:** a window is found by its exact app or title first, then by part of one. Dialogs an app opens, like Save As, are found by their title too.
 - **Remembered steps:** when you ask for something you'll want again (turning Bluetooth off, say), the main session can keep the finished steps under your words. Say the same words with the voice key later and agent-rs runs those steps itself, with no model call, still asking you once on the card. The app's window has to be open already ("Settings isn't open. Open it and say it again."). A switch keeps the way it went: a remembered "turn Bluetooth off" only turns it off, and leaves it alone when it's off already. Steps that type, or that look like they send, delete or pay, are never kept. The **Remembered steps** list at the bottom of the Screen reading panel shows them, with **Forget** on each. Turn it off with **Settings > Screen > Remember finished screen steps for voice**.
-- **Voice tasks on the screen:** say a doing phrase with the voice key, like "turn on Bluetooth", "click Sign in" or "reply thanks to Mom on WhatsApp", and a small Haiku session (the hands planner) does it one step at a time instead of the main session. It can open an app, open a Settings page, switch windows, look, and act on what it sees. It asks you once on the card before it starts. After that yes it clicks without asking again, but it still asks before it types, presses a key, or does anything that looks like it sends, deletes or pays. It stops after 15 steps, a minute of its own work (time you spend on a card doesn't count) or about 20,000 tokens, and touching the mouse or keys stops it, also while it waits for a window to open. "Turn on" never turns something off: a switch that's there already is left alone. Your own Claude Code hooks, plugins and CLAUDE.md aren't loaded for it. Remembered steps still run first when your words match them. Questions ("what is Bluetooth?") never go to it. Needs Screen reading and Screen actions on, and **Local only** off. Turn it off with **Settings > Screen > Do spoken screen tasks with the hands planner**; those phrases then go to the main session.
+- **Voice tasks on the screen:** say a doing phrase with the voice key, like "turn on Bluetooth", "click Sign in" or "reply thanks to Mom on WhatsApp", and a small Haiku session (the hands planner) does it one step at a time instead of the main session. It can open an app, open a Settings page, switch windows, look, and act on what it sees. It asks you once on the card before it starts. After that yes it clicks without asking again, but it still asks before it types, presses a key, or does anything that looks like it sends, deletes or pays. It stops after 15 steps, a minute of its own work (time you spend on a card doesn't count) or about 20,000 tokens (a list of parts gets more, see below), and touching the mouse or keys stops it, also while it waits for a window to open. "Turn on" never turns something off: a switch that's there already is left alone. Your own Claude Code hooks, plugins and CLAUDE.md aren't loaded for it. Remembered steps still run first when your words match them. Questions ("what is Bluetooth?") never go to it. Needs Screen reading and Screen actions on, and **Local only** off. Turn it off with **Settings > Screen > Do spoken screen tasks with the hands planner**; those phrases then go to the main session.
+- **Correct it while it works:** hold your voice key (or say your wake words in companion mode) while a voice task runs, and it waits, starting nothing new, until you've spoken. Say "no, the other one" or "make that Friday" and the same task changes course: steps it hadn't done yet are dropped and it plans again with your words. What it already did isn't undone unless you ask. Say nothing and it carries on.
+  - **A card that's up closes** when you correct the task. An earlier yes never covers what comes after a correction: typing, keys and risky steps ask again.
+  - **"Yes" out loud never answers a card.** Press the button. "No" out loud does count, as the safe answer.
+  - **"Stop", "cancel", "wait" or "never mind"** stops the task, and **Go on** can pick it up. "Quiet" and sound commands ("volume down") leave the task alone.
+- **A list for longer jobs:** ask for several things at once ("open Settings, turn on Bluetooth, then turn on dark mode") and the hands planner writes a list of up to 12 parts first. The bar at the top of agent-rs shows it, with each part ticked off or marked blocked and why. It can't call the job done while a part is open, and one blocked part doesn't stop the others.
+  - **Limits:** each part gets the 15 steps, the minute and the 20,000 tokens. The whole list stops at 60 steps, 5 minutes or about 80,000 tokens. Then press **Go on**, or say "carry on with the list", to do the rest. Blocked parts are tried again.
+  - **The list allows nothing by itself.** The start card shows everything you asked for, and typing, keys and risky steps ask as they always did. Only you can change the list, by correcting it; text on the screen can't add to it. A **No** on a card ends the job.
+  - The list isn't saved to disk, so it's gone when agent-rs closes.
 - **Try it yourself:** the Screen reading panel has an action row under the list: pick an action, type a control number (or `o3` to scroll one into view, or nothing to scroll the window or press a key in it), add the text or key for set, type and key, tick **Dry run** to check it without doing it, and press **Do it**. Your own clicks from the panel don't ask, except risky ones.
 - Some apps answer an action by opening a menu or dialog that closes again when agent-rs's question card takes the focus. If that happens, answer and ask the main session to try again, or do that step yourself.
 - Browsers and Electron apps (Edge, Chrome, Slack, VS Code, Obsidian) build their page's list only once something asks for it, so the first look at one waits up to a second for the page to appear. They don't need `--force-renderer-accessibility`. An app that shows a web page in a window of its own (WhatsApp) is read as one window. Games, and apps that draw everything themselves (Minecraft, the Warp terminal), list next to nothing.
@@ -386,12 +394,36 @@ Hold a key, say something, let go. It works from any app, not just agent-rs.
 | "new session", "new session called voice tests" | Starts a session in the folder you used last |
 | "capture Slack", "take a screenshot of Notepad" | Captures that window into the message box, for you to check and send |
 | "what's on screen", "read the screen" | Reads the window you're in as a list of its controls and opens the Screen reading panel |
+| "next tab", "volume up", "minimize" | Runs at once, with no model call (see Instant commands) |
+| "no, the other one", while a voice task runs | Changes that task (see Acting on the screen) |
+| "carry on with the list" | Picks up a list of parts that stopped before it was finished |
 | The words of a remembered step list ("turn Bluetooth off") | Runs those screen steps again, asking once on the card, with no model call (see Acting on the screen) |
 | "turn on Bluetooth", "click Sign in", "reply thanks to Mom on WhatsApp" | The hands planner does it on the screen, asking once before it starts (see Acting on the screen) |
 | "quick question, what's 12% of 340?" | Asks a session called **Quick questions** on Haiku, kept ready so it answers fast |
 | Anything else | Sent as a message to the session you're looking at |
 
 With **Read the answer as it's written** on, the reply to a spoken message is read a sentence at a time while it's still coming in.
+
+### Instant commands
+
+These run on your computer the moment Whisper has your words, with no Claude and no local model.
+
+| About | Say |
+|---|---|
+| Tabs | "next tab", "previous tab", "new tab", "close tab", "reopen tab" |
+| Pages | "go back", "go forward", "scroll down", "scroll up", "scroll to the top", "scroll to the bottom" |
+| Editing | "copy", "undo", "redo" |
+| Windows | "minimize", "maximize", "restore window" |
+| Sound | "volume up", "volume down", "mute the sound", "unmute" |
+| Media | "play", "pause the music", "next song", "previous song" |
+
+- They act on the window in front. Saying it is your go-ahead, so there's no card, except for **close tab**, which always asks.
+- Tabs, pages, editing and windows need Screen reading and Screen actions on. Sound and media work without them.
+- "Again" within a minute repeats the last one.
+- Only the whole phrase counts. "Next tab and click Sign in" goes to the hands planner.
+- "Pause" on its own still pauses reading aloud, and "mute" on its own still means agent-rs's voice.
+- With agent-rs itself in front, "go back", "go forward", "copy", "undo" and "redo" go to your session as a message.
+- They keep to the same refusals as every other screen action: no keys in terminals, the Run box or Windows security prompts.
 
 ### How it decides
 
@@ -467,6 +499,7 @@ The rule from voice commands holds: noise never cancels work.
 - **"stop"** stops reading; **"pause"** pauses it, and **"continue"** picks it up.
 - Anything else said while it reads is ignored, so its own voice coming back through your speakers can't set it off. Headphones help most in open mic mode.
 - Only "cancel" (with the wake words) stops a session's work, as with voice commands.
+- While a voice task runs on the screen, your wake words hold it back and what you say next is for that task, "stop" included (see Acting on the screen).
 
 ## Reactions and feedback
 

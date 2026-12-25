@@ -787,12 +787,15 @@ pub fn register_hotkey(app: &AppHandle) -> Result<(), String> {
     let v = app.state::<Arc<crate::Core>>().settings().voice;
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
+    crate::correct::set_key(None);
     if !v.commands || v.hotkey.trim().is_empty() {
         return Ok(());
     }
     let key = v.hotkey.trim();
     gs.register(key)
-        .map_err(|e| hotkey_problem(key, &e.to_string()))
+        .map_err(|e| hotkey_problem(key, &e.to_string()))?;
+    crate::correct::set_key(crate::correct::chord(key));
+    Ok(())
 }
 
 /// Why a key couldn't be set, in words. Windows refuses a key another app
@@ -816,6 +819,13 @@ pub fn plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     Builder::new()
         .with_handler(|app, _shortcut, event| {
             let down = event.state() == ShortcutState::Pressed;
+            // A screen task waits from the first moment, before the page
+            // hears about the key.
+            crate::correct::hold(if down {
+                crate::correct::KEY_HOLD
+            } else {
+                crate::correct::WORDS_HOLD
+            });
             let _ = app.emit("ptt", json!({ "down": down }));
         })
         .build()

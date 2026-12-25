@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { Heard } from "./correction";
 
 export type Mode = "chat" | "terminal";
 export type Agent = "claude" | "codex" | "gemini" | "local";
@@ -293,8 +294,10 @@ export type Intent =
   | { kind: "chooseApp"; heardAs: string; options: AppOption[] }
   | { kind: "openWhat" }
   | { kind: "look" }
+  | { kind: "instant"; what: string }
   | { kind: "replay"; said: string }
   | { kind: "plan"; text: string }
+  | { kind: "goOn"; goal: string }
   | { kind: "quick"; text: string }
   | { kind: "prompt"; text: string }
   | { kind: "unclear"; reason: string };
@@ -458,6 +461,12 @@ export const api = {
   screenReplay: (said: string) => invoke<{ done: boolean; said: string }>("screen_replay", { said }),
   /** A spoken screen task for the hands planner: asks once, then runs its steps. */
   screenPlan: (goal: string, goOn = false) => invoke<PlanRun>("screen_plan", { goal, goOn }),
+  /** Words said while a screen task may be running; "none" when no task took them. */
+  screenCorrect: (text: string) => invoke<Heard>("screen_correct", { text }),
+  /** Hold a running screen task back while the user speaks, or let it go on. */
+  screenHold: (on: boolean) => invoke<void>("screen_hold", { on }),
+  /** One key or one switch, straight away ("next tab"). Answers with a few words on what happened. */
+  screenInstant: (what: string) => invoke<string>("screen_instant", { what }),
   /** Start the planner's session ahead of the first task. */
   screenPlanWarm: () => invoke<void>("screen_plan_warm"),
   captureWindow: (id: number, readText: boolean, marks: boolean) => invoke<WindowCapture>("capture_window", { id, readText, marks }),

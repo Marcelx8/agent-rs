@@ -5,11 +5,14 @@
 mod apps;
 mod capture;
 mod chat;
+mod checklist;
 mod claude;
 mod companion;
 mod conn;
+mod correct;
 mod gpu_whisper;
 mod hands;
+mod instant;
 mod listen;
 mod local;
 mod mcp;
@@ -846,6 +849,9 @@ pub fn run() {
             planner::screen_plan,
             planner::screen_plan_warm,
             hands::screen_resume,
+            correct::screen_correct,
+            correct::screen_hold,
+            instant::screen_instant,
             capture::capture_window,
             capture::read_image_text,
             listen::listen_start,

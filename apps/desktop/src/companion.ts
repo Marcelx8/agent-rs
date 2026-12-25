@@ -15,7 +15,9 @@ import { emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
 import { api, on as onEvent, type ScreenAsk } from "./api";
 import { captions } from "./caption";
-import { ASK_MS, getPill, onPill, openMic, prepareQuick, run, setPttHandler, showPill, waitingAnswer, type Mic } from "./commands";
+import { ASK_MS, getPill, onPill, openMic, prepareQuick, run, setPttHandler, showPill, taskRunning, waitingAnswer, type Mic } from "./commands";
+import { afterPart, type Part } from "./checklist";
+import { whyStopped, type Why } from "./correction";
 import type { Phase } from "./orb/field";
 import { getState } from "./state";
 import * as voice from "./voice";
@@ -65,6 +67,12 @@ let screenAsk = 0;
 /** Until when the orb shows that screen actions were stopped. */
 let stoppedUntil = 0;
 const STOPPED_MS = 6000;
+const STOPPED: Partial<Record<Why, string>> = {
+  voice: "Stopped. Go on in agent-rs picks the task up again.",
+  limit: 'Stopped at its limit with parts left. Say "carry on with the list" to go on.',
+};
+/** The running screen task's checklist, as last shown. */
+let parts: Part[] = [];
 const unlisten: UnlistenFn[] = [];
 const subs = new Set<() => void>();
 const changed = () => subs.forEach((f) => f());
@@ -134,6 +142,20 @@ function phase(): OrbState["phase"] {
   return needsYou() ? "asking" : "listening";
 }
 
+/** A running screen task waits while you speak to it: from the wake words,
+ *  until you've been heard or the awake time runs out. */
+let holding = false;
+function holdTask() {
+  if (!taskRunning()) return;
+  holding = true;
+  void api.screenHold(true).catch(() => {});
+}
+function letTaskGoOn() {
+  if (!holding) return;
+  holding = false;
+  void api.screenHold(false).catch(() => {});
+}
+
 /** Whether a session is waiting for you to allow something. */
 function needsYou(): boolean {
   const st = getState();
@@ -178,6 +200,7 @@ export async function startCompanion() {
       awakeUntil = Date.now() + AWAKE_MS;
       spottedAt = Date.now();
       misses = [];
+      holdTask();
       say("I'm listening.", 3000);
     }),
     await listen<{ id: number }>("mic-clipping", ({ payload }) => {
@@ -202,10 +225,21 @@ export async function startCompanion() {
       caption.clear();
       push();
     }),
-    await onEvent("screen-stopped", () => {
+    await onEvent<string | null>("screen-stopped", (why) => {
       screenAsk = 0;
       stoppedUntil = Date.now() + STOPPED_MS;
-      say("Stopped. I won't act on your screen until you message the main session.", STOPPED_MS);
+      say(STOPPED[whyStopped(why)] ?? "Stopped. I won't act on your screen until you message the main session.", STOPPED_MS);
+    }),
+    // Shown by the orb, not said aloud: while it speaks, "stop" is for its
+    // voice, and here it has to stop the task.
+    await onEvent<Part[]>("screen-plan-parts", (now) => {
+      const line = afterPart(parts, now);
+      parts = now;
+      if (line) say(line, 8000);
+    }),
+    await onEvent("screen-going-on", () => {
+      parts = [];
+      stoppedUntil = 0;
     }),
     await listen("companion-ended", () => void stopCompanion()),
     await listen("companion-pause", () => void (paused ? resumeMic() : pauseMic())),
@@ -240,6 +274,7 @@ export async function startCompanion() {
     voice.stop();
     awakeUntil = Date.now() + AWAKE_MS;
     misses = [];
+    holdTask();
     say("I'm listening.", 3000);
   });
   try {
@@ -317,7 +352,10 @@ async function openTheMic() {
           speech = s;
           // Speech that starts while awake is owed an answer, even if Whisper
           // finishes after the awake time is up.
-          if (s && Date.now() < awakeUntil) owed++;
+          if (s && Date.now() < awakeUntil) {
+            owed++;
+            holdTask();
+          }
           push();
         }
       },
@@ -331,7 +369,10 @@ async function openTheMic() {
   }
   // The awake ring fades on its own.
   window.clearInterval(awakeTick);
-  awakeTick = window.setInterval(push, 1000);
+  awakeTick = window.setInterval(() => {
+    if (holding && !speech && owed <= 0 && Date.now() >= awakeUntil) letTaskGoOn();
+    push();
+  }, 1000);
   const s = settings();
   say(s.mode === "open" ? "I'm listening." : `Say "${s.wakeWord}" when you need me.`, 5000);
 }
@@ -343,6 +384,7 @@ function closeMic() {
   level = 0;
   listenId = 0;
   window.clearInterval(awakeTick);
+  letTaskGoOn();
   void api.listenCancel().catch(() => {});
 }
 
@@ -398,6 +440,8 @@ async function onHeard(p: Heard) {
     }
   }
   clip.acted = hear(text, p.secs, !!p.spotted);
+  // Nothing for the task in that, and no more owed: it goes on.
+  if (!clip.acted && owed <= 0 && Date.now() >= awakeUntil) letTaskGoOn();
 }
 
 /** When the spotter last heard the wake words, so "I'm listening." isn't said twice. */
@@ -443,6 +487,7 @@ function hear(text: string, secs: number, spotted = false): boolean {
     clog(`heard "${text}" (${secs.toFixed(1)} s), sounds like the wake words: awake`);
     awakeUntil = Date.now() + AWAKE_MS;
     misses = [];
+    holdTask();
     say("I'm listening.", 3000);
     return true;
   }
@@ -499,6 +544,7 @@ function hear(text: string, secs: number, spotted = false): boolean {
       clog("wake words alone: awake");
       awakeUntil = Date.now() + AWAKE_MS;
       misses = [];
+      holdTask();
       if (Date.now() - spottedAt > 4000) say("I'm listening.", 3000);
       return true;
     }
@@ -520,6 +566,8 @@ function hear(text: string, secs: number, spotted = false): boolean {
 
   awakeUntil = 0;
   misses = [];
+  // The backend lets the task go on once it has the words.
+  holding = false;
   working++;
   say(`"${request}"`, 8000);
   push();

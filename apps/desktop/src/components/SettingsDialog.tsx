@@ -458,7 +458,7 @@ function ScreenSection({ s, set }: { s: Settings; set: (p: Partial<Settings>) =>
           disabled={!acting}
           onChange={(v) => set({ screenPlanner: v })}
           label="Do spoken screen tasks with the hands planner"
-          hint="Voice commands like “turn on Bluetooth” or “reply thanks to Mom on WhatsApp” go to a small Haiku session that works one step at a time, instead of to the main session. It asks you once before it starts. After that it clicks without asking, but it still asks before it types, presses keys, or does anything that sends, deletes or pays. It stops after 15 steps, a minute of its own work, or 20,000 tokens. Touching the mouse or keys stops it. Off: these commands go to the main session."
+          hint="Voice commands like “turn on Bluetooth” or “reply thanks to Mom on WhatsApp” go to a small Haiku session that works one step at a time, instead of to the main session. It asks you once before it starts. After that it clicks without asking, but it still asks before it types, presses keys, or does anything that sends, deletes or pays. It stops after 15 steps, a minute of its own work, or 20,000 tokens. A request with several parts becomes a list, with those limits for each part and 60 steps, 5 minutes and 80,000 tokens for the whole list. Touching the mouse or keys stops it. To change what it's doing, hold your voice key and say what you want instead. Off: these commands go to the main session."
         />
       </Group>
     </>

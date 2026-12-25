@@ -10,6 +10,8 @@
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
 import { api, type AppOption, type Intent, type PlanStep, type Task } from "./api";
+import { progress, type Part } from "./checklist";
+import { afterWords } from "./correction";
 import { getState, openScreen, selectTask } from "./state";
 import { parseReply } from "./session";
 import * as voice from "./voice";
@@ -49,6 +51,8 @@ export interface Pill {
   open: string | null;
   /** Offer a way into Settings (the key couldn't be set). */
   settings?: boolean;
+  /** The checklist of the screen task that's running. */
+  parts?: Part[];
 }
 
 let pill: Pill = { phase: "idle", text: "", level: 0, speech: false, need: null, open: null };
@@ -59,13 +63,21 @@ const setPill = (p: Partial<Pill>) => {
 };
 let hideTimer = 0;
 function settle(p: Partial<Pill>, ms = 3500) {
-  setPill(p);
+  setPill({ parts: undefined, ...p });
   window.clearTimeout(hideTimer);
   hideTimer = window.setTimeout(() => setPill({ phase: "idle", text: "", need: null, open: null, settings: false }), ms);
 }
 export function dismissPill() {
   window.clearTimeout(hideTimer);
   setPill({ phase: "idle", text: "", need: null, open: null, settings: false });
+}
+
+/** Say what a running screen task is doing. Stays up until the task ends, and
+ *  leaves the pill alone while it's listening. */
+function taskPill(text: string, parts?: Part[]) {
+  if (session || pill.phase === "listening") return;
+  window.clearTimeout(hideTimer);
+  setPill({ phase: "thinking", level: 0, speech: false, text, need: null, open: null, ...(parts && { parts }) });
 }
 
 /** The pill outside React (the companion shows its words by the orb). */
@@ -198,17 +210,22 @@ export async function hearOnce(onLevel: (level: number) => void, maxMs = 6000): 
   return (await api.listenFinish(id)).text.trim();
 }
 
+/** Pressing the key holds a running screen task back (the backend does that
+ *  itself); when nothing was said after all, it carries on. */
+const letTaskGoOn = () => void api.screenHold(false).catch(() => {});
+
 async function startListening() {
   const mine = ++press;
   const since = performance.now();
   window.clearTimeout(hideTimer);
   // Barge-in: the key always stops a reply being read.
   voice.stop();
-  setPill({ phase: "listening", text: "", level: 0, speech: false, ready: false, need: null, open: null });
+  setPill({ phase: "listening", text: "", level: 0, speech: false, ready: false, need: null, open: null, parts: undefined });
   let id: number;
   try {
     id = await api.listenStart();
   } catch (e) {
+    letTaskGoOn();
     const need = needModel(String(e));
     settle({ phase: "error", text: need ? need.message : String(e), need: need?.id ?? null }, need ? 20000 : 5000);
     return;
@@ -221,6 +238,7 @@ async function startListening() {
     });
   } catch (e) {
     void api.listenCancel();
+    letTaskGoOn();
     settle({ phase: "error", text: e instanceof Error ? e.message : String(e) }, 6000);
     return;
   }
@@ -247,12 +265,14 @@ async function stopListening() {
     await s.feeding();
     const { text, heard } = await api.listenFinish(s.id, heldMs, s.micMs);
     if (!heard || !text.trim()) {
+      letTaskGoOn();
       settle({ phase: "done", text: "I didn't hear any speech." }, 2000);
       return;
     }
     setPill({ text });
     await run(text);
   } catch (e) {
+    letTaskGoOn();
     settle({ phase: "error", text: String(e) }, 6000);
   }
 }
@@ -264,6 +284,13 @@ async function stopListening() {
  * setting says (the companion always answers out loud).
  */
 export async function run(text: string, opts: { speak?: boolean; companion?: boolean; log?: (line: string) => void } = {}) {
+  // While a screen task runs, what's said is about that task first.
+  const words = afterWords(await api.screenCorrect(text), text);
+  if (words) {
+    opts.log?.(`for the screen task: ${words.text}`);
+    if (opts.companion && words.aloud) void voice.play(`task:${Date.now()}`, words.text);
+    return taskPill(words.text);
+  }
   const st = getState();
   const current = st.selected;
   // An answer to "Open WhatsApp?" or "Open what?".
@@ -306,15 +333,29 @@ export async function run(text: string, opts: { speak?: boolean; companion?: boo
   await act(r.intent, text, current, r.tier, r.confidence, how, opts.speak ?? false, opts);
 }
 
+let tasks = 0;
+/** Whether a screen task is running, so what's said may be a correction. */
+export const taskRunning = () => tasks > 0;
+
 /** A screen task in a few steps: the hands planner (Haiku) writes one step
  *  per line and each runs as it's written. The card asks once; `goOn` picks
  *  up a task the user paused, with no second card. */
 export async function runPlan(goal: string, opts: { companion?: boolean; log?: (line: string) => void } = {}, goOn = false) {
-  setPill({ phase: "thinking", level: 0, speech: false, text: `Working on "${goal}"…` });
-  const off = listen<PlanStep>("screen-plan-step", ({ payload: p }) => {
-    opts.log?.(`planner ${p.n}: ${p.line} -> ${p.said}`);
-    setPill({ phase: "thinking", level: 0, speech: false, text: `Step ${p.n}: ${p.line}` });
-  });
+  tasks++;
+  taskPill(`Working on "${goal}"…`);
+  // A longer job is a list of parts, ticked off as they're done.
+  let parts: Part[] = [];
+  const offs = [
+    listen<PlanStep>("screen-plan-step", ({ payload: p }) => {
+      opts.log?.(`planner ${p.n}: ${p.line} -> ${p.said}`);
+      taskPill(parts.length ? progress(parts, p.line) : `Step ${p.n}: ${p.line}`, parts);
+    }),
+    listen<Part[]>("screen-plan-parts", ({ payload }) => {
+      parts = payload;
+      opts.log?.(`planner list: ${parts.map((p) => `${p.text} (${p.state})`).join(", ")}`);
+      taskPill(progress(parts), parts);
+    }),
+  ];
   let r;
   try {
     r = await api.screenPlan(goal, goOn);
@@ -322,7 +363,8 @@ export async function runPlan(goal: string, opts: { companion?: boolean; log?: (
     if (opts.companion) void voice.play(`plan:${Date.now()}`, String(e));
     return settle({ phase: "error", text: String(e) }, 6000);
   } finally {
-    void off.then((f) => f());
+    tasks--;
+    offs.forEach((off) => void off.then((f) => f()));
   }
   if (opts.companion) void voice.play(`plan:${Date.now()}`, r.said);
   return settle({ phase: r.done ? "done" : "error", text: r.said }, 6000);
@@ -443,6 +485,16 @@ async function act(intent: Intent, heard: string, current: string | null, tier: 
       if (opts.companion) void voice.play(`look:${Date.now()}`, text);
       return settle({ phase: "done", text }, 5000);
     }
+    case "instant": {
+      // One key or one switch, done straight away. The result is there to
+      // see or hear, so only a problem is said out loud.
+      try {
+        return settle({ phase: "done", text: await api.screenInstant(intent.what) }, 1200);
+      } catch (e) {
+        if (opts.companion) void voice.play(`instant:${Date.now()}`, String(e));
+        return settle({ phase: "error", text: String(e) }, 5000);
+      }
+    }
     case "replay": {
       // Remembered screen steps: run here, no model call. The card in the
       // main window still asks once.
@@ -457,9 +509,11 @@ async function act(intent: Intent, heard: string, current: string | null, tier: 
       if (opts.companion) void voice.play(`replay:${Date.now()}`, r.said);
       return settle({ phase: r.done ? "done" : "error", text: r.said }, 6000);
     }
-    case "plan": {
+    case "plan":
       return runPlan(intent.text, opts);
-    }
+    case "goOn":
+      // The list that stopped part way: their yes to it still stands.
+      return runPlan(intent.goal, opts, true);
     case "openApp": {
       if (intent.confirm) {
         // Only a guess: ask first, and open on a yes.
