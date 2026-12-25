@@ -94,26 +94,17 @@ pub fn start(app: &AppHandle) -> Result<McpInfo, String> {
                 if auth.trim() == format!("Bearer ${{{KEY_VAR}}}") || auth.trim() == "Bearer" {
                     NO_EXPANSION.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
-                let reply = |status: u16, body: String| {
-                    tiny_http::Response::from_string(body)
-                        .with_status_code(status)
-                        .with_header(
-                            "Content-Type: application/json"
-                                .parse::<tiny_http::Header>()
-                                .unwrap(),
-                        )
-                };
                 if !authorized {
-                    let _ = req.respond(reply(401, "{}".into()));
+                    let _ = req.respond(json_reply(401, "{}".into()));
                     continue;
                 }
                 if req.method() != &tiny_http::Method::Post {
                     // No server-sent events: JSON responses only.
-                    let _ = req.respond(reply(405, "{}".into()));
+                    let _ = req.respond(json_reply(405, "{}".into()));
                     continue;
                 }
                 if req.body_length().is_some_and(|n| n as u64 > MAX_BODY) {
-                    let _ = req.respond(reply(413, "{}".into()));
+                    let _ = req.respond(json_reply(413, "{}".into()));
                     continue;
                 }
                 let mut body = String::new();
@@ -124,37 +115,64 @@ pub fn start(app: &AppHandle) -> Result<McpInfo, String> {
                     .read_to_string(&mut body)
                     .is_err()
                 {
-                    let _ = req.respond(reply(400, "{}".into()));
+                    let _ = req.respond(json_reply(400, "{}".into()));
                     continue;
                 }
                 let Ok(msg) = serde_json::from_str::<Value>(&body) else {
-                    let _ = req.respond(reply(400, "{}".into()));
+                    let _ = req.respond(json_reply(400, "{}".into()));
                     continue;
                 };
-                // One bad call must not take the main session's tools down.
-                let handled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    handle(&app, &msg)
-                }));
-                match handled {
-                    Ok(Some(out)) => {
-                        let _ = req.respond(reply(200, out.to_string()));
-                    }
-                    Ok(None) => {
-                        let _ = req.respond(reply(202, String::new()));
-                    }
-                    Err(_) => {
-                        let out = json!({
-                            "jsonrpc": "2.0",
-                            "id": msg["id"].clone(),
-                            "error": { "code": -32603, "message": "agent-rs hit an internal error on that call. Try again." }
-                        });
-                        let _ = req.respond(reply(200, out.to_string()));
-                    }
+                // Each call gets its own thread: a screen step can wait on the
+                // person's yes for minutes, and the main session's other
+                // tools have to answer meanwhile.
+                let app = app.clone();
+                let spawned = std::thread::Builder::new()
+                    .name("agentrs-mcp-call".into())
+                    .spawn(move || {
+                        let out = answer(&app, &msg);
+                        let _ = match out {
+                            Some(out) => req.respond(json_reply(200, out.to_string())),
+                            None => req.respond(json_reply(202, String::new())),
+                        };
+                    });
+                if let Err(e) = spawned {
+                    eprintln!("agent-rs: no thread for a tool call: {e}");
                 }
             }
         })
         .map_err(|e| e.to_string())?;
     Ok(McpInfo { port, token })
+}
+
+fn json_reply(status: u16, body: String) -> tiny_http::Response<std::io::Cursor<Vec<u8>>> {
+    tiny_http::Response::from_string(body)
+        .with_status_code(status)
+        .with_header(
+            "Content-Type: application/json"
+                .parse::<tiny_http::Header>()
+                .unwrap(),
+        )
+}
+
+/// One message, answered. Screen steps run one at a time, since there is one
+/// mouse and one keyboard; everything else runs side by side. A call that
+/// panics must not take the main session's tools down.
+fn answer(app: &AppHandle, msg: &Value) -> Option<Value> {
+    static SCREEN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = matches!(
+        msg["params"]["name"].as_str(),
+        Some("look_at_screen" | "act_on_screen")
+    )
+    .then(|| SCREEN.lock().unwrap_or_else(|e| e.into_inner()));
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(app, msg))).unwrap_or_else(
+        |_| {
+            Some(json!({
+                "jsonrpc": "2.0",
+                "id": msg["id"].clone(),
+                "error": { "code": -32603, "message": "agent-rs hit an internal error on that call. Try again." }
+            }))
+        },
+    )
 }
 
 /// A per-run key from the operating system's random source.
@@ -668,7 +686,18 @@ pub fn condense(t: &Task, events: &[Value], limit: usize) -> String {
             lines.push(l);
         }
     }
-    let skip = lines.len().saturating_sub(limit);
+    // The newest entries matter most: drop older ones to fit, never the end.
+    const MOST: usize = 13_000;
+    let mut skip = lines.len();
+    let mut size = 0;
+    while skip > 0 && lines.len() - skip < limit {
+        let next = lines[skip - 1].chars().count() + 2;
+        if size + next > MOST {
+            break;
+        }
+        size += next;
+        skip -= 1;
+    }
     let mut out = format!(
         "Session \"{}\" ({}) in {}, {} entries shown of {}.\n\n",
         t.name,
@@ -678,7 +707,7 @@ pub fn condense(t: &Task, events: &[Value], limit: usize) -> String {
         lines.len()
     );
     out.push_str(&fence(&lines[skip..].join("\n\n")));
-    clip(&out, 14_000)
+    out
 }
 
 /// Extra flags for the main session: its role and the agentrs tools.
@@ -718,7 +747,10 @@ pub fn main_args(
     Ok((
         vec![
             "--append-system-prompt".into(),
-            format!("{MAIN_PROMPT}\n\n{style}"),
+            format!(
+                "{MAIN_PROMPT}\n- This is agent-rs build {}. If this conversation started on an earlier build, your agentrs tools may have changed since: go by the tool list and descriptions you have now, not by how you used them before.\n\n{style}",
+                crate::BUILD
+            ),
             "--mcp-config".into(),
             path.display().to_string(),
         ],
@@ -996,4 +1028,28 @@ pub fn ask_to_main(app: &AppHandle, core: &Arc<Core>, task_id: &str, tool: &str,
         if what.is_empty() { String::new() } else { format!(": {}", clip(what, 200)) }
     );
     notify_main(app, core, &t, text);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn a_task() -> Task {
+        serde_json::from_value(json!({
+            "id": "a1", "name": "Shop", "cwd": "/tmp", "mode": "chat",
+            "level": "draft", "createdAt": 1, "updatedAt": 1
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_long_session_keeps_its_newest_entries_and_its_fence() {
+        let events: Vec<Value> = (0..40)
+            .map(|i| json!({ "kind": "prompt", "text": format!("entry {i} {}", "x".repeat(900)) }))
+            .collect();
+        let out = condense(&a_task(), &events, 200);
+        assert!(out.contains("entry 39 "), "the newest entry is there");
+        assert!(!out.contains("entry 0 "), "the oldest gave way");
+        assert!(out.ends_with("</session-output>"));
+    }
 }
