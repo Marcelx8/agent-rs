@@ -20,6 +20,7 @@ import {
   Unplug,
   Wifi,
   Zap,
+  Route,
 } from "lucide-react";
 import { api, type Ask, type LogEntry, type Task } from "../api";
 import { AGENT_INFO } from "../agents";
@@ -651,6 +652,21 @@ function BriefBubble({ text }: { text: string }) {
   );
 }
 
+/** What a method told this session: one line, with the whole brief a click away. */
+function StageBrief({ text, stage }: { text: string; stage?: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="row flex flex-col items-start" style={{ ["--sc" as string]: "var(--c-accent)" }}>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex items-center gap-1.5 text-[12.5px] text-accent ml-1 hover:underline underline-offset-2">
+        <Route className="size-3.5" />
+        {stage ? `Stage: ${stage}` : "From the method"}
+        <ChevronRight className={`size-3.5 transition-transform ${open ? "rotate-90" : ""}`} />
+      </button>
+      {open && <div className="bubble rounded-2xl rounded-tl-md px-4 py-2.5 mt-1.5 max-w-[88%] whitespace-pre-wrap text-[13.5px]">{text}</div>}
+    </div>
+  );
+}
+
 /** Before the first word of a reply arrives. */
 function Waiting({ task, since }: { task: Task; since: number }) {
   const now = useNow(true) || Date.now();
@@ -706,7 +722,7 @@ function Thinking({ text }: { text: string }) {
 const EntryRow = memo(function EntryRow({ e, ctx, current, quiet }: { e: LogEntry; ctx: Ctx; current: boolean; quiet: boolean }) {
   switch (e.kind) {
     case "prompt":
-      return e.from === "main" ? <BriefBubble text={e.text} /> : <UserBubble text={e.text} images={e.images} react={ctx.aiReacts.get(e.ts)} />;
+      return e.from === "method" ? <StageBrief text={e.text} stage={e.stage} /> : e.from === "main" ? <BriefBubble text={e.text} /> : <UserBubble text={e.text} images={e.images} react={ctx.aiReacts.get(e.ts)} />;
     case "reaction":
       return e.sent ? <ReactionSent emoji={e.emoji} /> : null;
     case "update":

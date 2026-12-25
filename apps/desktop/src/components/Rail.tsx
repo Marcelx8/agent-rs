@@ -9,6 +9,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  Route,
   ScanEye,
   Search,
   Settings2,
@@ -16,12 +17,14 @@ import {
 } from "lucide-react";
 import { AGENTS, type Task } from "../api";
 import { AGENT_INFO, statusLine } from "../agents";
-import { openScreen, selectTask, toggleRail, useApp, useNow, useRenderTimer } from "../state";
+import { openMethods, openScreen, selectTask, toggleRail, useApp, useNow, useRenderTimer } from "../state";
 import { money } from "../format";
 import { BUSY, sessionLine } from "../status";
 import { scVar } from "../session";
 import { AgentMark } from "./AgentMark";
 import { AskCard } from "./AskCard";
+import { RunCard } from "./RunViews";
+import { waitingRuns } from "../methods";
 import { ActivityButton } from "./Activity";
 import { ConnectionsButton } from "./Connections";
 import { Resizer, useStoredWidth } from "./Panels";
@@ -43,7 +46,9 @@ interface Props {
 function useLanes() {
   const tasks = useApp((s) => s.tasks);
   const live = useApp((s) => s.live);
-  return useMemo(() => {
+  const runs = useApp((s) => s.runs);
+  const yours = useMemo(() => waitingRuns(runs), [runs]);
+  const lanes = useMemo(() => {
     // Lanes keep their place; Ctrl+1..9 (Cmd on a Mac) follow this order.
     const all = Object.values(tasks).sort((a, b) => a.createdAt - b.createdAt);
     const main = all.find((t) => t.role === "main" && !t.archived);
@@ -52,6 +57,7 @@ function useLanes() {
     const asks = Object.values(live).flatMap((l) => (tasks[l.taskId] ? l.pending : []));
     return { main, active, archived, asks };
   }, [tasks, live]);
+  return { ...lanes, yours };
 }
 
 export function Rail(props: Props) {
@@ -75,7 +81,7 @@ function Full({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain, onFin
   const selected = useApp((s) => s.selected);
   const tasks = useApp((s) => s.tasks);
   const [showArchived, setShowArchived] = useState(false);
-  const { main, active, archived, asks } = useLanes();
+  const { main, active, archived, asks, yours } = useLanes();
   const ready = AGENTS.filter((a) => statuses[a]?.state === "signed_in").length;
 
   return (
@@ -106,15 +112,18 @@ function Full({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain, onFin
         <MainCard main={main} onMain={onMain} />
       </div>
 
-      {asks.length > 0 && (
+      {asks.length + yours.length > 0 && (
         <section aria-label="Needs you" className="px-3 pb-3">
           <h2 className="flex items-center gap-2 px-1 pb-2 text-[13px] font-medium text-wait">
             <BellRing className="size-3.5" />
-            Needs you ({asks.length})
+            Needs you ({asks.length + yours.length})
           </h2>
           <div className="space-y-2 max-h-[40vh] overflow-y-auto pr-0.5">
             {asks.map((a) => (
               <AskCard key={a.requestId} ask={a} compact taskName={tasks[a.taskId]?.name} onOpen={() => selectTask(a.taskId)} />
+            ))}
+            {yours.map((r) => (
+              <RunCard key={r.id} run={r} />
             ))}
           </div>
         </section>
@@ -185,6 +194,9 @@ function Full({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain, onFin
               : `${ready} of ${AGENTS.length} ready`}
           </span>
         </button>
+        <IconButton label="Methods" onClick={() => openMethods()}>
+          <Route />
+        </IconButton>
         <IconButton label="Screen reading" onClick={() => openScreen()}>
           <ScanEye />
         </IconButton>
@@ -318,7 +330,7 @@ function SessionItem({ t, i, selected, fromMain }: { t: Task; i: number; selecte
 function Strip({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain, onFind }: Props) {
   const selected = useApp((s) => s.selected);
   const live = useApp((s) => s.live);
-  const { main, active, asks } = useLanes();
+  const { main, active, asks, yours } = useLanes();
   return (
     <aside className="w-[56px] flex-none flex flex-col items-center gap-1 bg-panel border-r border-line py-3 min-h-0">
       <IconButton label="Show the session list" onClick={() => toggleRail(true)}>
@@ -347,9 +359,9 @@ function Strip({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain, onFi
           </span>
         )}
       </button>
-      {asks.length > 0 && (
-        <span className="mt-1 rounded-full bg-wait px-1.5 text-[11px] font-semibold text-[#1a1f2b]" title={`${asks.length} waiting on you`}>
-          {asks.length}
+      {asks.length + yours.length > 0 && (
+        <span className="mt-1 rounded-full bg-wait px-1.5 text-[11px] font-semibold text-[#1a1f2b]" title={`${asks.length + yours.length} waiting on you`}>
+          {asks.length + yours.length}
         </span>
       )}
       <nav aria-label="Sessions" className="w-full flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col items-center gap-1.5 py-2">
@@ -374,6 +386,9 @@ function Strip({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain, onFi
           <Plus />
         </IconButton>
       </nav>
+      <IconButton label="Methods" onClick={() => openMethods()}>
+        <Route />
+      </IconButton>
       <IconButton label="Screen reading" onClick={() => openScreen()}>
         <ScanEye />
       </IconButton>

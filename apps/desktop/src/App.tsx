@@ -1,9 +1,11 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import {
   boot,
+  closeMethods,
   closeScreen,
   freshSettings,
   getState,
+  openMethods,
   openScreen,
   requestSignIn,
   retrySettings,
@@ -25,9 +27,9 @@ import { CommandPill } from "./components/CommandPill";
 import { startVoiceCommands } from "./commands";
 import { Button, Dialog } from "./components/ui";
 import type { SectionId } from "./components/settingsIndex";
-import { AGENTS, api } from "./api";
+import { AGENTS, api, type Method } from "./api";
 import { AGENT_INFO, statusLine } from "./agents";
-import { Archive, ArchiveRestore, Blocks, BookOpen, CircleStop, Keyboard, Network, Orbit, PanelLeft, PanelRight, Plus, ScanEye, Settings2 } from "lucide-react";
+import { Archive, ArchiveRestore, Blocks, BookOpen, CircleStop, Keyboard, Network, Orbit, PanelLeft, PanelRight, Plus, Route, ScanEye, Settings2 } from "lucide-react";
 import { MOD, hasMod, isMac, shortcut } from "./platform";
 import { paletteOf } from "./themes";
 
@@ -36,6 +38,7 @@ const SettingsDialog = lazy(() => import("./components/SettingsDialog").then((m)
 const AgentsDialog = lazy(() => import("./components/AgentsDialog").then((m) => ({ default: m.AgentsDialog })));
 const PreviewModal = lazy(() => import("./components/PreviewModal").then((m) => ({ default: m.PreviewModal })));
 const ScreenDialog = lazy(() => import("./components/ScreenDialog").then((m) => ({ default: m.ScreenDialog })));
+const MethodsDialog = lazy(() => import("./components/MethodsDialog").then((m) => ({ default: m.MethodsDialog })));
 const GuideDialog = lazy(() => import("./components/GuideDialog").then((m) => ({ default: m.GuideDialog })));
 
 type DialogName = "new" | "settings" | "agents" | "shortcuts" | "guide";
@@ -98,6 +101,7 @@ export default function App() {
   const pref = useApp((s) => s.settings?.theme);
   const palette = useApp((s) => s.settings?.palette);
   const screenOpen = useApp((s) => s.screen.open);
+  const methodsAt = useApp((s) => s.methods);
   const theme = useTheme(pref, palette);
   const [dialog, setDialog] = useState<DialogName | null>(null);
   const [finding, setFinding] = useState(false);
@@ -143,7 +147,7 @@ export default function App() {
         return;
       }
       // What you're looking at in front comes first: the others act on what's behind it.
-      if (dialog === "settings" || finding) return;
+      if (dialog === "settings" || finding || methodsAt) return;
       if (e.key.toLowerCase() === "t") {
         e.preventDefault();
         void quickSession();
@@ -175,7 +179,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [order, dialog, finding]);
+  }, [order, dialog, finding, methodsAt]);
 
   /** Like a new terminal tab: a Claude chat in the last folder, no questions. */
   async function quickSession() {
@@ -225,8 +229,15 @@ export default function App() {
   /** Close what is open over the sessions, before the Ctrl+K box goes somewhere else. */
   const clear = () => {
     showPreview(null);
+    closeMethods();
     closeScreen();
   };
+
+  // Each method by name, read again whenever the box opens: a project can have its own.
+  const [methodList, setMethodList] = useState<Method[]>([]);
+  useEffect(() => {
+    if (finding) void api.methodsList(task?.cwd).then(setMethodList).catch(() => {});
+  }, [finding]);
 
   const act = (what: () => Promise<unknown>) => () => void what().catch((e) => setQuickError(String(e)));
   const actions = useMemo<Action[]>(() => {
@@ -253,14 +264,24 @@ export default function App() {
         icon: <Orbit />,
         run: act(async () => (companionOn ? stopCompanion() : startCompanion())),
       },
+      { id: "methods", label: "Methods", words: "workflow agentic process spec plan test loop critics takes stages practice", icon: <Route />, run: () => openMethods() },
+      { id: "runs", label: "Method runs", words: "workflow progress stages waiting", icon: <Route />, run: () => openMethods({ page: "runs" }) },
+      { id: "learn", label: "Learn how to work with agents", words: "methods practices agentic context brief guide help", icon: <Route />, run: () => openMethods({ page: "learn" }) },
       { id: "screen", label: "Screen reading", words: "look windows buttons accessibility routines", icon: <ScanEye />, run: () => openScreen() },
       { id: "agents", label: "Agents and sign-in", words: "login account claude codex gemini model", icon: <Blocks />, run: () => setDialog("agents") },
       { id: "settings", label: "Settings", words: "preferences options", icon: <Settings2 />, keys: shortcut(","), run: () => openSettings() },
       { id: "guide", label: "Guide", words: "help docs manual how", icon: <BookOpen />, run: () => setDialog("guide") },
       { id: "shortcuts", label: "Keyboard shortcuts", words: "keys help", icon: <Keyboard />, keys: shortcut("/"), run: () => setDialog("shortcuts") },
+      ...methodList.map((m) => ({
+        id: `method-${m.id}`,
+        label: `Method: ${m.name}`,
+        words: `workflow start use ${m.goodFor.join(" ")}`,
+        icon: <Route />,
+        run: () => openMethods({ page: "library", id: m.id }),
+      })),
     ];
     return list.filter((a): a is Action => !!a);
-  }, [task, state, railOpen, contextOpen, companionOn]);
+  }, [task, state, railOpen, contextOpen, companionOn, methodList]);
 
   if (bootError) return <p className="p-6 text-err">agent-rs couldn't start: {bootError}</p>;
   if (!ready) return null;
@@ -350,6 +371,7 @@ export default function App() {
         )}
         {dialog === "guide" && <GuideDialog onClose={() => setDialog(null)} />}
         {screenOpen && <ScreenDialog />}
+        {methodsAt && <MethodsDialog at={methodsAt} />}
         {preview && <PreviewModal preview={preview} />}
       </Suspense>
       {finding && (

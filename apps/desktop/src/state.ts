@@ -15,6 +15,7 @@ import {
   type Settings,
   type SlashCommand,
   type Task,
+  type Run,
 } from "./api";
 
 interface State {
@@ -52,6 +53,10 @@ interface State {
   /** A file or snippet shown in the preview window. */
   preview: Preview | null;
   /** What happened across all sessions, newest last. */
+  /** Methods at work, and the ones that finished. */
+  runs: Record<string, Run>;
+  /** The Methods window: which page is open, or null. */
+  methods: MethodsAt | null;
   feed: FeedItem[];
   /** The screen-reading panel: open, with the latest look if there is one. */
   screen: { open: boolean; look: ScreenLook | null };
@@ -59,6 +64,8 @@ interface State {
   feedSeen: number;
   ready: boolean;
 }
+
+export type MethodsAt = { page: "library" | "learn"; id?: string } | { page: "runs"; id?: string };
 
 export type FeedKind = "started" | "finished" | "needs_you" | "error" | "ended" | "new";
 export interface FeedItem {
@@ -106,6 +113,8 @@ let state: State = {
   checkingConnections: false,
   preview: null,
   screen: { open: false, look: null },
+  runs: {},
+  methods: null,
   feed: loadFeed(),
   feedSeen: Number(localStorage.getItem("agentrs.feedSeen") ?? 0),
   ready: false,
@@ -294,6 +303,14 @@ small.addEventListener("change", () =>
 );
 
 /** Open the screen-reading panel, with a look to show if there is one. */
+export function openMethods(at: MethodsAt = { page: "library" }) {
+  set({ methods: at });
+}
+
+export function closeMethods() {
+  set({ methods: null });
+}
+
 export function openScreen(look?: ScreenLook) {
   set((s) => ({ screen: { open: true, look: look ?? s.screen.look } }));
 }
@@ -442,6 +459,14 @@ async function start() {
         pushFeed({ ts: Date.now(), taskId: t.id, kind: "new", text: "Started by the main session" });
       set((s) => ({ tasks: { ...s.tasks, [t.id]: t } }));
     }),
+    on<Run>("run-updated", (r) => set((s) => ({ runs: { ...s.runs, [r.id]: r } }))),
+    on<{ id: string }>("run-deleted", ({ id }) =>
+      set((s) => {
+        const runs = { ...s.runs };
+        delete runs[id];
+        return { runs };
+      }),
+    ),
     on<{ taskId: string }>("task-deleted", ({ taskId }) =>
       set((s) => {
         const drop = <T,>(of: Record<string, T>) => {
@@ -523,17 +548,19 @@ async function start() {
       set((s) => ({ streaming: { ...s.streaming, [taskId]: "" } }));
     }),
   ]);
-  const [tasks, live, settings, login] = await Promise.all([
+  const [tasks, live, settings, login, runs] = await Promise.all([
     api.listTasks(),
     api.liveStates(),
     api.getSettings(),
     api.claudeLoginInfo(),
+    api.runsList(),
   ]);
   set({
     claudeLogin: { check: login.check, checking: login.checking },
     tasks: Object.fromEntries(tasks.map((t) => [t.id, t])),
     live: Object.fromEntries(live.map((l) => [l.taskId, l])),
     settings,
+    runs: Object.fromEntries(runs.map((r) => [r.id, r])),
     ready: true,
   });
   // Come back where you left off: the last session you had open, else the main session.

@@ -1,0 +1,321 @@
+import { useState } from "react";
+import { ArrowRight, Check, CircleStop, Hand, MessageCircleQuestion, RotateCcw, Route, TriangleAlert, Undo2 } from "lucide-react";
+import { api, type Live, type Run, type Task } from "../api";
+import { choices, firstWords, lastStep, letter, runLine, saidBy, stageNow } from "../methods";
+import { closeMethods, openMethods, selectTask, useApp } from "../state";
+import { AgentMark } from "./AgentMark";
+import { Md } from "./Rich";
+import { StageBars } from "./StageLine";
+import { Button, IconButton, inputClass, Lamp } from "./ui";
+
+/** Your answer to a run that waits: go on, change it, try again or stop. */
+export function RunAnswer({ run, pick, onPick, small }: { run: Run; pick?: number | null; onPick?: (i: number) => void; small?: boolean }) {
+  const can = choices(run);
+  const [note, setNote] = useState("");
+  const [changing, setChanging] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const step = lastStep(run);
+  if (run.state !== "waiting" || !step) return null;
+
+  const act = async (f: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await f();
+      setNote("");
+      setChanging(false);
+    } catch (e) {
+      setError(String(e));
+    }
+    setBusy(false);
+  };
+  const mustPick = can.picks.length > 0 && (pick == null || !can.picks.includes(pick));
+  const needsNote = changing && can.changeNeedsNote && !note.trim();
+  const send = () => {
+    if (needsNote || (changing && can.picks.length > 1 && mustPick)) return;
+    void act(() => (changing ? api.runChange(run.id, pick, note.trim()) : api.runApprove(run.id, pick, note.trim())));
+  };
+
+  return (
+    <div className="space-y-2">
+      {can.picks.length > 0 && onPick && (
+        <div role="radiogroup" aria-label="Which one to go on with" className="flex flex-wrap gap-1.5">
+          {can.picks.map((i) => (
+            <button
+              key={i}
+              type="button"
+              role="radio"
+              aria-checked={pick === i}
+              onClick={() => onPick(i)}
+              className={`max-w-full truncate rounded-md border px-2.5 h-7 text-[12.5px] ${pick === i ? "border-accent bg-accent/15 text-text" : "border-line bg-base text-muted hover:text-text"}`}
+              title={step.copies[i].angle ?? undefined}
+            >
+              {letter(i)}
+              {step.copies[i].angle ? `: ${step.copies[i].angle!.split(/[:.,]/)[0]}` : ""}
+            </button>
+          ))}
+        </div>
+      )}
+      {(changing || (can.go && !small)) && (
+        <input
+          autoFocus={changing}
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") send();
+            if (e.key === "Escape" && changing) {
+              e.stopPropagation();
+              setChanging(false);
+            }
+          }}
+          aria-label={changing ? "What should change" : "A note for the next stage"}
+          placeholder={changing ? (can.changeNeedsNote ? "What should change?" : "Anything to add for whoever fixes it?") : "A note for the next stage, if you have one"}
+          className={inputClass}
+        />
+      )}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {can.answer && (
+          <Button small tone="primary" onClick={() => selectTask(can.answer!)}>
+            <MessageCircleQuestion />
+            Answer it in the session
+          </Button>
+        )}
+        {changing ? (
+          <>
+            <Button small tone="primary" disabled={busy || needsNote || (can.picks.length > 1 && mustPick)} onClick={send}>
+              <Undo2 />
+              Send it back
+            </Button>
+            <Button small tone="quiet" onClick={() => setChanging(false)}>
+              Cancel
+            </Button>
+          </>
+        ) : (
+          <>
+            {can.go && (
+              <Button small tone={run.why === "gate" ? "wait" : "plain"} disabled={busy || mustPick} onClick={send}>
+                <Check />
+                {can.go}
+              </Button>
+            )}
+            {can.change && (
+              <Button small onClick={() => setChanging(true)}>
+                <Undo2 />
+                {can.change}
+              </Button>
+            )}
+            {can.retry && (
+              <Button small tone={can.go ? "plain" : "primary"} disabled={busy} onClick={() => void act(() => api.runRetry(run.id))}>
+                <RotateCcw />
+                Try again
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+      {mustPick && !small && <p className="text-[12px] text-muted">Pick one first.</p>}
+      {error && <p className="text-[12.5px] text-err">{error}</p>}
+    </div>
+  );
+}
+
+const whyIcon = (run: Run) =>
+  run.why === "gate" ? <Hand /> : run.why === "needs" ? <MessageCircleQuestion /> : <TriangleAlert />;
+
+/** A run that waits, in the Needs you list. */
+export function RunCard({ run }: { run: Run }) {
+  const step = lastStep(run);
+  const several = choices(run).picks.length > 1;
+  return (
+    <div className="rounded-xl border border-wait/45 bg-[var(--c-wait-wash)] px-3 py-2.5 text-[13px]">
+      <button type="button" className="w-full text-left" onClick={() => openMethods({ page: "runs", id: run.id })}>
+        <span className="flex items-center gap-1.5 text-muted text-[12px]">
+          <Route className="size-3.5 shrink-0" />
+          <span className="truncate">{run.name}</span>
+        </span>
+        <span className="flex items-start gap-1.5 mt-0.5 font-medium [&_svg]:size-3.5 [&_svg]:mt-[3px] [&_svg]:shrink-0 [&_svg]:text-wait">
+          {whyIcon(run)}
+          {runLine(run)}
+        </span>
+      </button>
+      <div className="mt-2">
+        {several ? (
+          <Button small tone="wait" onClick={() => openMethods({ page: "runs", id: run.id })}>
+            Compare all {step?.copies.length}
+            <ArrowRight />
+          </Button>
+        ) : (
+          <RunAnswer run={run} pick={0} small />
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Under a session's name: the method it's part of, and your turn when it's your turn. */
+export function RunStrip({ task }: { task: Task }) {
+  const run = useApp((s) => (task.run ? s.runs[task.run] : undefined));
+  const tasks = useApp((s) => s.tasks);
+  if (!run) return null;
+  const step = lastStep(run);
+  const mine = step?.copies.findIndex((c) => c.task === task.id) ?? -1;
+  const yours = run.state === "waiting" && mine >= 0;
+  // Where the work is now, when it isn't here.
+  const now = mine < 0 && run.state !== "done" ? step?.copies.find((c) => tasks[c.task])?.task : undefined;
+  return (
+    <div className={`border-b border-line px-5 py-2 text-[13px] ${yours ? "bg-[var(--c-wait-wash)]" : "bg-panel"}`}>
+      <div className="flex items-center gap-3 min-w-0">
+        <button
+          type="button"
+          onClick={() => openMethods({ page: "runs", id: run.id })}
+          className="flex items-center gap-2 min-w-0 shrink text-muted hover:text-text"
+          title={`${run.method.name}: ${run.name}`}
+        >
+          <Route className="size-4 shrink-0" />
+          <span className="truncate">{run.method.name}</span>
+        </button>
+        <span className="w-[150px] shrink-0">
+          <StageBars stages={run.method.stages} run={run} />
+        </span>
+        <span className={`flex-1 min-w-0 truncate ${run.state === "waiting" ? "text-wait" : "text-muted"}`}>{runLine(run)}</span>
+        {now && (
+          <Button small tone="quiet" onClick={() => selectTask(now)}>
+            Go to {stageNow(run).name}
+            <ArrowRight />
+          </Button>
+        )}
+      </div>
+      {yours && run.why !== "needs" && (
+        <div className="mt-2">
+          <RunAnswer run={run} pick={mine} small />
+        </div>
+      )}
+      {yours && run.why === "needs" && <p className="mt-1 text-muted">Answer below and it carries on from there.</p>}
+    </div>
+  );
+}
+
+const when = (ts: number) => new Date(ts).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
+
+/** Everything a run did, newest first, with what came out of each stage. */
+export function RunSteps({ run, pick, onPick }: { run: Run; pick: number | null; onPick: (i: number) => void }) {
+  const tasks = useApp((s) => s.tasks);
+  const live = useApp((s) => s.live);
+  const steps = run.steps.map((s, i) => ({ s, i })).reverse();
+  return (
+    <ol className="space-y-3">
+      {steps.map(({ s, i }) => {
+        const stage = run.method.stages[s.stage];
+        const newest = i === run.steps.length - 1;
+        const open = newest ? (pick ?? 0) : (s.picked ?? 0);
+        return (
+          <li key={i}>
+            <div className="flex items-center gap-2 text-[13px] mb-1.5">
+              <span className="font-medium">{stage.name}</span>
+              {s.round > 1 && <span className="text-muted">round {s.round}</span>}
+              {s.passed === true && <span className="text-run">passed</span>}
+              {s.passed === false && <span className="text-wait">sent it back</span>}
+              {s.picked != null && s.copies.length > 1 && <span className="text-muted">you picked {letter(s.picked)}</span>}
+              <span className="flex-1" />
+              <span className="text-[12px] text-muted tabular-nums">{when(s.at)}</span>
+            </div>
+            {s.note && <p className="text-[13px] mb-1.5 border-l-2 border-wait/60 pl-2.5">{s.note}</p>}
+            <Copies step={s} newest={newest} start={open} tasks={tasks} live={live} onPick={newest ? onPick : undefined} />
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function Copies({
+  step,
+  newest,
+  start,
+  tasks,
+  live,
+  onPick,
+}: {
+  step: Run["steps"][number];
+  newest: boolean;
+  start: number;
+  tasks: Record<string, Task>;
+  live: Record<string, Live>;
+  onPick?: (i: number) => void;
+}) {
+  const [own, setOwn] = useState(start);
+  const at = onPick ? start : own;
+  const [open, setOpen] = useState(newest);
+  const copy = step.copies[Math.min(at, step.copies.length - 1)];
+  if (!copy) return null;
+  const task = tasks[copy.task];
+  const said = saidBy(copy);
+  return (
+    <div className="rounded-xl border border-line bg-base">
+      <div className={`flex items-center gap-1 px-2 py-1.5 border-line ${open || step.copies.length > 1 ? "border-b" : ""}`}>
+        {step.copies.length > 1 ? (
+          <div role="tablist" className="flex gap-1 min-w-0 overflow-x-auto">
+            {step.copies.map((c, i) => (
+              <button
+                key={i}
+                type="button"
+                role="tab"
+                aria-selected={at === i}
+                onClick={() => {
+                  setOwn(i);
+                  onPick?.(i);
+                  setOpen(true);
+                }}
+                title={c.angle ?? undefined}
+                className={`flex items-center gap-1.5 rounded-md px-2 h-7 text-[12.5px] whitespace-nowrap ${at === i ? "bg-raised text-text" : "text-muted hover:text-text"}`}
+              >
+                <Lamp state={live[c.task]?.state ?? "stopped"} />
+                {letter(i)}
+                <span className="max-w-[130px] truncate">{c.angle?.split(/[:.,]/)[0]}</span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-2 px-1 min-w-0 text-[12.5px] text-muted hover:text-text">
+            <Lamp state={live[copy.task]?.state ?? "stopped"} />
+            <span className="truncate">{copy.state === "running" ? "Working" : open ? "What came out" : firstWords(said) || "No words came back"}</span>
+          </button>
+        )}
+        <span className="flex-1" />
+        {task ? (
+          <Button
+            small
+            tone="quiet"
+            className="shrink-0 whitespace-nowrap"
+            onClick={() => {
+              closeMethods();
+              void selectTask(copy.task);
+            }}
+          >
+            <AgentMark agent={task.agent} size={16} />
+            Open the session
+          </Button>
+        ) : (
+          <span className="text-[12px] text-muted px-2">Session deleted</span>
+        )}
+      </div>
+      {open && (
+        <div className="px-3.5 py-3 text-[13.5px] max-h-[320px] overflow-y-auto">
+          {copy.angle && <p className="text-[12.5px] text-muted mb-2">Angle: {copy.angle}</p>}
+          {said ? <Md text={said} /> : <p className="text-muted">{copy.state === "running" ? "It hasn't finished yet." : "No words came back."}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function StopRun({ run }: { run: Run }) {
+  if (run.state !== "running" && run.state !== "waiting") return null;
+  return (
+    <IconButton label="Stop this run. Its sessions stay." onClick={() => void api.runStop(run.id)}>
+      <CircleStop />
+    </IconButton>
+  );
+}
+

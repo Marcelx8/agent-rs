@@ -29,6 +29,7 @@ import {
 } from "../compose";
 import { CapturePicker, CropDialog, PictureChip } from "./Pictures";
 import { onAttachWindow } from "../commands";
+import { onBox } from "../box";
 
 /** Commands agent-rs handles itself; Claude's own versions only work in its terminal screen. */
 const LOCAL: (SlashCommand & { local: true })[] = [
@@ -189,6 +190,16 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
   };
 
   // "Capture <app>" said aloud lands here.
+  // A viewer or a method put something in the box.
+  useEffect(
+    () =>
+      onBox((id) => {
+        if (id !== shown.current) return;
+        setTextState(getDraft(id));
+        setImagesState(getImages(id));
+      }),
+    [],
+  );
   useEffect(() => onAttachWindow((target, windowId) => target === shown.current && void captureWindow(target, windowId)));
 
   useEffect(() => {

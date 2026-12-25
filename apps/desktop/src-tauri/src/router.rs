@@ -101,6 +101,14 @@ pub enum Intent {
     GoOn {
         goal: String,
     },
+    /// "Show me the methods": one of the app's own pages.
+    OpenPage {
+        page: String,
+    },
+    /// "Approve the stage", or "pick B" when a method waits for a choice.
+    ApproveStage {
+        pick: Option<usize>,
+    },
     /// One key or one switch, done here straight away ("next tab").
     Instant {
         what: crate::instant::Instant,
@@ -494,6 +502,60 @@ fn is_look(said: &str) -> bool {
             .and_then(|r| r.strip_prefix(' '))
             .is_some_and(|rest| LOOK_SCREEN.contains(&rest))
     })
+}
+
+/// The app's own pages, by the names people use for them.
+const PAGES: &[(&str, &[&str])] = &[
+    ("methods", &["methods", "method library", "ways of working"]),
+    ("runs", &["method runs", "runs"]),
+    ("learn", &["learn page", "agent practices"]),
+];
+const PAGE_LEADS: &[&str] = &["show me", "show", "open", "go to"];
+
+fn app_page(said: &str) -> Option<&'static str> {
+    // The longest lead first: "show me the methods" isn't "show" and "me the methods".
+    let rest = PAGE_LEADS
+        .iter()
+        .find_map(|l| said.strip_prefix(l)?.strip_prefix(' '))?;
+    let name = ["the ", "my "]
+        .iter()
+        .find_map(|f| rest.strip_prefix(f))
+        .unwrap_or(rest);
+    PAGES
+        .iter()
+        .find(|(_, names)| names.contains(&name) || names.contains(&rest))
+        .map(|(p, _)| *p)
+}
+
+const APPROVE: &[&str] = &[
+    "approve the stage",
+    "approve this stage",
+    "approve that stage",
+    "approve the plan",
+    "approve the spec",
+    "approve the run",
+    "go to the next stage",
+    "next stage",
+];
+
+/// "Pick B": which copy, counted from 0. Whisper writes the letters as words.
+fn picks(said: &str) -> Option<usize> {
+    let rest = ["pick ", "go with ", "choose ", "i pick ", "i choose "]
+        .iter()
+        .find_map(|l| said.strip_prefix(l))?;
+    let rest = ["take ", "option ", "version ", "design "]
+        .iter()
+        .find_map(|l| rest.strip_prefix(l))
+        .unwrap_or(rest);
+    match rest {
+        "a" | "ay" | "one" | "1" | "the first one" => Some(0),
+        "b" | "be" | "bee" | "two" | "2" | "the second one" => Some(1),
+        "c" | "see" | "sea" | "three" | "3" | "the third one" => Some(2),
+        "d" | "dee" | "four" | "4" => Some(3),
+        "e" => Some(4),
+        "f" => Some(5),
+        _ => None,
+    }
 }
 
 const CANCEL: &[&str] = &[
@@ -990,6 +1052,27 @@ fn grammar(text: &str, live: &Live) -> Option<Routed> {
             },
         );
     }
+    // A session by that name comes before a page.
+    if let Some(page) = app_page(&said) {
+        let name = said.rsplit_once(' ').map_or(said.as_str(), |(_, n)| n);
+        if !best_task(name, live.tasks).is_some_and(|(_, s)| s >= 0.9) {
+            return Some(routed(
+                Intent::OpenPage { page: page.into() },
+                "grammar",
+                0.95,
+            ));
+        }
+    }
+    if is(APPROVE) {
+        return Some(routed(Intent::ApproveStage { pick: None }, "grammar", 0.95));
+    }
+    if let Some(pick) = picks(&said) {
+        return Some(routed(
+            Intent::ApproveStage { pick: Some(pick) },
+            "grammar",
+            0.95,
+        ));
+    }
     // "cancel the API task": only a close name match cancels.
     for lead in ["cancel ", "abort "] {
         if let Some(rest) = said.strip_prefix(lead) {
@@ -1398,6 +1481,52 @@ Use \"none\" when the words are a request for the assistant rather than a comman
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_apps_own_pages_and_a_stage_open_by_voice() {
+        let live = Live {
+            tasks: &[],
+            windows: &[],
+            apps: &[],
+            heard: &BTreeMap::new(),
+            recent: &[],
+            current: None,
+        };
+        let what = |t: &str| grammar(t, &live).map(|r| r.intent);
+        assert_eq!(
+            what("Show me the methods."),
+            Some(Intent::OpenPage {
+                page: "methods".into()
+            })
+        );
+        assert_eq!(
+            what("open method runs"),
+            Some(Intent::OpenPage {
+                page: "runs".into()
+            })
+        );
+        assert_eq!(
+            what("Approve the stage."),
+            Some(Intent::ApproveStage { pick: None })
+        );
+        assert_eq!(
+            what("Pick bee"),
+            Some(Intent::ApproveStage { pick: Some(1) })
+        );
+        assert_eq!(
+            what("go with option A"),
+            Some(Intent::ApproveStage { pick: Some(0) })
+        );
+        // Only the exact words: "pick a colour" is something to say to Claude.
+        assert!(!matches!(
+            what("pick a colour for the header"),
+            Some(Intent::ApproveStage { .. })
+        ));
+        assert!(!matches!(
+            what("approve"),
+            Some(Intent::ApproveStage { .. })
+        ));
+    }
 
     #[test]
     fn remembered_words_replay_only_when_said_exactly() {

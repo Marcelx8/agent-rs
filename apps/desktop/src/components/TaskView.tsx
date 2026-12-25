@@ -23,6 +23,7 @@ import { backendLabel, LEVELS, money, shortPath } from "../format";
 import { AgentMark } from "./AgentMark";
 import { Composer } from "./Composer";
 import { ModelPicker } from "./ModelPicker";
+import { RunStrip } from "./RunViews";
 import { Transcript } from "./Transcript";
 import { Button, IconButton, inputClass, Lamp } from "./ui";
 import { shortcut } from "../platform";
@@ -42,6 +43,7 @@ export function TaskView({ task, themeKey }: { task: Task; themeKey: string }) {
   return (
     <section className="flex-1 min-w-0 flex flex-col">
       <Header task={task} state={state} error={live?.error ?? null} />
+      {task.run && <RunStrip task={task} />}
       {task.mode === "terminal" ? (
         <Suspense fallback={<div className="flex-1" />}>
           <TerminalPane key={task.id} task={task} running={state === "running"} themeKey={themeKey} />
@@ -154,6 +156,11 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
               </span>
             )}
             <span className="shrink-0 @max-[640px]:hidden">{AGENT_INFO[task.agent].label}{task.backend.kind === "wsl" ? ` in ${backendLabel(task)}` : ""}</span>
+            {task.readsOnly && (
+              <span className="shrink-0" title="A checking session: it has no tools that change files.">
+                Reads only
+              </span>
+            )}
             {money(task.totalCostUsd) && <span className="shrink-0">{money(task.totalCostUsd)} so far</span>}
           </p>
         </div>

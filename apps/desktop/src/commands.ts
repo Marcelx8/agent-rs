@@ -12,6 +12,8 @@ import { useSyncExternalStore } from "react";
 import { api, type AppOption, type Intent, type PlanStep, type Task } from "./api";
 import { progress, type Part } from "./checklist";
 import { afterWords } from "./correction";
+import { letter, spokenApproval, stageNow, waitingRuns } from "./methods";
+import { openPage, PAGE_NAMES } from "./pages";
 import { getState, openScreen, selectTask } from "./state";
 import { parseReply } from "./session";
 import * as voice from "./voice";
@@ -511,6 +513,17 @@ async function act(intent: Intent, heard: string, current: string | null, tier: 
     }
     case "plan":
       return runPlan(intent.text, opts);
+    case "openPage":
+      openPage(intent.page);
+      return settle({ phase: "done", text: `Opened ${PAGE_NAMES[intent.page]}.` }, 1800);
+    case "approveStage": {
+      const st = getState();
+      const what = spokenApproval(waitingRuns(st.runs), intent.pick, (current && st.tasks[current]?.run) || null);
+      if ("say" in what) return settle({ phase: "done", text: what.say }, 5000);
+      const stage = stageNow(what.run).name;
+      await api.runApprove(what.run.id, what.pick ?? undefined);
+      return settle({ phase: "done", text: what.pick === null ? `Approved ${stage}.` : `Going on with ${letter(what.pick)}.` });
+    }
     case "goOn":
       // The list that stopped part way: their yes to it still stands.
       return runPlan(intent.goal, opts, true);

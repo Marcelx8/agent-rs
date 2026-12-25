@@ -104,6 +104,10 @@ pub fn ensure_session(
         l.error = None;
         l.auth_error = false;
     });
+    // Starting a process needs the runtime, and a plain command calls this from
+    // the window's own thread, which isn't in it.
+    let runtime = tauri::async_runtime::handle();
+    let _inside = runtime.inner().enter();
     let (session, events) = ChatSession::spawn(&launch).map_err(|e| {
         // Never left on "starting": the next message can try again, and the
         // session says why this one didn't open.

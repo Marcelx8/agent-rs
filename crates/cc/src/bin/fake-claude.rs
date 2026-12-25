@@ -274,6 +274,23 @@ fn main() {
                     );
                     continue;
                 }
+                if text.contains("\nHow this works:\n- Do this stage only") {
+                    let reply = stage(&text, &cwd);
+                    // Long enough to see it working.
+                    std::thread::sleep(std::time::Duration::from_millis(
+                        std::env::var("FAKE_STAGE_MS")
+                            .ok()
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(1500),
+                    ));
+                    out(
+                        json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":reply}]},"session_id":session_id,"parent_tool_use_id":null}),
+                    );
+                    out(
+                        json!({"type":"result","subtype":"success","is_error":false,"result":reply,"session_id":session_id,"total_cost_usd":0.004,"duration_ms":1500,"num_turns":2}),
+                    );
+                    continue;
+                }
                 let plain = text.trim().trim_end_matches(['.', '!']).to_lowercase();
                 let quick = if let Some(r) = text.strip_prefix("[reaction] ") {
                     Some(match r.chars().next() {
@@ -365,6 +382,76 @@ fn main() {
             _ => {}
         }
     }
+}
+
+/// Play one stage of a method. A check sends the first round back and passes
+/// the second; an idea with "ask me" in it stops with a question once.
+fn stage(brief: &str, cwd: &str) -> String {
+    let once = |name: &str| {
+        let f = std::path::Path::new(cwd).join(format!(".fake-{name}"));
+        !f.exists() && std::fs::write(f, "").is_ok()
+    };
+    if brief.contains("sent it back") {
+        return "1. Added a 2 px focus ring to every button.\n2. The title wraps under 420 px now."
+            .into();
+    }
+    if brief.contains("VERDICT:") {
+        if once("checked") {
+            return "I went through it point by point.\n\n1. The button has no focus ring, so you can't see where the keyboard is.\n2. On a 380 px screen the title runs into the menu.\n\nVERDICT: fix".into();
+        }
+        return "Both points are fixed, and nothing else broke. I opened it at 380, 768 and 1280 px and used it with the keyboard alone.\n\nVERDICT: pass".into();
+    }
+    if brief.contains("ask me") && once("asked") {
+        return "I read the folder. There are two price lists and they don't agree.\n\nNEEDS: Which price list is right, prices.csv or the one on the page?".into();
+    }
+    if let Some(l) = ["a", "b", "c", "d"]
+        .iter()
+        .find(|l| brief.contains(&format!("takes/{l}/")))
+    {
+        let (name, bg, ink, line) = match *l {
+            "a" => (
+                "Quiet",
+                "#f4f6f3",
+                "#22302a",
+                "One photo, one sentence, one button.",
+            ),
+            "b" => (
+                "Loud",
+                "#e4572e",
+                "#fff7f0",
+                "Big type, one colour, no photo.",
+            ),
+            _ => (
+                "Detailed",
+                "#101a2c",
+                "#dfe8f7",
+                "Every number up front, for people who compare.",
+            ),
+        };
+        let dir = std::path::Path::new(cwd).join("takes").join(l);
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(
+            dir.join("index.html"),
+            format!("<!doctype html><title>{name}</title><body style='margin:0;min-height:100vh;display:grid;place-content:center;gap:12px;padding:40px;background:{bg};color:{ink};font:18px system-ui'><h1 style='font-size:56px;margin:0'>{name}</h1><p>{line}</p></body>"),
+        );
+        return format!(
+            "**{name}.** {line}\n\nThe page is in `takes/{l}/index.html`. It works from 380 px up."
+        );
+    }
+    let name = brief
+        .lines()
+        .find_map(|l| l.split_once("This is stage ").map(|(_, r)| r))
+        .or_else(|| {
+            brief
+                .lines()
+                .find_map(|l| l.strip_prefix("The user is happy for this to go on. Next stage "))
+        })
+        .and_then(|r| {
+            r.split_once(['.', ':', ','])
+                .map(|(_, n)| n.trim_matches([' ', '.']))
+        })
+        .unwrap_or("This stage");
+    format!("**{name}** is done.\n\n- It covers the goal in one sentence and four things it must do.\n- The riskiest part is the phone layout, so that comes first.\n- One open question: should prices show with or without VAT? I'd show them with.\n\nThe write-up is in `docs/specs/idea.md`.")
 }
 
 /// Play back what Claude Code emits for one feature. Returns the closing reply.

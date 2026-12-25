@@ -1083,13 +1083,15 @@ fn begin(app: &AppHandle, core: &Arc<Core>, id: &str, b: Begin) -> Result<(), St
             }
             let n = stage.angles.len().max(1);
             for i in 0..n {
-                let mut name = format!("{}: {}", run.name.trim_end_matches('…'), stage.name);
+                // The stage first: the list shows only the start of a name.
+                let mut name = stage.name.clone();
                 if n > 1 {
                     name += &format!(" {}", letter(i).to_ascii_uppercase());
                 }
                 if b.round > 1 {
-                    name += &format!(", round {}", b.round);
+                    name += &format!(" {}", b.round);
                 }
+                name += &format!(": {}", run.name);
                 let task = core
                     .store
                     .lock()
@@ -1403,7 +1405,7 @@ pub fn method_export(method: Method, folder: Option<PathBuf>) -> Result<String, 
 }
 
 #[tauri::command]
-pub fn run_start(
+pub async fn run_start(
     app: AppHandle,
     core: CoreState<'_>,
     method: Method,
@@ -1423,7 +1425,7 @@ pub fn run_start(
 }
 
 #[tauri::command]
-pub fn run_approve(
+pub async fn run_approve(
     app: AppHandle,
     core: CoreState<'_>,
     id: String,
@@ -1442,7 +1444,7 @@ pub fn run_approve(
 }
 
 #[tauri::command]
-pub fn run_change(
+pub async fn run_change(
     app: AppHandle,
     core: CoreState<'_>,
     id: String,
@@ -1456,7 +1458,7 @@ pub fn run_change(
 
 /// Pick up the sessions that failed or were cut off.
 #[tauri::command]
-pub fn run_retry(app: AppHandle, core: CoreState<'_>, id: String) -> Result<(), String> {
+pub async fn run_retry(app: AppHandle, core: CoreState<'_>, id: String) -> Result<(), String> {
     let run = get(&core, &id)?;
     let Some(step) = run.now().cloned() else {
         return Err("This run has no steps yet.".into());
@@ -1502,7 +1504,7 @@ pub fn run_retry(app: AppHandle, core: CoreState<'_>, id: String) -> Result<(), 
 }
 
 #[tauri::command]
-pub fn run_stop(app: AppHandle, core: CoreState<'_>, id: String) -> Result<(), String> {
+pub async fn run_stop(app: AppHandle, core: CoreState<'_>, id: String) -> Result<(), String> {
     let working = with_run(&app, &core, &id, |r| {
         r.state = RunState::Stopped;
         r.why = None;
@@ -1524,7 +1526,7 @@ pub fn run_stop(app: AppHandle, core: CoreState<'_>, id: String) -> Result<(), S
 
 /// Forget a run. Its sessions and files stay.
 #[tauri::command]
-pub fn run_delete(app: AppHandle, core: CoreState<'_>, id: String) -> Result<(), String> {
+pub async fn run_delete(app: AppHandle, core: CoreState<'_>, id: String) -> Result<(), String> {
     let r = get(&core, &id)?;
     if r.state == RunState::Running {
         return Err("Stop the run first.".into());

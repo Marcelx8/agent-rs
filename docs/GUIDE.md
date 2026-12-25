@@ -40,6 +40,33 @@ Updates also only go to the main session for turns it asked for. If you talk to 
 
 When the main session's context passes 70%, the details panel offers **Start fresh** next to **Compact now**. It sets the long conversation aside (it stays in the log above) and starts a new one that reads `NOTES.md` and the session list, then tells you it's caught up. It keeps the main session quick without a compaction.
 
+## Methods
+
+A method is a way of working, written down: stages, who does each one, and what has to be true before it goes on. You give it an idea, and it runs through real Claude sessions. Open it with the **Methods** button at the bottom of the list, from the box (`Ctrl+K`, then a method's name), or by saying "show me the methods".
+
+**Use one.** Pick a method, say what you want to make or find out, choose the folder and press **Start**. There are 14 to begin with, for building, design, 3D, video, audio, marketing, data and research. The bars next to each name show its shape:
+
+- One bar is one stage. Three thin bars are three sessions working at once.
+- A hand is a stop for your yes.
+- A green loop is a check by a new session that didn't do the work. If it isn't right, the work goes back, up to the number of rounds the method allows.
+
+A run that waits for you shows under **Needs you** and above the message box of its sessions. **Approve** goes on, **Ask for changes** sends your note back, and with several versions you pick one first. You can also say "approve the stage" or "pick B". Every session a run starts is a normal session: open it, read it, talk to it.
+
+**Understand them.** **Learn** has ten short pages on what makes work with agents go well: a finish line, a clean context, a good brief, fresh eyes, going wide, loops, and staying in charge. Each says how to do it in agent-rs and which methods use it.
+
+**Make your own.** **New method** starts an empty one, and the copy button on any method makes your version of it. For each stage you write the brief and choose:
+
+- **New session or the same one.** A new one sees only what you hand on, and the same one keeps its memory.
+- **Several at once.** Write one angle for each, and each works on its own.
+- **What it takes to go on.** Nothing, your yes, or a check that can send it back.
+- **Reads only.** The session gets no tools that change files.
+
+Or press **Write mine with the main session** and describe how you like to work. Methods are kept for everywhere, or in one project (in its `.agentrs/methods` folder, so they travel with the code). **Save as a Claude skill** writes it to `.claude/skills`, so Claude Code uses it outside agent-rs too.
+
+The main session knows them as well. Ask it to "run the three takes method on the pricing page" and it starts the run, tells you when it needs you, and passes your answer on.
+
+Methods run on Claude sessions, so they need Local-only mode off. If agent-rs closes in the middle of a stage, the run waits, and **Try again** starts that stage once more.
+
 ## Sessions
 
 A session is like a terminal tab: one agent, one folder, one conversation.

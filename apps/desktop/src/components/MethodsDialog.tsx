@@ -1,0 +1,560 @@
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { open as pickPath } from "@tauri-apps/plugin-dialog";
+import { ArrowLeft, Copy, FileDown, FolderOpen, GraduationCap, Library, MessageSquareText, Pencil, Play, Plus, Route, Trash2 } from "lucide-react";
+import { api, type Method, type Run } from "../api";
+import { addToBox } from "../box";
+import { folderName, shortPath } from "../format";
+import { choices, GOOD_FOR, goodForLabel, lastStep, runLine, shortIdea, waitingRuns, emptyMethod } from "../methods";
+import { PRACTICES } from "../practices";
+import { closeMethods, getState, openMethods, selectTask, useApp, type MethodsAt } from "../state";
+import { MethodEditor } from "./MethodEditor";
+import { Md } from "./Rich";
+import { RunAnswer, RunSteps, StopRun } from "./RunViews";
+import { StageBars, StageMap } from "./StageLine";
+import { Button, Dialog, IconButton, inputClass } from "./ui";
+
+const SOURCE = { builtin: "Comes with agent-rs", mine: "Yours", project: "From this project" } as const;
+
+/** The folder a new run most likely belongs in: the open session's, else the last one used. */
+function likelyFolder(): string {
+  const s = getState();
+  const open = s.selected ? s.tasks[s.selected] : undefined;
+  if (open && open.role !== "main") return open.cwd;
+  const recent = Object.values(s.tasks)
+    .filter((t) => t.role !== "main")
+    .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+  return recent?.cwd ?? "";
+}
+
+/** Methods: ways of working, the runs that use them and the ideas behind them. */
+export function MethodsDialog({ at }: { at: MethodsAt }) {
+  const [folder, setFolder] = useState(likelyFolder);
+  const [methods, setMethods] = useState<Method[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ method: Method; was: string | null } | null>(null);
+  const runs = useApp((s) => s.runs);
+  const waiting = waitingRuns(runs).length;
+
+  const load = () =>
+    api
+      .methodsList(folder)
+      .then(setMethods)
+      .catch((e) => setError(String(e)));
+  useEffect(() => void load(), [folder]);
+  // The main session can save one while this is open.
+  useEffect(() => {
+    const f = () => void load();
+    window.addEventListener("focus", f);
+    return () => window.removeEventListener("focus", f);
+  }, [folder]);
+
+  const go = (to: MethodsAt) => {
+    setEditing(null);
+    openMethods(to);
+  };
+
+  const tab = (page: MethodsAt["page"], icon: ReactNode, label: string, badge?: ReactNode) => (
+    <button
+      type="button"
+      aria-current={at.page === page ? "page" : undefined}
+      onClick={() => go({ page })}
+      className="flex items-center gap-2 rounded-lg px-2.5 h-8 text-[13px] text-muted hover:text-text hover:bg-raised aria-[current=page]:bg-raised aria-[current=page]:text-text aria-[current=page]:font-medium [&_svg]:size-4"
+    >
+      {icon}
+      <span className="flex-1 text-left">{label}</span>
+      {badge}
+    </button>
+  );
+
+  const method = at.page === "library" && at.id ? methods?.find((m) => m.id === at.id) : undefined;
+  const run = at.page === "runs" && at.id ? runs[at.id] : undefined;
+
+  return (
+    <Dialog title="Methods" icon={<Route />} onClose={closeMethods} panes>
+      <div className="h-full grid grid-cols-[176px_minmax(0,1fr)]">
+        <nav aria-label="Methods" className="flex flex-col gap-0.5 border-r border-line p-3">
+          {tab("library", <Library />, "Library")}
+          {tab(
+            "runs",
+            <Play />,
+            "Runs",
+            waiting > 0 && (
+              <span className="rounded-full bg-wait px-1.5 text-[11px] font-semibold text-[#1a1f2b]" title={`${waiting} waiting for you`}>
+                {waiting}
+              </span>
+            ),
+          )}
+          {tab("learn", <GraduationCap />, "Learn")}
+          <span className="flex-1" />
+          <Button
+            small
+            tone="quiet"
+            onClick={() => {
+              setEditing({ method: emptyMethod(), was: null });
+              openMethods({ page: "library" });
+            }}
+          >
+            <Plus />
+            New method
+          </Button>
+        </nav>
+        <div className="min-h-0 min-w-0">
+          {error && <p className="px-5 pt-3 text-[13px] text-err">{error}</p>}
+          {editing ? (
+            <MethodEditor
+              key={editing.was ?? "new"}
+              start={editing.method}
+              was={editing.was}
+              folder={folder}
+              onClose={() => setEditing(null)}
+              onSaved={(m) => {
+                setEditing(null);
+                void load();
+                openMethods({ page: "library", id: m.id });
+              }}
+            />
+          ) : at.page === "learn" ? (
+            <Learn methods={methods ?? []} at={at.id} />
+          ) : at.page === "runs" ? (
+            run ? (
+              <RunPage key={run.id} run={run} />
+            ) : (
+              <Runs runs={runs} />
+            )
+          ) : method ? (
+            <MethodPage
+              key={method.id}
+              method={method}
+              folder={folder}
+              onFolder={setFolder}
+              onEdit={(m, was) => setEditing({ method: m, was })}
+              onDeleted={() => {
+                void load();
+                openMethods({ page: "library" });
+              }}
+            />
+          ) : (
+            <LibraryPage methods={methods} />
+          )}
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+const Page = ({ children }: { children: ReactNode }) => <div className="h-full overflow-y-auto px-6 py-5">{children}</div>;
+
+function LibraryPage({ methods }: { methods: Method[] | null }) {
+  const [what, setWhat] = useState<string | null>(null);
+  const list = useMemo(() => {
+    const own = (m: Method) => (m.source === "builtin" ? 1 : 0);
+    return (methods ?? []).filter((m) => !what || m.goodFor.includes(what)).sort((a, b) => own(a) - own(b));
+  }, [methods, what]);
+  const used = GOOD_FOR.filter((g) => methods?.some((m) => m.goodFor.includes(g.value)));
+  return (
+    <Page>
+      <h3 className="text-[17px] font-semibold">Pick a way of working</h3>
+      <p className="text-muted text-[13.5px] mt-1 max-w-[64ch]">
+        Give an idea to a method and it runs through real sessions, stage by stage. It stops where your judgement counts and has
+        its work checked by sessions that didn't make it.
+      </p>
+      <div role="group" aria-label="What it's for" className="flex flex-wrap gap-1.5 my-4">
+        {[{ value: null, label: "Everything" }, ...used].map((g) => (
+          <button
+            key={g.label}
+            type="button"
+            aria-pressed={what === g.value}
+            onClick={() => setWhat(g.value)}
+            className="rounded-md border border-line px-2.5 h-7 text-[12.5px] text-muted hover:text-text aria-pressed:border-accent aria-pressed:bg-accent/15 aria-pressed:text-text"
+          >
+            {g.label}
+          </button>
+        ))}
+      </div>
+      <ul className="border-t border-line">
+        {list.map((m) => (
+          <li key={`${m.source}-${m.id}`} className="border-b border-line">
+            <button
+              type="button"
+              onClick={() => openMethods({ page: "library", id: m.id })}
+              className="w-full text-left grid grid-cols-[minmax(0,1fr)_170px] gap-5 items-center px-2 -mx-2 py-3 rounded-lg hover:bg-raised/70"
+              style={{ width: "calc(100% + 16px)" }}
+            >
+              <span className="min-w-0">
+                <span className="flex items-baseline gap-2">
+                  <span className="font-medium">{m.name}</span>
+                  {m.source !== "builtin" && <span className="text-[12px] text-accent">{SOURCE[m.source]}</span>}
+                </span>
+                <span className="block text-[13px] text-muted leading-snug mt-0.5">{m.line}</span>
+              </span>
+              <StageBars stages={m.stages} />
+            </button>
+          </li>
+        ))}
+      </ul>
+      {methods && list.length === 0 && <p className="text-muted text-[13px] py-4">None for that yet. Make one with New method.</p>}
+      <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-muted mt-4">
+        <span className="inline-flex items-center gap-1.5">
+          <StageBarsKey gate="you" /> waits for your yes
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <StageBarsKey gate="check" /> checked, and sent back if it isn't right
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <StageBarsKey gate="none" several /> several sessions at once
+        </span>
+      </p>
+    </Page>
+  );
+}
+
+function StageBarsKey({ gate, several }: { gate: "none" | "you" | "check"; several?: boolean }) {
+  return (
+    <span className="w-9 inline-block" aria-hidden>
+      <StageBars stages={[{ id: "k", name: "", why: "", brief: "", session: "fresh", angles: several ? ["", "", ""] : [], gate, backTo: null, rounds: 1, readsOnly: false, newEachRound: false, model: null }]} />
+    </span>
+  );
+}
+
+const Back = ({ to, label }: { to: MethodsAt; label: string }) => (
+  <button type="button" onClick={() => openMethods(to)} className="flex items-center gap-1 text-[12.5px] text-muted hover:text-text mb-2 -ml-0.5">
+    <ArrowLeft className="size-3.5" />
+    {label}
+  </button>
+);
+
+function MethodPage({
+  method,
+  folder,
+  onFolder,
+  onEdit,
+  onDeleted,
+}: {
+  method: Method;
+  folder: string;
+  onFolder: (f: string) => void;
+  onEdit: (m: Method, was: string | null) => void;
+  onDeleted: () => void;
+}) {
+  const [idea, setIdea] = useState("");
+  const [open, setOpen] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [said, setSaid] = useState<string | null>(null);
+  const own = method.source !== "builtin";
+
+  const start = async () => {
+    if (!idea.trim() || !folder.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const run = await api.runStart(method.id, idea.trim(), folder.trim());
+      openMethods({ page: "runs", id: run.id });
+    } catch (e) {
+      setError(String(e));
+      setBusy(false);
+    }
+  };
+  const pick = async () => {
+    const dir = await pickPath({ directory: true, multiple: false, title: "Choose the folder to work in" });
+    if (typeof dir === "string") onFolder(dir);
+  };
+  const act = async (f: () => Promise<string | void>) => {
+    setError(null);
+    setSaid(null);
+    try {
+      setSaid((await f()) ?? null);
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  return (
+    <div className="h-full flex flex-col">
+      <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
+        <Back to={{ page: "library" }} label="All methods" />
+        <div className="flex items-start gap-3">
+          <div className="flex-1 min-w-0">
+            <h3 className="text-[19px] font-semibold leading-tight">{method.name}</h3>
+            <p className="text-[14px] mt-1">{method.line}</p>
+          </div>
+          <div className="flex gap-0.5 shrink-0">
+            {own && (
+              <IconButton label="Change it" onClick={() => onEdit(method, method.id)}>
+                <Pencil />
+              </IconButton>
+            )}
+            <IconButton
+              label={own ? "Make a copy to change" : "Make your own version of it"}
+              onClick={() => onEdit({ ...method, id: "", name: `My ${method.name.charAt(0).toLowerCase()}${method.name.slice(1)}`, source: "mine" }, null)}
+            >
+              <Copy />
+            </IconButton>
+            <IconButton label="Save it as a Claude skill, to use in any Claude Code session" onClick={() => void act(async () => `Saved as a skill: ${await api.methodExport(method)}. In a terminal, type /${method.id} and your idea.`)}>
+              <FileDown />
+            </IconButton>
+            {own && (
+              <IconButton
+                label="Delete it"
+                onClick={() => {
+                  if (window.confirm(`Delete the method "${method.name}"? Runs that already use it keep their copy.`))
+                    void act(async () => {
+                      await api.methodDelete(method.id, method.source, folder);
+                      onDeleted();
+                    });
+                }}
+              >
+                <Trash2 />
+              </IconButton>
+            )}
+          </div>
+        </div>
+        {said && <p className="mt-2 text-[12.5px] text-run [overflow-wrap:anywhere]">{said}</p>}
+
+        <div className="my-5">
+          <StageMap stages={method.stages} at={open ?? undefined} onPick={(i) => setOpen(open === i ? null : i)} />
+        </div>
+
+        {open !== null && method.stages[open] && (
+          <div className="rounded-xl border border-line bg-base px-4 py-3 mt-6 mb-5 text-[13.5px]">
+            <p className="font-medium">{method.stages[open].name}</p>
+            {method.stages[open].why && <p className="text-muted mt-0.5">{method.stages[open].why}</p>}
+            <p className="text-[12px] text-muted mt-3 mb-1">What the session is told</p>
+            <p className="whitespace-pre-wrap leading-relaxed">{method.stages[open].brief}</p>
+            {method.stages[open].angles.length > 0 && (
+              <>
+                <p className="text-[12px] text-muted mt-3 mb-1">One session each</p>
+                <ul className="list-disc pl-5 space-y-0.5">
+                  {method.stages[open].angles.map((a) => (
+                    <li key={a}>{a}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {method.stages[open].readsOnly && <p className="text-muted mt-3">It can read and run things here, but it gets no tools for editing files.</p>}
+          </div>
+        )}
+
+        <div className="grid gap-4 text-[13.5px] mt-6 max-w-[66ch] leading-relaxed">
+          {method.about && <p>{method.about}</p>}
+          {method.when && (
+            <p>
+              <span className="font-medium">Use it for </span>
+              {method.when.charAt(0).toLowerCase() + method.when.slice(1)}
+            </p>
+          )}
+          {method.avoid && (
+            <p>
+              <span className="font-medium">Skip it for </span>
+              {method.avoid.charAt(0).toLowerCase() + method.avoid.slice(1)}
+            </p>
+          )}
+          <p className="text-muted text-[12.5px]">
+            {method.goodFor.map(goodForLabel).join(", ")}
+            {method.from ? `${method.goodFor.length ? ". " : ""}Based on: ${method.from}` : ""}
+          </p>
+        </div>
+      </div>
+
+      <form
+        className="border-t border-line px-6 py-3.5 space-y-2 bg-panel rounded-br-xl"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void start();
+        }}
+      >
+        <textarea
+          autoFocus
+          rows={2}
+          value={idea}
+          onChange={(e) => setIdea(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void start();
+          }}
+          aria-label="What you want to make"
+          placeholder="What do you want to make or find out?"
+          className={`${inputClass} !h-auto py-2 resize-none leading-snug`}
+        />
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={pick} className="flex items-center gap-1.5 min-w-0 text-[12.5px] text-muted hover:text-text" title={folder || "Choose the folder to work in"}>
+            <FolderOpen className="size-4 shrink-0" />
+            <span className="truncate">{folder ? shortPath(folder) : "Choose a folder"}</span>
+          </button>
+          <span className="flex-1" />
+          {error && <span className="text-[12.5px] text-err min-w-0">{error}</span>}
+          <Button type="submit" tone="primary" disabled={!idea.trim() || !folder || busy}>
+            <Play />
+            Start
+          </Button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function Runs({ runs }: { runs: Record<string, Run> }) {
+  const order = { waiting: 0, running: 1, done: 2, stopped: 3 };
+  const list = Object.values(runs).sort((a, b) => order[a.state] - order[b.state] || b.updated - a.updated);
+  if (!list.length)
+    return (
+      <Page>
+        <h3 className="text-[17px] font-semibold">Nothing running yet</h3>
+        <p className="text-muted text-[13.5px] mt-1 mb-4 max-w-[60ch]">Open a method, say what you want to make, and it starts here. You can also ask the main session: "run three takes on the pricing page".</p>
+        <Button onClick={() => openMethods({ page: "library" })}>
+          <Library />
+          Open the library
+        </Button>
+      </Page>
+    );
+  return (
+    <Page>
+      <ul className="border-t border-line -mt-1">
+        {list.map((r) => (
+          <li key={r.id} className="border-b border-line">
+            <button
+              type="button"
+              onClick={() => openMethods({ page: "runs", id: r.id })}
+              className="text-left grid grid-cols-[minmax(0,1fr)_170px] gap-5 items-center px-2 -mx-2 py-3 rounded-lg hover:bg-raised/70"
+              style={{ width: "calc(100% + 16px)" }}
+            >
+              <span className="min-w-0">
+                <span className="block font-medium truncate">{r.name}</span>
+                <span className={`block text-[13px] truncate ${r.state === "waiting" ? "text-wait" : "text-muted"}`}>
+                  {runLine(r)}
+                  <span className="text-muted">
+                    {" "}
+                    in {folderName(r.folder)}, {r.method.name}
+                  </span>
+                </span>
+              </span>
+              <StageBars stages={r.method.stages} run={r} />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Page>
+  );
+}
+
+function RunPage({ run }: { run: Run }) {
+  const [pick, setPick] = useState<number | null>(null);
+  const step = lastStep(run);
+  // A name cut from a short idea reads better whole.
+  const title = run.name.endsWith("…") && run.idea.length <= 90 && !run.idea.includes("\n") ? run.idea : run.name;
+  // A new stage starts with nothing picked.
+  const key = `${run.steps.length}`;
+  useEffect(() => setPick(null), [key]);
+  const can = choices(run);
+  const over = run.state === "done" || run.state === "stopped";
+  return (
+    <div className="h-full flex flex-col">
+      <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
+        <Back to={{ page: "runs" }} label="All runs" />
+        <div className="flex items-start gap-3">
+          <div className="flex-1 min-w-0">
+            <h3 className="text-[17px] font-semibold leading-tight">{title}</h3>
+            <p className="text-[13px] text-muted mt-1">
+              {run.method.name} in <span title={run.folder}>{shortPath(run.folder)}</span>
+            </p>
+          </div>
+          <StopRun run={run} />
+          {over && (
+            <IconButton
+              label="Remove this run from the list. Its sessions and files stay."
+              onClick={() => {
+                void api.runDelete(run.id);
+                openMethods({ page: "runs" });
+              }}
+            >
+              <Trash2 />
+            </IconButton>
+          )}
+        </div>
+        {run.idea !== title && (
+          <p className="text-[13.5px] mt-3 whitespace-pre-wrap max-w-[70ch] border-l-2 border-line pl-3">{run.idea.length > 400 ? shortIdea(run.idea, 400) : run.idea}</p>
+        )}
+        <div className="mt-5 mb-9">
+          <StageMap stages={run.method.stages} run={run} />
+        </div>
+        <RunSteps run={run} pick={pick} onPick={setPick} />
+      </div>
+      {run.state === "waiting" ? (
+        <div className="border-t border-line px-6 py-3.5 bg-[var(--c-wait-wash)] rounded-br-xl">
+          <p className="font-medium text-[13.5px] mb-2">{runLine(run)}</p>
+          <RunAnswer key={key} run={run} pick={can.picks.length > 1 ? pick : 0} onPick={can.picks.length > 1 ? setPick : undefined} />
+        </div>
+      ) : (
+        <p className="border-t border-line px-6 py-3 text-[13px] text-muted">
+          {runLine(run)}
+          {run.state === "running" && step ? ". You can close this; it keeps going and shows under Needs you when it's your turn." : ""}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Learn({ methods, at }: { methods: Method[]; at?: string }) {
+  const i = Math.max(
+    0,
+    PRACTICES.findIndex((p) => p.id === at),
+  );
+  const p = PRACTICES[i];
+  const show = p.methods.map((id) => methods.find((m) => m.id === id)).filter((m): m is Method => !!m);
+  const askMain = async () => {
+    const t = await api.openMainSession();
+    closeMethods();
+    await selectTask(t.id);
+    addToBox(t.id, "Help me write down how I work as a method. Ask me one question at a time about what I make, where I want to be asked and how I know it's good. Then save it. ");
+  };
+  return (
+    <div className="h-full grid grid-cols-[210px_minmax(0,1fr)]">
+      <nav aria-label="Ideas" className="border-r border-line overflow-y-auto p-3 flex flex-col gap-0.5">
+        {PRACTICES.map((x, n) => (
+          <button
+            key={x.id}
+            type="button"
+            aria-current={n === i ? "page" : undefined}
+            onClick={() => openMethods({ page: "learn", id: x.id })}
+            className="text-left rounded-md px-2.5 py-1.5 text-[13px] leading-snug text-muted hover:text-text hover:bg-raised aria-[current=page]:bg-raised aria-[current=page]:text-text aria-[current=page]:font-medium"
+          >
+            {x.name}
+          </button>
+        ))}
+      </nav>
+      <Page>
+        <h3 className="text-[19px] font-semibold leading-tight">{p.name}</h3>
+        <p className="text-[14.5px] mt-1.5 mb-4 max-w-[56ch] leading-snug">{p.line}</p>
+        <div className="max-w-[66ch] text-[13.5px]">
+          <Md text={p.body} />
+        </div>
+        <div className="mt-5 max-w-[66ch] text-[13.5px]">
+          <h4 className="font-medium mb-1">In agent-rs</h4>
+          <p className="leading-relaxed">{p.here}</p>
+        </div>
+        {show.length > 0 && (
+          <div className="mt-5">
+            <h4 className="font-medium text-[13.5px] mb-1">Methods that do this</h4>
+            <ul className="border-t border-line">
+              {show.map((m) => (
+                <li key={m.id} className="border-b border-line">
+                  <button type="button" onClick={() => openMethods({ page: "library", id: m.id })} className="w-full text-left grid grid-cols-[minmax(0,1fr)_140px] gap-4 items-center py-2 text-[13px] hover:text-accent">
+                    <span className="min-w-0">{m.name}</span>
+                    <StageBars stages={m.stages} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {p.id === "keep" && (
+          <div className="mt-5">
+            <Button onClick={() => void askMain()}>
+              <MessageSquareText />
+              Write mine with the main session
+            </Button>
+          </div>
+        )}
+      </Page>
+    </div>
+  );
+}

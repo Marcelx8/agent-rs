@@ -38,6 +38,79 @@ export interface Task {
   color?: number | null;
   /** Unsent text in the message box. */
   draft?: string;
+  /** The method run it does a stage of. */
+  run?: string | null;
+  /** It has no tools for changing files. */
+  readsOnly?: boolean;
+}
+
+export type StageGate = "none" | "you" | "check";
+
+/** One step of a method: what a session is told, and what has to happen before the next. */
+export interface Stage {
+  id: string;
+  name: string;
+  why: string;
+  brief: string;
+  session: "fresh" | "previous";
+  /** One session for each. Empty means one session. */
+  angles: string[];
+  gate: StageGate;
+  backTo: string | null;
+  rounds: number;
+  readsOnly: boolean;
+  newEachRound: boolean;
+  model: string | null;
+}
+
+export type MethodSource = "builtin" | "mine" | "project";
+
+/** A way of working, written down so sessions can be run through it. */
+export interface Method {
+  id: string;
+  name: string;
+  line: string;
+  about: string;
+  when: string;
+  avoid: string;
+  from: string;
+  goodFor: string[];
+  stages: Stage[];
+  source: MethodSource;
+}
+
+export interface RunCopy {
+  task: string;
+  state: "running" | "done" | "needs" | "failed";
+  angle: string | null;
+  output: string;
+}
+
+export interface RunStep {
+  /** Index into the method's stages. */
+  stage: number;
+  round: number;
+  copies: RunCopy[];
+  passed: boolean | null;
+  picked: number | null;
+  note: string | null;
+  at: number;
+}
+
+/** A method at work on one idea. */
+export interface Run {
+  id: string;
+  name: string;
+  idea: string;
+  folder: string;
+  method: Method;
+  state: "running" | "waiting" | "done" | "stopped";
+  why: "gate" | "needs" | "failed" | "rounds" | "unclear" | "closed" | null;
+  steps: RunStep[];
+  fixing: number | null;
+  main: string | null;
+  created: number;
+  updated: number;
 }
 
 export interface Ask {
@@ -281,6 +354,9 @@ export type PastedImage = { mediaType: string; data: string; thumb: string };
 /** One of the apps "Weather or WhatsApp?" offers. */
 export type AppOption = { name: string; appId: string | null; windowId: number | null };
 
+/** The app's own pages that a spoken command can open. */
+export type AppPage = "methods" | "runs" | "learn";
+
 export type Intent =
   | { kind: "stopVoice" }
   | { kind: "pauseVoice" }
@@ -298,6 +374,8 @@ export type Intent =
   | { kind: "replay"; said: string }
   | { kind: "plan"; text: string }
   | { kind: "goOn"; goal: string }
+  | { kind: "openPage"; page: AppPage }
+  | { kind: "approveStage"; pick: number | null }
   | { kind: "quick"; text: string }
   | { kind: "prompt"; text: string }
   | { kind: "unclear"; reason: string };
@@ -528,6 +606,19 @@ export const api = {
   /** The companion's quick questions: its own empty folder, no tools, on `model`. */
   openQuickSession: (model: string) => invoke<Task>("open_quick_session", { model }),
   setColor: (taskId: string, color: number) => invoke<void>("set_task_color", { taskId, color }),
+  methodsList: (folder?: string | null) => invoke<Method[]>("methods_list", { folder: folder || null }),
+  /** `was` is the id it had before, when it's being changed. */
+  methodSave: (method: Method, folder?: string | null, was?: string | null) => invoke<Method>("method_save", { method, folder: folder || null, was: was ?? null }),
+  methodDelete: (id: string, source: MethodSource, folder?: string | null) => invoke<void>("method_delete", { id, source, folder: folder || null }),
+  /** Writes it as a Claude skill and returns where. */
+  methodExport: (method: Method, folder?: string | null) => invoke<string>("method_export", { method, folder: folder || null }),
+  runsList: () => invoke<Run[]>("runs_list"),
+  runStart: (method: string, idea: string, folder: string, name?: string) => invoke<Run>("run_start", { method, idea, folder, name: name || null }),
+  runApprove: (id: string, pick?: number | null, note?: string) => invoke<void>("run_approve", { id, pick: pick ?? null, note: note || null }),
+  runChange: (id: string, pick?: number | null, note?: string) => invoke<void>("run_change", { id, pick: pick ?? null, note: note || null }),
+  runRetry: (id: string) => invoke<void>("run_retry", { id }),
+  runStop: (id: string) => invoke<void>("run_stop", { id }),
+  runDelete: (id: string) => invoke<void>("run_delete", { id }),
   setDraft: (taskId: string, text: string) => invoke<void>("set_draft", { taskId, text }),
   previewUrl: (p: { taskId?: string; path?: string; html?: string }) =>
     invoke<string>("preview_url", { taskId: p.taskId ?? null, path: p.path ?? null, html: p.html ?? null }),
