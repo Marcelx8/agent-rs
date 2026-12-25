@@ -436,7 +436,7 @@ These run on your computer the moment Whisper has your words, with no Claude and
 
 - The mic's own echo cancellation keeps a reply that's being read aloud from being heard as you, and its noise filter runs first.
 - **Filter out background noise** then removes fans, typing and room noise (RNNoise) before the speech detector listens.
-- **How strict it listens** sets how sure the speech detector must be that it's a voice; **Shortest speech it listens to** drops anything shorter, such as a cough or a click. Raise either if noise still gets through.
+- **How strict it listens** sets how sure the speech detector must be that it's a voice; **Shortest speech it listens to** drops anything shorter, such as a cough or a click, when it listens hands-free. With the voice key held, a quick word like "stop" always counts. Raise either if noise still gets through.
 - Everything runs on your computer.
 
 ## Companion mode (Windows)

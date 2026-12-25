@@ -119,6 +119,7 @@ export function CommandsSection({
         />
         <Slider
           label="Shortest speech it listens to"
+          hint="For hands-free listening. With the voice key held, a quick word like &quot;stop&quot; always counts."
           value={voice.minSpeechMs}
           min={100}
           max={1000}

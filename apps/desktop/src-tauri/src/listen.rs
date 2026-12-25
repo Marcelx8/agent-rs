@@ -183,7 +183,7 @@ pub fn listen_start(
         SileroVadConfig {
             model: model.to_string_lossy().into_owned(),
             threshold: v.vad_threshold.clamp(0.3, 0.9),
-            min_speech_duration: (v.min_speech_ms.clamp(100, 2000) as f32) / 1000.0,
+            min_speech_duration: shortest_speech(v.min_speech_ms, hands_free),
             min_silence_duration: silence,
             max_speech_duration: longest,
             sample_rate: 16_000,
@@ -729,6 +729,14 @@ fn limit(x: f32) -> f32 {
     (KNEE + room * ((a - KNEE) / room).tanh()).copysign(x)
 }
 
+/// The shortest stretch that counts as speech, in seconds. Holding the key
+/// already says "I'm talking to you", so a quick "stop" or "yes" (a fifth of
+/// a second) gets through there; the always-open mic keeps the full setting.
+fn shortest_speech(setting_ms: u32, hands_free: bool) -> f32 {
+    let ms = setting_ms.clamp(100, 2000);
+    (if hands_free { ms } else { ms.min(150) }) as f32 / 1000.0
+}
+
 /// Even out one stretch of speech for Whisper: a quiet voice is raised and a
 /// loud one lowered, so its loudest point sits at 0.7. Very quiet sound (no
 /// voice at all) is left alone, so a hum isn't blown up into words.
@@ -840,6 +848,14 @@ pub fn set_voice_hotkey(app: AppHandle) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::resample;
+
+    #[test]
+    fn a_quick_word_on_the_key_counts_as_speech() {
+        assert_eq!(super::shortest_speech(300, false), 0.15);
+        assert_eq!(super::shortest_speech(300, true), 0.3);
+        assert_eq!(super::shortest_speech(1000, false), 0.15);
+        assert_eq!(super::shortest_speech(50, false), 0.1);
+    }
 
     #[test]
     fn hotkey_problems_read_plainly() {

@@ -866,6 +866,10 @@ impl Engine {
 
     /// 16 kHz mono samples typed out. Blocking.
     pub fn transcribe_pcm(&self, samples: &[f32], language: &str) -> Result<String, String> {
+        // Whisper often hears nothing in a clip under a second, so one short
+        // word gets quiet around it.
+        let padded = with_quiet(samples);
+        let samples = padded.as_deref().unwrap_or(samples);
         let m = whisper_for(language);
         #[cfg(feature = "whisper-cpp")]
         if m.id == WHISPER_TURBO.id {
@@ -1285,6 +1289,19 @@ pub fn read_wav(b: &[u8]) -> Result<(u32, Vec<f32>), String> {
     Err(bad())
 }
 
+/// A clip shorter than 1.25 s with silence put around it; none if long enough.
+fn with_quiet(samples: &[f32]) -> Option<Vec<f32>> {
+    const ENOUGH: usize = 20_000;
+    const LEAD: usize = 3_200;
+    if samples.is_empty() || samples.len() >= ENOUGH {
+        return None;
+    }
+    let mut out = vec![0.0; LEAD];
+    out.extend_from_slice(samples);
+    out.resize(out.len().max(ENOUGH) + LEAD, 0.0);
+    Some(out)
+}
+
 /// Resampled to 16 kHz, which Whisper expects.
 fn to_16k(samples: &[f32], rate: u32) -> Vec<f32> {
     if rate == 16_000 || samples.is_empty() {
@@ -1337,6 +1354,17 @@ fn pieces(samples: &[f32], rate: usize) -> Vec<&[f32]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_short_word_gets_quiet_around_it() {
+        let word = vec![0.5; 4_000];
+        let out = with_quiet(&word).unwrap();
+        assert!(out.len() >= 20_000);
+        assert_eq!(out[0], 0.0);
+        assert_eq!(out[3_200..7_200], word[..]);
+        assert!(with_quiet(&vec![0.1; 20_000]).is_none());
+        assert!(with_quiet(&[]).is_none());
+    }
 
     #[test]
     fn older_kokoro_keeps_working_and_offers_the_full_one() {
