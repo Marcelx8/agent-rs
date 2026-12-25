@@ -251,6 +251,8 @@ const saver = createSaver<Settings>({
 /** Change some settings: they show at once and are saved a moment later. */
 export const changeSettings = saver.change;
 /** Save what is waiting now. False when it couldn't be saved. */
+/** True while a slider is dragged: the drag is saved once, when it ends. */
+export const holdSettings = saver.hold;
 export const flushSettings = saver.flush;
 export const undoSettings = saver.undo;
 export const retrySettings = saver.retry;

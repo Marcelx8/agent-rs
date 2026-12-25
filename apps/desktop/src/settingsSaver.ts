@@ -27,6 +27,8 @@ export function createSaver<S extends object>({ read, show, write, onStatus, onS
   let failed: Partial<S> | null = null;
   let at: string | undefined;
   let undoing = false;
+  /** A slider is being dragged: its changes wait for the end, as one save. */
+  let held = false;
 
   const status = (s: SaveStatus) => onStatus(s, history.length > 0);
 
@@ -77,12 +79,21 @@ export function createSaver<S extends object>({ read, show, write, onStatus, onS
     at = section;
     show({ ...now, ...patch });
     clearTimeout(timer);
-    timer = setTimeout(() => void flush(), wait);
+    if (!held) timer = setTimeout(() => void flush(), wait);
     return true;
+  }
+
+  /** Hold saves back while a slider is dragged, so the whole drag is one change to undo. */
+  function hold(on: boolean) {
+    if (held === on) return;
+    held = on;
+    // Before a drag this saves what came earlier on its own, after it the drag.
+    void flush();
   }
 
   return {
     change,
+    hold,
     flush,
     /** Take back the last save. Gives the place it was made, to show it there. */
     async undo(): Promise<string | undefined> {

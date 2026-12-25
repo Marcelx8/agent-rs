@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { X } from "lucide-react";
+import { holdSettings } from "../state";
 
 type Tone = "plain" | "primary" | "quiet" | "danger" | "wait";
 
@@ -342,6 +343,17 @@ export function Segments<T extends string>({
   );
 }
 
+/** One drag is one change, however long it rests on the way. It ends wherever the pointer is let go. */
+function holdDrag() {
+  const end = () => {
+    for (const e of ENDS) window.removeEventListener(e, end);
+    holdSettings(false);
+  };
+  holdSettings(true);
+  for (const e of ENDS) window.addEventListener(e, end);
+}
+const ENDS = ["pointerup", "pointercancel", "blur"];
+
 /** A setting on a scale, with its value beside its name. */
 export function Slider({
   label,
@@ -374,6 +386,7 @@ export function Slider({
             step={step}
             value={value}
             aria-valuetext={show(value)}
+            onPointerDown={holdDrag}
             onChange={(e) => onChange(+e.target.value)}
             className="block w-full accent-[var(--c-accent)]"
           />

@@ -82,3 +82,22 @@ test("a new visit starts with nothing to undo", async () => {
   await t.saver.undo();
   assert.equal(t.disk.size, 2);
 });
+
+test("a slider drag that rests on the way is one change to undo", async () => {
+  const t = setup();
+  const rest = () => new Promise((r) => setTimeout(r, 30));
+  t.saver.change({ theme: "light" });
+  t.saver.hold(true);
+  await rest();
+  t.saver.change({ size: 2 });
+  await rest();
+  assert.deepEqual([t.shown.size, t.disk.size], [2, 1]);
+  t.saver.change({ size: 3 });
+  t.saver.hold(false);
+  await rest();
+  assert.deepEqual([t.disk.size, t.writes], [3, 2]);
+  await t.saver.undo();
+  assert.deepEqual(t.disk, { theme: "light", size: 1, name: "" });
+  await t.saver.undo();
+  assert.equal(t.disk.theme, "dark");
+});

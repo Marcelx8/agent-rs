@@ -568,7 +568,7 @@ A question about acting on your screen always shows above the box, and Esc answe
 
 ## Settings
 
-Open it with **Ctrl+,** or the sliders button at the bottom of the session list. The sections are on the left, and it opens on the one you used last. Every change is saved as you make it: a switch or a choice at once, a text field when you press Enter or leave it. The bottom of the window says **Saved**, and **Undo last change** takes changes back one at a time until you close Settings. If a change can't be saved, it goes back to how it was and says why, with **Try again**. The **Agents** window still has its own **Save changes**.
+Open it with **Ctrl+,** or the sliders button at the bottom of the session list. The sections are on the left, and it opens on the one you used last. Every change is saved as you make it: a switch or a choice at once, a text field when you press Enter or leave it. The bottom of the window says **Saved**, and **Undo last change** takes changes back one at a time until you close Settings (a slider you drag is one change, however long the drag). If a change can't be saved, it goes back to how it was and says why, with **Try again**. The **Agents** window still has its own **Save changes**.
 
 **Find a setting** (**Ctrl+F**) searches every section by name and by everyday words, like "mic", "wake" or "dark". Press Enter to go to the first match. **Ctrl+K** finds settings too, from anywhere in the app.
 
