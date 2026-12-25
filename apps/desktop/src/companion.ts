@@ -14,6 +14,7 @@
 import { emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
 import { api, on as onEvent, type ScreenAsk } from "./api";
+import { captions } from "./caption";
 import { ASK_MS, getPill, onPill, openMic, prepareQuick, run, setPttHandler, showPill, waitingAnswer, type Mic } from "./commands";
 import type { Phase } from "./orb/field";
 import { getState } from "./state";
@@ -48,8 +49,7 @@ let awakeUntil = 0;
 let working = 0;
 let speech = false;
 let level = 0;
-let caption = "";
-let captionUntil = 0;
+const caption = captions(push);
 let failed = "";
 /** Stretches of speech that began while it was awake, still being typed out.
  *  They count as said while awake, however long Whisper takes. */
@@ -116,9 +116,7 @@ export function clog(text: string) {
 }
 
 function say(text: string, ms = 6000) {
-  caption = text;
-  captionUntil = Date.now() + ms;
-  push();
+  caption.say(text, ms);
 }
 
 function phase(): OrbState["phase"] {
@@ -154,7 +152,7 @@ function push() {
   }
   lastPush = now;
   const p = voice.getPlayer();
-  const words = p.phase === "playing" && p.line ? p.line : Date.now() < captionUntil ? caption : "";
+  const words = p.phase === "playing" && p.line ? p.line : caption.now();
   const s = settings();
   const state: OrbState = { phase: phase(), level: p.phase === "playing" ? voice.loudness() : mic ? level : 0, caption: failed || words, mode: s.mode, wakeWord: s.wakeWord, theme: document.documentElement.dataset.theme ?? "dark", palette: document.documentElement.dataset.palette ?? "" };
   void emitTo("companion", "companion-state", state).catch(() => {});
@@ -201,7 +199,7 @@ export async function startCompanion() {
     await onEvent<number>("screen-ask-done", (id) => {
       if (screenAsk !== id) return;
       screenAsk = 0;
-      captionUntil = 0;
+      caption.clear();
       push();
     }),
     await onEvent("screen-stopped", () => {
