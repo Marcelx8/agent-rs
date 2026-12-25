@@ -371,7 +371,7 @@ agent-rs can read a window as a short list of its buttons, fields, checkboxes, t
 Hold a key, say something, let go. It works from any app, not just agent-rs.
 
 - The key is **Ctrl+Alt+V** unless you change it in **Settings > Voice commands** (click the box, then press the keys together; Esc keeps the old key). The first time, agent-rs downloads the 1 MB speech detector.
-- If another app already holds the key (the Claude desktop app holds Ctrl+Alt+Space, the first default), agent-rs says so at start-up, with a button to pick another, and under the key in Settings as soon as you pick it. Copies that still had Ctrl+Alt+Space move to Ctrl+Alt+V on their own; a key you picked yourself stays.
+- If another app already holds the key (the Claude desktop app holds Ctrl+Alt+Space, the first default), agent-rs says so at start-up, with a button to pick another, and under the key in Settings as soon as you press it there; your old key stays when the press went to the other app. Copies that still had Ctrl+Alt+Space move to Ctrl+Alt+V on their own; a key you picked yourself stays.
 - While you hold it, a bar at the top shows what it hears. The bars turn green only when it's sure it's hearing speech.
 - Pressing the key always stops anything being read aloud, so you can talk over a reply.
 

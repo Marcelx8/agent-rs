@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --no-warnings --test scripts/orb.test.mjs scripts/settings.test.mjs scripts/saver.test.mjs scripts/find.test.mjs scripts/themes.test.mjs scripts/scroll.test.mjs scripts/recall.test.mjs scripts/caption.test.mjs",
+    "test": "node --experimental-strip-types --no-warnings --test scripts/orb.test.mjs scripts/settings.test.mjs scripts/saver.test.mjs scripts/find.test.mjs scripts/themes.test.mjs scripts/scroll.test.mjs scripts/recall.test.mjs scripts/caption.test.mjs scripts/keyCatch.test.mjs",
     "tauri": "tauri",
     "dev:gpu": "node scripts/check-gpu-build.mjs && tauri dev --features gpu-whisper",
     "build:gpu": "node scripts/check-gpu-build.mjs && tauri build --features gpu-whisper --config src-tauri/tauri.cuda.conf.json"

@@ -1,46 +1,59 @@
-import { useState, type KeyboardEvent } from "react";
+import { useRef, useState } from "react";
 import type { ImageSettings, VoiceSettings } from "../api";
 import { DEFAULT_MAX_SIDE, tokensFor } from "../compose";
+import { keyCatcher } from "../keyCatch";
 import { isMac, isWindows } from "../platform";
 import { Group, inputClass, Row, Segments, Slider, TextInput, Toggle } from "./ui";
 import { TeachWake, WAKE_PRESETS } from "./Teach";
-
-/** "Ctrl+Alt+V" from a key press, in the form the hotkey wants. */
-function accelerator(e: KeyboardEvent): string | null {
-  const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Super"].filter(Boolean) as string[];
-  const c = e.code;
-  let key: string | null = null;
-  if (/^Key[A-Z]$/.test(c)) key = c.slice(3);
-  else if (/^Digit\d$/.test(c)) key = c.slice(5);
-  else if (/^F\d{1,2}$/.test(c)) key = c;
-  else if (["Space", "Backquote", "Pause", "ScrollLock", "Insert", "Home", "End", "PageUp", "PageDown"].includes(c)) key = c;
-  if (!key) return null;
-  // A bare letter would fire while you type, so letters need a modifier.
-  if (!mods.length && !/^F\d/.test(key) && !["Pause", "ScrollLock", "Insert"].includes(key)) return null;
-  return [...mods, key].join("+");
-}
 
 /**
  * The key you hold. It listens only after a click or Enter, for one press:
  * the new key is saved at once, so a shortcut meant for the app mustn't land here.
  */
-function KeyBox({ ids, value, disabled, bad, onChange }: { ids: object; value: string; disabled: boolean; bad: boolean; onChange: (key: string) => void }) {
+function KeyBox({
+  ids,
+  value,
+  disabled,
+  bad,
+  onChange,
+  onTaken,
+}: {
+  ids: object;
+  value: string;
+  disabled: boolean;
+  bad: boolean;
+  onChange: (key: string) => void;
+  /** Another app got this combination instead; null when it listens again. */
+  onTaken: (key: string | null) => void;
+}) {
   const [listening, setListening] = useState(false);
+  const keys = useRef(keyCatcher());
   return (
     <button
       type="button"
       {...ids}
       disabled={disabled}
       className={`${inputClass} !w-[160px] text-[12.5px] text-center disabled:opacity-50 ${listening ? "!border-accent text-muted" : "font-mono"} ${bad ? "!border-err" : ""}`}
-      onClick={() => setListening(true)}
+      onClick={() => {
+        keys.current = keyCatcher();
+        onTaken(null);
+        setListening(true);
+      }}
       onBlur={() => setListening(false)}
       onKeyDown={(e) => {
         if (!listening || e.key === "Tab") return;
         e.preventDefault();
         e.stopPropagation();
-        const key = e.key === "Escape" ? null : accelerator(e);
+        const key = e.key === "Escape" ? null : keys.current.down(e);
         if (key) onChange(key);
         if (key || e.key === "Escape") setListening(false);
+      }}
+      onKeyUp={(e) => {
+        const key = listening && keys.current.up(e);
+        if (!key) return;
+        setListening(false);
+        // agent-rs holds its own key, so that one doesn't get here either.
+        if (key !== value) onTaken(key);
       }}
     >
       {listening ? "Press the keys" : value}
@@ -59,6 +72,8 @@ export function CommandsSection({
   keyError: string | null;
 }) {
   const set = onChange;
+  const [taken, setTaken] = useState<string | null>(null);
+  const problem = taken ? `Another app seems to be using ${taken}: the press went there. Your key is still ${voice.hotkey}.` : keyError;
   return (
     <>
       <Group title="Push to talk">
@@ -72,15 +87,15 @@ export function CommandsSection({
           label="Key to hold"
           disabled={!voice.commands}
           hint={
-            keyError ? (
-              <span className="text-err">{keyError}</span>
+            problem ? (
+              <span className="text-err" role="alert">{problem}</span>
             ) : (
               "Click the box, then press the keys together. The key out of the box is Ctrl+Alt+V. If another app already uses a key, agent-rs says so here."
             )
           }
         >
           {(ids) => (
-            <KeyBox ids={ids} value={voice.hotkey} disabled={!voice.commands} bad={!!keyError} onChange={(hotkey) => set({ hotkey })} />
+            <KeyBox ids={ids} value={voice.hotkey} disabled={!voice.commands} bad={!!problem} onChange={(hotkey) => set({ hotkey })} onTaken={setTaken} />
           )}
         </Row>
       </Group>
