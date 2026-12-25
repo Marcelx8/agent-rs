@@ -980,20 +980,27 @@ fn turns(does: &str) -> Option<bool> {
     }
 }
 
+fn plain_words(s: &str) -> Vec<String> {
+    s.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Whether the user's words name this control.
+pub(crate) fn names(said: &str, name: &str) -> bool {
+    let name = plain_words(name).join(" ");
+    !name.is_empty() && format!(" {} ", plain_words(said).join(" ")).contains(&format!(" {name} "))
+}
+
 /// Which way a task asks for this control to be turned, when it says so
 /// plainly: "turn on Bluetooth" and the Bluetooth switch.
-fn wanted(goal: &str, name: &str) -> Option<bool> {
-    let words = |s: &str| {
-        s.to_lowercase()
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|w| !w.is_empty())
-            .map(str::to_string)
-            .collect::<Vec<_>>()
-    };
-    let (goal, name) = (words(goal), words(name).join(" "));
-    if name.is_empty() || !format!(" {} ", goal.join(" ")).contains(&format!(" {name} ")) {
+pub(crate) fn wanted(goal: &str, name: &str) -> Option<bool> {
+    if !names(goal, name) {
         return None;
     }
+    let goal = plain_words(goal);
     let has = |w: &str| goal.iter().any(|g| g == w);
     match goal.first()?.as_str() {
         "enable" => Some(true),
@@ -1390,6 +1397,8 @@ pub enum Who<'a> {
     Planner {
         app: &'a tauri::AppHandle,
         goal: &'a str,
+        /// What the user corrected since, oldest first.
+        fixes: &'a [String],
         every: bool,
     },
 }
@@ -1410,6 +1419,25 @@ impl Who<'_> {
             self,
             Who::Session { every: false, .. } | Who::Planner { every: false, .. }
         )
+    }
+}
+
+/// How a step dropped because the user corrected the task begins.
+const CORRECTED: &str = "Not done: the user said something new";
+
+/// While the user corrects their voice task, its next step waits. Once they
+/// have, the step they hadn't heard about is dropped, whatever was answered.
+fn corrected(planned: &Planned, state: &str) -> Option<ActResult> {
+    crate::correct::wait_quiet();
+    crate::correct::waiting()
+        .then(|| ActResult::said(format!("{CORRECTED}, so I didn't {}.", planned.what), state))
+}
+
+/// The task a card belongs to, with the user's latest correction.
+pub(crate) fn task_label(goal: &str, fixes: &[String]) -> String {
+    match fixes.last() {
+        Some(f) => format!("{goal}, corrected: {f}"),
+        None => goal.to_string(),
     }
 }
 
@@ -1441,9 +1469,11 @@ pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
         Ok(p) => p,
         Err(stale) => return Ok(stale),
     };
-    if let Who::Planner { goal, .. } = &who {
+    if let Who::Planner { goal, fixes, .. } = &who {
         // "Turn on Bluetooth" never turns it off, whatever the step says.
-        let want = step.to.or_else(|| wanted(goal, &planned.name));
+        let want = step
+            .to
+            .or_else(|| crate::correct::wanted_after(goal, fixes, &planned.name));
         if want.is_some_and(|w| turns(&planned.does) == Some(!w)) {
             // A page that's just opened may not show the real state yet.
             std::thread::sleep(std::time::Duration::from_millis(700));
@@ -1518,21 +1548,30 @@ pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
                 step.refocus = true;
             }
         }
-        Who::Planner { app, goal, .. } => {
-            if planner_asks(&step, &planned, every)
-                && !ask_user(
+        Who::Planner {
+            app, goal, fixes, ..
+        } => {
+            if let Some(r) = corrected(&planned, &step.state) {
+                return Ok(r);
+            }
+            let yes = !planner_asks(&step, &planned, every)
+                || ask_user(
                     app,
                     Ask {
                         question: planned.question(),
                         text: planned.text.clone(),
                         steps: None,
                         routine: None,
-                        planner: Some(goal.to_string()),
+                        planner: Some(task_label(goal, fixes)),
                         start: false,
                         risky: planned.risky,
                     },
-                )?
-            {
+                )?;
+            // A yes pressed before the correction isn't one after it.
+            if let Some(r) = corrected(&planned, &step.state) {
+                return Ok(r);
+            }
+            if !yes {
                 if stopped() {
                     return Err(stopped_said());
                 }
@@ -1991,6 +2030,7 @@ static STOP_REASON: AtomicU8 = AtomicU8::new(STOP_ESC);
 pub const STOP_ESC: u8 = 1;
 pub const STOP_MOUSE: u8 = 2;
 pub const STOP_KEY: u8 = 3;
+pub const STOP_VOICE: u8 = 4;
 
 pub fn stopped() -> bool {
     STOPPED.load(Ordering::SeqCst)
@@ -2005,6 +2045,7 @@ pub fn why_for(reason: u8) -> &'static str {
     match reason {
         STOP_MOUSE => "the user moved the mouse",
         STOP_KEY => "the user pressed a key",
+        STOP_VOICE => "the user said to stop",
         _ => "the user pressed Esc twice",
     }
 }
@@ -2016,6 +2057,7 @@ pub fn stopped_said() -> String {
 
 pub fn stopped_said_for(reason: u8) -> String {
     match reason {
+        STOP_VOICE => "The user said to stop. Don't act on the screen again until they ask you to.".into(),
         STOP_MOUSE | STOP_KEY => format!(
             "Screen actions paused: {} while agent-rs was acting, which hands control back to them. Don't act on the screen again until they ask you to.",
             why_for(reason)
@@ -2033,6 +2075,7 @@ pub fn for_user(reason: u8) -> &'static str {
     match reason {
         STOP_MOUSE => "I stopped because you moved the mouse. Press Go on in agent-rs to carry on.",
         STOP_KEY => "I stopped because you pressed a key. Press Go on in agent-rs to carry on.",
+        STOP_VOICE => "OK, I stopped. Press Go on in agent-rs to carry on.",
         _ => "I stopped because you pressed Esc twice. Press Go on in agent-rs to carry on.",
     }
 }
@@ -2140,7 +2183,12 @@ pub(crate) fn watch_hands() -> HandsWatch {
     imp::hands_off(false, false)
 }
 
-fn answer_pending(yes: bool) {
+/// Whether a question is waiting for the user's answer.
+pub(crate) fn asking() -> bool {
+    PENDING.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
+pub(crate) fn answer_pending(yes: bool) {
     if let Some((_, tx)) = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take() {
         let _ = tx.send(yes);
     }
@@ -2208,13 +2256,15 @@ pub fn screen_answer(id: u64, yes: bool) {
 static BY_MAIN: AtomicBool = AtomicBool::new(false);
 
 /// A voice task the user stopped partway, kept so Go on can pick it up.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct Paused {
     pub goal: String,
     /// The window it was working in.
     pub window: Option<i64>,
     /// The lines already run, with what came of each.
     pub steps: Vec<String>,
+    /// What the user corrected while it ran, oldest first.
+    pub fixes: Vec<String>,
 }
 
 static PAUSED: std::sync::Mutex<Option<Paused>> = std::sync::Mutex::new(None);
@@ -2281,14 +2331,15 @@ pub fn set_app(app: &tauri::AppHandle) {
     let _ = APP.set(app.clone());
 }
 
-/// Tell the app that screen actions stopped, and why: "esc", "mouse" or
-/// "key".
+/// Tell the app that screen actions stopped, and why: "esc", "mouse", "key"
+/// or "voice".
 pub(crate) fn say_stopped() {
     use tauri::Emitter;
     if let Some(app) = APP.get() {
         let why = match STOP_REASON.load(Ordering::SeqCst) {
             STOP_MOUSE => "mouse",
             STOP_KEY => "key",
+            STOP_VOICE => "voice",
             _ => "esc",
         };
         let _ = app.emit("screen-stopped", why);
@@ -2711,11 +2762,24 @@ mod imp {
         }
     }
 
+    /// Whether this key going down is the user reaching for their voice key.
+    fn voice_key_down(vk: u16) -> bool {
+        crate::correct::voice_key().is_some_and(|c| {
+            let down =
+                |k: VIRTUAL_KEY| unsafe { GetAsyncKeyState(k.0 as i32) } as u16 & 0x8000 != 0;
+            let all = (!c.ctrl || down(VK_CONTROL))
+                && (!c.alt || down(VK_MENU))
+                && (!c.shift || down(VK_SHIFT))
+                && (!c.win || down(VK_LWIN) || down(VK_RWIN));
+            c.is_voice(vk, all, crate::correct::held())
+        })
+    }
+
     unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         if code == HC_ACTION as i32 && counts() {
             let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
             let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-            if down && (k.flags.0 & LLKHF_INJECTED.0) == 0 {
+            if down && (k.flags.0 & LLKHF_INJECTED.0) == 0 && !voice_key_down(k.vkCode as u16) {
                 took(STOP_KEY);
             }
         }
@@ -2729,7 +2793,9 @@ mod imp {
                 match w.0 as u32 {
                     // Still letting go of the Yes button: measure from where
                     // the mouse ends up, not from where it was pressed.
-                    WM_MOUSEMOVE if !past_grace() => {
+                    // Talking to the task with a hand on the mouse is fine
+                    // too; a click still takes over.
+                    WM_MOUSEMOVE if !past_grace() || crate::correct::held() => {
                         FROM_X.store(m.pt.x, Ordering::SeqCst);
                         FROM_Y.store(m.pt.y, Ordering::SeqCst);
                     }
@@ -2775,7 +2841,21 @@ mod imp {
         if job.is_some() {
             return Err("The screen reader couldn't start.".into());
         }
-        rx.recv_timeout(wait).map_err(|_| {
+        // Time the user spends talking isn't the window being slow.
+        let (from, held) = (Instant::now(), crate::correct::held_ms());
+        let out = loop {
+            let more = crate::correct::held_ms().saturating_sub(held);
+            let left = (wait + Duration::from_millis(more)).saturating_sub(from.elapsed());
+            match rx.recv_timeout(left.max(Duration::from_millis(50))) {
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                    if crate::correct::held_ms().saturating_sub(held) > more =>
+                {
+                    continue
+                }
+                r => break r,
+            }
+        };
+        out.map_err(|_| {
             given_up.store(true, Ordering::SeqCst);
             if acts {
                 "The window took too long to answer. The action was called off, but part of it may have happened: look at the window before trying anything again."
@@ -3104,6 +3184,8 @@ mod imp {
         fn halted(&self) -> Option<&'static str> {
             if stopped() {
                 Some(stop_why())
+            } else if crate::correct::waiting() {
+                Some("the user said something new")
             } else if self.given_up.load(Ordering::SeqCst) {
                 Some("it took too long")
             } else {
@@ -3445,6 +3527,8 @@ mod imp {
                 }
                 std::thread::sleep(Duration::from_millis(80));
             }
+            // They started talking just now: wait for the words first.
+            crate::correct::wait_quiet();
             if let Some(why) = self.halted() {
                 return Ok(ActResult::said(
                     format!("Not done: {what}, because {why}."),
@@ -3596,8 +3680,24 @@ mod imp {
                     std::thread::sleep(Duration::from_millis(60));
                 }
             }
-            self.keys_land(aim)?;
-            wait_for_modifiers()
+            self.keys_clear()?;
+            self.keys_land(aim)
+        }
+
+        /// Wait until nothing the user holds would mix with what's typed:
+        /// they're not talking to agent-rs, and Ctrl, Alt and Windows are up.
+        fn keys_clear(&self) -> Result<(), String> {
+            loop {
+                crate::correct::wait_quiet();
+                if let Some(why) = self.halted() {
+                    return Err(why.into());
+                }
+                let clear = wait_for_modifiers();
+                // Ctrl and Alt may have been the voice key going down.
+                if !crate::correct::held() {
+                    return clear;
+                }
+            }
         }
 
         /// Where keys would go right now: into the window in front, inside
@@ -3668,8 +3768,13 @@ mod imp {
             let mut done = 0;
             for batch in chars.chunks(TYPE_BATCH) {
                 self.keys_land(aim).map_err(|e| partly(done, e))?;
-                wait_for_modifiers().map_err(|e| partly(done, e))?;
                 for &c in batch {
+                    let was = crate::correct::held_ms();
+                    self.keys_clear().map_err(|e| partly(done, e))?;
+                    if crate::correct::held_ms() != was {
+                        // They may have clicked elsewhere while they talked.
+                        self.keys_land(aim).map_err(|e| partly(done, e))?;
+                    }
                     if let Some(why) = self.halted() {
                         return Err(left_to_type(
                             &partly(done, why.into()),
@@ -3721,6 +3826,7 @@ mod imp {
                                 done,
                             ));
                         }
+                        self.keys_clear().map_err(|e| partly(done, e))?;
                         self.keys_land(aim).map_err(|e| partly(done, e))?;
                         send(&inputs).map_err(|e| partly(done, e))?;
                         tries += 1;

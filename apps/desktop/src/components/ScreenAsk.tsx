@@ -2,17 +2,15 @@ import { useEffect, useState } from "react";
 import { Keyboard, ListOrdered, MousePointerClick, OctagonX } from "lucide-react";
 import { api, on, type ScreenAsk as Ask } from "../api";
 import { runPlan } from "../commands";
+import { whyStopped, type Why } from "../correction";
 import { getState } from "../state";
 import { Button } from "./ui";
-
-/** Why screen actions stopped: Esc twice, or the user took the mouse or
- * keyboard back while agent-rs was acting. */
-type Why = "esc" | "mouse" | "key";
 
 const STOPPED: Record<Why, string> = {
   esc: "Screen actions stopped. The main session won't act on your screen until you message it.",
   mouse: "Paused: you moved the mouse, so agent-rs handed control back. Go on picks the task up again.",
   key: "Paused: you pressed a key, so agent-rs handed control back. Go on picks the task up again.",
+  voice: "Paused: you said stop. Go on picks the task up again.",
 };
 
 /** The main session wants to click or type in another window: one yes/no
@@ -32,9 +30,9 @@ export function ScreenAsk() {
         setLeft(a.seconds);
       }),
       on<number>("screen-ask-done", (id) => setAsk((a) => (a && a.id === id ? null : a))),
-      on<Why | null>("screen-stopped", (why) => {
+      on<string | null>("screen-stopped", (why) => {
         setAsk(null);
-        setStopped(why === "mouse" || why === "key" ? why : "esc");
+        setStopped(whyStopped(why));
       }),
     ];
     return () => offs.forEach((p) => p.then((f) => f()));
@@ -118,7 +116,7 @@ export function ScreenAsk() {
             )}
             {ask.start && (
               <p className="text-[12px] text-muted mt-1">
-                After this yes it clicks on its own, one step at a time. It asks again before it types, presses keys, or does anything that sends, deletes or pays. Touching the mouse or keys stops it.
+                After this yes it clicks on its own, one step at a time. It asks again before it types, presses keys, or does anything that sends, deletes or pays. Touching the mouse or keys stops it. To change it, hold your voice key and say what you want instead.
               </p>
             )}
             {typing && ask.text?.includes("\n") && (

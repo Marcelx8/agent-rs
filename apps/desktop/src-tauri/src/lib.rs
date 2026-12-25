@@ -8,6 +8,7 @@ mod chat;
 mod claude;
 mod companion;
 mod conn;
+mod correct;
 mod gpu_whisper;
 mod hands;
 mod listen;
@@ -846,6 +847,8 @@ pub fn run() {
             planner::screen_plan,
             planner::screen_plan_warm,
             hands::screen_resume,
+            correct::screen_correct,
+            correct::screen_hold,
             capture::capture_window,
             capture::read_image_text,
             listen::listen_start,
