@@ -4,6 +4,7 @@
 
 mod apps;
 mod capture;
+mod changes;
 mod chat;
 mod checklist;
 mod claude;
@@ -21,6 +22,8 @@ mod planner;
 mod preview;
 mod pty;
 mod router;
+mod sites;
+mod studio;
 mod style;
 mod voice;
 mod voice_engine;
@@ -425,7 +428,7 @@ fn open_preview(
         return Err("Nothing to open.".into());
     };
     app.opener()
-        .open_path(file.to_string_lossy(), None::<&str>)
+        .open_path(plain_path(&file), None::<&str>)
         .map_err(|e| format!("Couldn't open the browser: {e}"))
 }
 
@@ -433,6 +436,15 @@ fn is_previewable(p: &std::path::Path) -> bool {
     p.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "html" | "htm" | "svg"))
+}
+
+/// A real path without Windows' `\\\\?\\` in front, which other programs trip over.
+pub(crate) fn plain_path(p: &std::path::Path) -> String {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
 }
 
 fn fxhash(s: &str) -> u64 {
@@ -764,8 +776,13 @@ pub fn run() {
         .manage(preview::Previews::default())
         .manage(listen::Listener::default())
         .manage(companion::Hits::default())
-        .register_uri_scheme_protocol(preview::SCHEME, |ctx, req| {
-            ctx.app_handle().state::<preview::Previews>().serve(&req)
+        .manage(studio::Picked::default())
+        // Off the window's own thread: a big model or video would freeze it.
+        .register_asynchronous_uri_scheme_protocol(preview::SCHEME, |ctx, req, answer| {
+            let app = ctx.app_handle().clone();
+            std::thread::spawn(move || {
+                answer.respond(app.state::<preview::Previews>().serve(&req));
+            });
         })
         .setup(|app| {
             #[cfg(not(windows))]
@@ -812,6 +829,14 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             perf_mark,
+            studio::studio_open,
+            studio::studio_stat,
+            studio::studio_list,
+            studio::studio_pick,
+            studio::studio_outside,
+            changes::changes_list,
+            changes::changes_diff,
+            sites::sites,
             app_info,
             list_tasks,
             live_states,
