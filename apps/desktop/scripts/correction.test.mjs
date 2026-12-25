@@ -20,6 +20,7 @@ test("why screen actions stopped is known, and anything else reads as Esc", () =
   assert.equal(whyStopped("voice"), "voice");
   assert.equal(whyStopped("mouse"), "mouse");
   assert.equal(whyStopped("key"), "key");
+  assert.equal(whyStopped("limit"), "limit");
   assert.equal(whyStopped(null), "esc");
   assert.equal(whyStopped("toString"), "esc");
 });

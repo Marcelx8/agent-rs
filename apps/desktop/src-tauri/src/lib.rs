@@ -5,6 +5,7 @@
 mod apps;
 mod capture;
 mod chat;
+mod checklist;
 mod claude;
 mod companion;
 mod conn;

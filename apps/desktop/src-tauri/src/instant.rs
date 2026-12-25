@@ -226,11 +226,14 @@ pub fn several(text: &str) -> bool {
         .map(crate::router::normalize)
         .filter(|s| !s.is_empty() && s != "then" && s != "and")
         .collect();
+    // Beside a screen step, these are for the screen too.
+    const ALSO: &[&str] = &["open ", "close ", "go to ", "search ", "send "];
+    let screen = |s: &str| parse(s).is_some() || crate::router::screen_task(s);
     steps.len() > 1
-        && steps.iter().any(|s| parse(s).is_some())
+        && steps.iter().any(|s| screen(s))
         && steps
             .iter()
-            .all(|s| parse(s).is_some() || crate::router::screen_task(s) || s.starts_with("open "))
+            .all(|s| screen(s) || ALSO.iter().any(|l| s.starts_with(l)))
 }
 
 /// The volume after one step up or down, 0 to 1: the next round ten.
@@ -495,6 +498,9 @@ mod tests {
             "Scroll down, then click Sign in",
             "Open Spotify and turn the volume up",
             "Minimize this, then open Notepad.",
+            "Open Spotify, mute Slack and turn on Bluetooth",
+            "Click Sign in and type hello",
+            "Go to the inbox, then select the first mail",
         ] {
             assert!(several(s), "{s}");
         }
@@ -502,8 +508,9 @@ mod tests {
             "Next tab",
             "Undo that and use a hook instead",
             "Go back and check the tests",
-            "Click Sign in and type hello",
             "Copy the file, then rename it",
+            "Open the config and change the port",
+            "Turn on strict mode and fix the errors",
         ] {
             assert!(!several(s), "{s}");
         }

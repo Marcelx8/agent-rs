@@ -29,7 +29,8 @@ export function afterWords(heard: Heard, words: string): Reply | null {
 }
 
 /** Why screen actions stopped: Esc twice, the user took the mouse or
- *  keyboard back while agent-rs was acting, or said stop. */
-export type Why = "esc" | "mouse" | "key" | "voice";
+ *  keyboard back while agent-rs was acting, or said stop; or a list ran into
+ *  its limit with parts left. */
+export type Why = "esc" | "mouse" | "key" | "voice" | "limit";
 
-export const whyStopped = (why: string | null): Why => (why === "mouse" || why === "key" || why === "voice" ? why : "esc");
+export const whyStopped = (why: string | null): Why => (why === "mouse" || why === "key" || why === "voice" || why === "limit" ? why : "esc");

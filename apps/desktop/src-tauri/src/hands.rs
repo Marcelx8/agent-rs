@@ -2152,7 +2152,11 @@ pub fn ask_goal(app: &tauri::AppHandle, goal: &str) -> Result<bool, String> {
     ask_user(
         app,
         Ask {
-            question: format!("Work on your screen for \"{}\"?", clean(goal, 120)),
+            // The whole task: it's what the yes is for.
+            question: format!(
+                "Work on your screen for \"{}\"?",
+                clean(goal, crate::planner::MAX_GOAL)
+            ),
             text: None,
             steps: None,
             routine: None,
@@ -2265,6 +2269,8 @@ pub struct Paused {
     pub steps: Vec<String>,
     /// What the user corrected while it ran, oldest first.
     pub fixes: Vec<String>,
+    /// Its checklist, if it had one.
+    pub parts: crate::checklist::List,
 }
 
 static PAUSED: std::sync::Mutex<Option<Paused>> = std::sync::Mutex::new(None);
@@ -2286,6 +2292,12 @@ pub fn take_paused(goal: &str) -> Option<Paused> {
     }
 }
 
+/// The stopped voice task that can go on, in the user's words.
+pub fn paused_goal() -> Option<String> {
+    let p = PAUSED.lock().unwrap_or_else(|e| e.into_inner());
+    p.as_ref().map(|p| p.goal.clone())
+}
+
 /// What Go on has to pick up again.
 #[derive(Debug, Clone, Serialize)]
 pub struct Resumed {
@@ -2300,11 +2312,7 @@ pub struct Resumed {
 #[tauri::command]
 pub fn screen_resume() -> Resumed {
     resume();
-    let plan = PAUSED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .map(|p| p.goal.clone());
+    let plan = paused_goal();
     Resumed {
         main: plan.is_none() && BY_MAIN.load(Ordering::SeqCst),
         plan,

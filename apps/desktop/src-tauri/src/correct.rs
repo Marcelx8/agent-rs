@@ -230,6 +230,13 @@ pub fn meaning(text: &str, card: bool) -> Meaning {
                 Meaning::CarryOn
             }
         }
+        s if crate::router::goes_on(s) => {
+            if card {
+                Meaning::PressYes
+            } else {
+                Meaning::CarryOn
+            }
+        }
         "mute" | "quiet" | "be quiet" | "shut up" | "stop talking" | "stop reading" | "silence"
         | "hush" => Meaning::Voice,
         s if crate::instant::parse(s).is_some_and(|i| i.is_sound()) => Meaning::Voice,
@@ -509,6 +516,7 @@ mod tests {
             "resume",
             "yes",
             "Okay",
+            "carry on with the list",
         ] {
             assert_eq!(m(s), Meaning::CarryOn, "{s}");
         }

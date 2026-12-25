@@ -297,6 +297,7 @@ export type Intent =
   | { kind: "instant"; what: string }
   | { kind: "replay"; said: string }
   | { kind: "plan"; text: string }
+  | { kind: "goOn"; goal: string }
   | { kind: "quick"; text: string }
   | { kind: "prompt"; text: string }
   | { kind: "unclear"; reason: string };

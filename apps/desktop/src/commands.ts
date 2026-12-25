@@ -10,6 +10,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
 import { api, type AppOption, type Intent, type PlanStep, type Task } from "./api";
+import { progress, type Part } from "./checklist";
 import { afterWords } from "./correction";
 import { getState, openScreen, selectTask } from "./state";
 import { parseReply } from "./session";
@@ -50,6 +51,8 @@ export interface Pill {
   open: string | null;
   /** Offer a way into Settings (the key couldn't be set). */
   settings?: boolean;
+  /** The checklist of the screen task that's running. */
+  parts?: Part[];
 }
 
 let pill: Pill = { phase: "idle", text: "", level: 0, speech: false, need: null, open: null };
@@ -60,7 +63,7 @@ const setPill = (p: Partial<Pill>) => {
 };
 let hideTimer = 0;
 function settle(p: Partial<Pill>, ms = 3500) {
-  setPill(p);
+  setPill({ parts: undefined, ...p });
   window.clearTimeout(hideTimer);
   hideTimer = window.setTimeout(() => setPill({ phase: "idle", text: "", need: null, open: null, settings: false }), ms);
 }
@@ -71,10 +74,10 @@ export function dismissPill() {
 
 /** Say what a running screen task is doing. Stays up until the task ends, and
  *  leaves the pill alone while it's listening. */
-function taskPill(text: string) {
+function taskPill(text: string, parts?: Part[]) {
   if (session || pill.phase === "listening") return;
   window.clearTimeout(hideTimer);
-  setPill({ phase: "thinking", level: 0, speech: false, text, need: null, open: null });
+  setPill({ phase: "thinking", level: 0, speech: false, text, need: null, open: null, ...(parts && { parts }) });
 }
 
 /** The pill outside React (the companion shows its words by the orb). */
@@ -217,7 +220,7 @@ async function startListening() {
   window.clearTimeout(hideTimer);
   // Barge-in: the key always stops a reply being read.
   voice.stop();
-  setPill({ phase: "listening", text: "", level: 0, speech: false, ready: false, need: null, open: null });
+  setPill({ phase: "listening", text: "", level: 0, speech: false, ready: false, need: null, open: null, parts: undefined });
   let id: number;
   try {
     id = await api.listenStart();
@@ -340,10 +343,19 @@ export const taskRunning = () => tasks > 0;
 export async function runPlan(goal: string, opts: { companion?: boolean; log?: (line: string) => void } = {}, goOn = false) {
   tasks++;
   taskPill(`Working on "${goal}"…`);
-  const off = listen<PlanStep>("screen-plan-step", ({ payload: p }) => {
-    opts.log?.(`planner ${p.n}: ${p.line} -> ${p.said}`);
-    taskPill(`Step ${p.n}: ${p.line}`);
-  });
+  // A longer job is a list of parts, ticked off as they're done.
+  let parts: Part[] = [];
+  const offs = [
+    listen<PlanStep>("screen-plan-step", ({ payload: p }) => {
+      opts.log?.(`planner ${p.n}: ${p.line} -> ${p.said}`);
+      taskPill(parts.length ? progress(parts, p.line) : `Step ${p.n}: ${p.line}`, parts);
+    }),
+    listen<Part[]>("screen-plan-parts", ({ payload }) => {
+      parts = payload;
+      opts.log?.(`planner list: ${parts.map((p) => `${p.text} (${p.state})`).join(", ")}`);
+      taskPill(progress(parts), parts);
+    }),
+  ];
   let r;
   try {
     r = await api.screenPlan(goal, goOn);
@@ -352,7 +364,7 @@ export async function runPlan(goal: string, opts: { companion?: boolean; log?: (
     return settle({ phase: "error", text: String(e) }, 6000);
   } finally {
     tasks--;
-    void off.then((f) => f());
+    offs.forEach((off) => void off.then((f) => f()));
   }
   if (opts.companion) void voice.play(`plan:${Date.now()}`, r.said);
   return settle({ phase: r.done ? "done" : "error", text: r.said }, 6000);
@@ -497,9 +509,11 @@ async function act(intent: Intent, heard: string, current: string | null, tier: 
       if (opts.companion) void voice.play(`replay:${Date.now()}`, r.said);
       return settle({ phase: r.done ? "done" : "error", text: r.said }, 6000);
     }
-    case "plan": {
+    case "plan":
       return runPlan(intent.text, opts);
-    }
+    case "goOn":
+      // The list that stopped part way: their yes to it still stands.
+      return runPlan(intent.goal, opts, true);
     case "openApp": {
       if (intent.confirm) {
         // Only a guess: ask first, and open on a yes.

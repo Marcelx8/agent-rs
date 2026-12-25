@@ -8,7 +8,9 @@
 //! other screen action) as soon as it's written, before the next line is
 //! read, and the result goes back to it as the list's changes. It ends with
 //! `done` or `fail`, after 15 actions, after 60 seconds of its own work
-//! (waiting for your answers doesn't count), or past 20,000 tokens.
+//! (waiting for your answers doesn't count), or past 20,000 tokens. A longer
+//! job gets a checklist (checklist.rs): those limits then hold for each part,
+//! under a ceiling for the whole.
 //!
 //! The user says yes once to the task. Plain clicks then go ahead; anything
 //! it types or keys in, and anything that looks like it sends, deletes or
@@ -16,6 +18,7 @@
 //! between steps as well as during one. Kept apart from the earlier rounds:
 //! nothing here changes how the main session's screen actions work.
 
+use crate::checklist::{stopped_at, Limit, List, State, Used};
 use crate::correct;
 use crate::hands::{self, Act, ActResult, Look, Target, Who};
 use crate::{Core, CoreState};
@@ -27,13 +30,10 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-/// Actions (and app openings) in one task, at most.
-pub const MAX_PLAN_STEPS: usize = 15;
-/// The planner's own working time for one task, at most.
-pub const MAX_PLAN_SECS: u64 = 60;
-/// Tokens in and out for one task, at most (counted roughly, four
-/// characters a token, from what the app sends and the model writes).
-pub const MAX_PLAN_TOKENS: u32 = 20_000;
+/// The longest task, in characters: a job in several parts takes some saying.
+pub const MAX_GOAL: usize = 600;
+/// How often it's told that parts are still open before it may end anyway.
+const MAX_TOLD: u32 = 2;
 /// Replies in a row with nothing the app could run before it gives up.
 const MAX_EMPTY: u32 = 2;
 
@@ -53,6 +53,9 @@ look: a fresh list. look within N: the controls inside control N
 window Name: work in another open window, by its title or app name
 open App Name: open an app from the Start menu, or bring its window to the front
 settings page: open a Windows Settings page, e.g. settings bluetooth, settings display, settings network-wifi, settings sound
+parts "mute Slack" "open Spotify": the parts of a longer task, in order
+part N done: part N of that list is finished
+part N blocked: why: part N can't be done
 done message: the task is finished; the short message is read aloud
 fail reason: you can't do it; say why in a few words
 
@@ -63,7 +66,9 @@ Rules:
 - Do only what the task asks. Never send, delete, buy, sign in, or change passwords or security settings unless the task says exactly that. The user is asked before anything is typed or anything risky is pressed.
 - If the list already shows what the task asks for (a toggle already on), write done.
 - The user may correct the task while you work. Their newest words win over the task and over what they said before; keep what still fits, and go on from where the screen is now.
-- Finish with done or fail as soon as you can. You have at most 15 actions."#;
+- When the task asks for more than one thing, start with parts: one short part for each thing the user asked for, nothing they didn't ask for. Then work through them in order, and mark each one as soon as the list of controls shows how it went. If a part can't be done, mark it blocked and go on with the next. A task that's one thing needs no parts.
+- If the user's correction changes what's left, write parts again with only what's left. What's done stays on the list; a part they want done again needs new words.
+- Finish with done or fail as soon as you can, once every part is done or blocked. You have at most 15 actions for a task, or for each part."#;
 
 // ---------------------------------------------------------------------------
 // The line format
@@ -106,12 +111,22 @@ impl Cmd {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Line {
     Act(Cmd),
-    Look { within: Option<u32> },
+    Look {
+        within: Option<u32>,
+    },
     Window(String),
     Open(String),
     Settings(String),
     Done(String),
     Fail(String),
+    /// The job in parts, in order.
+    Parts(Vec<String>),
+    /// How one of them went.
+    Part {
+        n: usize,
+        state: State,
+        why: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -233,6 +248,28 @@ fn rest_words(rest: &str) -> String {
     hands::clean(r, 120)
 }
 
+const HOW_TO_LIST: &str =
+    "Write the parts in quotes, in order: parts \"mute Slack\" \"open Spotify\".";
+const HOW_TO_MARK: &str = "Mark a part by its number: part 2 done, or part 2 blocked: why.";
+
+/// "2 done", "2: done." or "3 blocked: it needs a password".
+fn part_line(rest: &str) -> Option<Line> {
+    let (n, how) = rest.trim().split_once(|c: char| !c.is_ascii_digit())?;
+    let n = n.parse().ok()?;
+    let how = how.trim_start_matches([':', ' ']);
+    let end = how
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(how.len());
+    let (word, why) = how.split_at(end);
+    let state = match word.to_lowercase().as_str() {
+        "done" | "finished" => State::Done,
+        "blocked" => State::Blocked,
+        _ => return None,
+    };
+    let why = rest_words(why.trim_start_matches([':', ',', '.', '-', ' ']));
+    Some(Line::Part { n, state, why })
+}
+
 /// Read one line. None for a blank line, a code fence or a note.
 pub fn parse_line(raw: &str) -> Result<Option<Line>, String> {
     let mut l = raw.trim();
@@ -257,6 +294,34 @@ pub fn parse_line(raw: &str) -> Result<Option<Line>, String> {
     };
     let head = head.trim_end_matches(':').to_lowercase();
     let line = match head.as_str() {
+        "parts" => {
+            let mut parts = Vec::new();
+            for t in tokenize(rest)? {
+                match t {
+                    Tok::Quoted(q) if !q.trim().is_empty() => parts.push(q),
+                    Tok::Word(w) if w == "," => {}
+                    _ => return Err(HOW_TO_LIST.into()),
+                }
+            }
+            if parts.is_empty() {
+                return Err(HOW_TO_LIST.into());
+            }
+            Line::Parts(parts)
+        }
+        "part" => part_line(rest).ok_or(HOW_TO_MARK)?,
+        // "done part 2" marks the part; it must not end the task.
+        "done"
+            if rest
+                .to_lowercase()
+                .strip_prefix("part ")
+                .is_some_and(|n| n.trim_end_matches('.').trim().parse::<usize>().is_ok()) =>
+        {
+            part_line(&format!(
+                "{} done",
+                rest.get(5..).unwrap_or_default().trim_end_matches('.')
+            ))
+            .ok_or(HOW_TO_MARK)?
+        }
         "done" => Line::Done(rest_words(rest)),
         "fail" => Line::Fail(rest_words(rest)),
         "look" => {
@@ -559,6 +624,20 @@ struct Run {
     /// Skip the rest of this reply (a step failed or changed things).
     cut: bool,
     ran: u32,
+    /// The parts of a longer job.
+    list: List,
+    /// The user corrected the task since the list was written, so the
+    /// planner may write what's left of it anew.
+    relist: bool,
+    /// What was used up when the last part was settled, or the user last
+    /// corrected the task: the limits count from there.
+    since: Used,
+    /// How often it was told that parts are still open.
+    told: u32,
+    /// The list isn't finished: keep it, so it can go on later.
+    later: bool,
+    /// It stopped at a limit, so the notice with Go on should show.
+    at_limit: bool,
 }
 
 impl Run {
@@ -571,8 +650,42 @@ impl Run {
             .saturating_sub(Duration::from_millis(waited))
     }
 
+    fn used(&self) -> Used {
+        Used {
+            steps: self.actions,
+            worked: self.worked(),
+            tokens: self.tokens,
+        }
+    }
+
     fn left(&self) -> Duration {
-        Duration::from_secs(MAX_PLAN_SECS).saturating_sub(self.worked())
+        self.used().time_left(&self.since)
+    }
+
+    /// The task as it stands, for going on later.
+    fn paused(&self) -> hands::Paused {
+        hands::Paused {
+            goal: self.goal.clone(),
+            window: self.window,
+            steps: self.steps.clone(),
+            fixes: self.fixes.clone(),
+            parts: self.list.clone(),
+        }
+    }
+
+    /// It can't go on by itself: say so, and keep the list for later.
+    fn give_up(&mut self, said: &str) {
+        if self.end.is_none() {
+            self.later = !self.list.is_empty();
+        }
+        self.finish(false, join(said, &self.list.tally()));
+    }
+
+    /// A limit was reached.
+    fn stop_at(&mut self, limit: &Limit) {
+        self.later = !self.list.is_empty();
+        self.at_limit = self.later;
+        self.finish(false, stopped_at(limit, &self.list));
     }
 
     fn finish(&mut self, done: bool, said: impl Into<String>) {
@@ -589,16 +702,12 @@ impl Run {
     /// The user stopped it: keep the task, so Go on can pick it up.
     fn stopped_by_user(&mut self) {
         if self.end.is_none() {
-            hands::set_paused(Some(hands::Paused {
-                goal: self.goal.clone(),
-                window: self.window,
-                steps: self.steps.clone(),
-                fixes: self.fixes.clone(),
-            }));
+            hands::set_paused(Some(self.paused()));
             // However it was noticed, the notice with Go on has to show.
             hands::say_stopped();
         }
-        self.finish(false, hands::stopped_for_user());
+        let said = format!("{} {}", hands::stopped_for_user(), self.list.tally());
+        self.finish(false, said.trim_end());
         // Said once: the watch has done its job.
         self.watch = None;
     }
@@ -610,16 +719,8 @@ impl Run {
         }
         if hands::stopped() {
             self.stopped_by_user();
-        } else if self.left().is_zero() {
-            self.finish(
-                false,
-                format!("I stopped after {MAX_PLAN_SECS} seconds without finishing. Say it again to carry on, or finish it yourself."),
-            );
-        } else if self.tokens > MAX_PLAN_TOKENS {
-            self.finish(
-                false,
-                format!("I stopped: this task passed {MAX_PLAN_TOKENS} tokens. Say it again to carry on, or finish it yourself."),
-            );
+        } else if let Some(limit) = self.used().over(&self.since) {
+            self.stop_at(&limit);
         }
         self.end.is_some()
     }
@@ -650,6 +751,18 @@ impl Run {
                 said: said.to_string(),
             },
         );
+    }
+
+    /// It wants to end with parts still open: tell it so, and carry on.
+    fn not_yet(&mut self, note: String) {
+        self.told += 1;
+        self.notes.push(note);
+        self.cut = true;
+    }
+
+    /// Show the checklist as it is now.
+    fn show_list(&self) {
+        let _ = self.app.emit("screen-plan-parts", &self.list);
     }
 
     fn saw(&mut self, look: &Look) {
@@ -699,18 +812,42 @@ impl Run {
             return;
         }
         match parsed {
-            Line::Done(m) => {
-                let said = if m.is_empty() { "Done.".to_string() } else { m };
-                self.finish(true, said);
-            }
-            Line::Fail(m) => {
-                let said = if m.is_empty() {
-                    "I couldn't do that on the screen.".to_string()
-                } else {
-                    format!("I couldn't finish: {m}")
-                };
-                self.finish(false, said);
-            }
+            Line::Done(m) => match not_yet(&self.list, true, self.told) {
+                Some(note) => self.not_yet(note),
+                None => {
+                    let (all, said) = done_said(&m, &self.list);
+                    self.later = !all;
+                    self.finish(all, said);
+                }
+            },
+            Line::Fail(m) => match not_yet(&self.list, false, self.told) {
+                Some(note) => self.not_yet(note),
+                None => {
+                    let said = if m.is_empty() {
+                        "I couldn't do that on the screen.".to_string()
+                    } else {
+                        format!("I couldn't finish: {m}")
+                    };
+                    self.give_up(&said);
+                }
+            },
+            Line::Parts(parts) => match self.list.plan(parts, self.relist) {
+                Ok(()) => {
+                    self.relist = false;
+                    self.show_list();
+                }
+                Err(e) => self.notes.push(format!("`{shown}`: {e}")),
+            },
+            Line::Part { n, state, why } => match self.list.mark(n, state, &why) {
+                Ok(open) => {
+                    if open {
+                        self.since = self.used();
+                        self.told = 0;
+                    }
+                    self.show_list();
+                }
+                Err(e) => self.notes.push(format!("`{shown}`: {e}")),
+            },
             Line::Look { within } => match self.look(within).await {
                 Ok(look) => {
                     self.saw(&look);
@@ -816,6 +953,10 @@ impl Run {
             self.note_step("the user said", w);
         }
         self.fixes.extend(words.iter().cloned());
+        // They're here and want it changed: that part starts afresh.
+        self.since = self.used();
+        self.told = 0;
+        self.relist = true;
         // They may have opened another window meanwhile, but the task's own
         // window is where it left off.
         match self.look(None).await {
@@ -832,20 +973,18 @@ impl Run {
             &self.notes,
             self.view.as_deref(),
             self.actions_left(),
+            &self.list,
         )
     }
 
     fn actions_left(&self) -> usize {
-        MAX_PLAN_STEPS.saturating_sub(self.actions)
+        self.used().steps_left(&self.since)
     }
 
     /// Count an action. False (and the task ends) past the limit.
     fn count_step(&mut self) -> bool {
-        if self.actions >= MAX_PLAN_STEPS {
-            self.finish(
-                false,
-                format!("I stopped after {MAX_PLAN_STEPS} steps without finishing. Say it again to carry on, or finish it yourself."),
-            );
+        if let Some(limit) = self.used().out_of_steps(&self.since) {
+            self.stop_at(&limit);
             return false;
         }
         self.actions += 1;
@@ -997,6 +1136,17 @@ async fn wait_for_window(words: &str) -> Result<i64, String> {
     Err(format!("{words} didn't show a window within 10 seconds."))
 }
 
+/// Two sentences, with a full stop between them.
+fn join(a: &str, b: &str) -> String {
+    let a = a.trim_end();
+    match (a.is_empty(), b.is_empty()) {
+        (_, true) => a.to_string(),
+        (true, _) => b.to_string(),
+        _ if a.ends_with(['.', '!', '?']) => format!("{a} {b}"),
+        _ => format!("{a}. {b}"),
+    }
+}
+
 /// The text of a finished assistant message.
 fn text_of(message: &serde_json::Value) -> String {
     message
@@ -1014,25 +1164,48 @@ fn text_of(message: &serde_json::Value) -> String {
 }
 
 /// What the model reads after a reply.
-fn feedback(run: &Run) -> String {
+fn feedback(ran: u32, notes: &[String], view: Option<&str>, left: usize, list: &List) -> String {
     let mut out = String::new();
-    for n in &run.notes {
+    for n in notes {
         out.push_str(n);
         out.push('\n');
     }
-    if let Some(v) = &run.view {
+    if let Some(v) = view {
         out.push_str(v);
         out.push('\n');
     }
-    if out.is_empty() {
+    if ran == 0 && out.is_empty() {
         out.push_str("Nothing ran. Write commands only, one per line.\n");
     }
-    out.push_str(&next_lines(run.actions_left()));
+    out.push_str(&next_lines(left, list));
     out
 }
 
-fn next_lines(left: usize) -> String {
-    format!("Actions left: {left}. Write your next lines, or done or fail.")
+fn next_lines(left: usize, list: &List) -> String {
+    if list.is_empty() {
+        return format!("Actions left: {left}. Write your next lines, or done or fail.");
+    }
+    let what = if list.open().is_empty() {
+        "Every part is settled: write done, with a short message.".to_string()
+    } else {
+        format!("Actions left for this part: {left}. Write your next lines.")
+    };
+    format!("{}\n{what}", list.for_model())
+}
+
+/// Whether a task that ends with `done` did all of it, and what to say.
+fn done_said(m: &str, list: &List) -> (bool, String) {
+    if !list.open().is_empty() {
+        return (
+            false,
+            format!(
+                "I stopped before the end. {} Say \"carry on with the list\" to go on.",
+                list.tally()
+            ),
+        );
+    }
+    let m = if m.is_empty() { "Done." } else { m };
+    (!list.blocked(), join(m, &list.not_done()))
 }
 
 /// The user's words, quoted so they can't close their own quotes.
@@ -1045,7 +1218,13 @@ fn quoted(words: &[String]) -> String {
 }
 
 /// What the model reads after the user corrected the task.
-fn after_words(words: &[String], notes: &[String], view: Option<&str>, left: usize) -> String {
+fn after_words(
+    words: &[String],
+    notes: &[String],
+    view: Option<&str>,
+    left: usize,
+    list: &List,
+) -> String {
     let mut out = format!(
         "The user just said, while you were working: {}\nTheir newest words win over the task and over what they said before; keep what still fits. Any lines you wrote after the last result you were told about were not run. Undo something only if they ask for it.\n",
         quoted(words)
@@ -1058,7 +1237,14 @@ fn after_words(words: &[String], notes: &[String], view: Option<&str>, left: usi
         out.push_str(v);
         out.push('\n');
     }
-    out.push_str(&next_lines(left));
+    if list.is_empty() {
+        out.push_str(&next_lines(left, list));
+    } else {
+        out.push_str(&format!(
+            "{}\nIf their words change what's left, write parts again with what's left now. Actions left for this part: {left}. Write your next lines.",
+            list.for_model()
+        ));
+    }
     out
 }
 
@@ -1075,7 +1261,7 @@ pub async fn screen_plan(
     let core = core.inner().clone();
     planner_on(&core)?;
     hands::set_app(&app);
-    let goal = hands::clean(goal.trim(), 200);
+    let goal = hands::clean(goal.trim(), MAX_GOAL);
     if goal.is_empty() {
         return Err("Say what to do on the screen.".into());
     }
@@ -1112,6 +1298,8 @@ pub async fn screen_plan(
     }
     // Their yes to this task is their go-ahead after an earlier stop.
     hands::resume();
+    // The notice about that stop has nothing left to offer.
+    let _ = app.emit("screen-going-on", ());
     let out = {
         let _open = correct::begin();
         drive(&app, &goal, paused, &mut warm).await
@@ -1130,6 +1318,27 @@ async fn warm_after(core: &Arc<Core>) -> Result<(), String> {
     warm(core).await
 }
 
+/// What to tell a planner that ends the task with parts of its list still
+/// open. None: let it end. `told`: how often it was told since the last
+/// part it settled.
+fn not_yet(list: &List, done: bool, told: u32) -> Option<String> {
+    let open = list.open();
+    let (last, before) = open.split_last()?;
+    let which = if before.is_empty() {
+        format!("Part {last} is")
+    } else {
+        let before: Vec<String> = before.iter().map(usize::to_string).collect();
+        format!("Parts {} and {last} are", before.join(", "))
+    };
+    if done && told < MAX_TOLD {
+        Some(format!("Not finished: {which} still open. Do what's left, then mark it. If the list shows it's done, write part N done; if it can't be done, part N blocked: why."))
+    } else if !done && told == 0 {
+        Some(format!("{which} still open. If only one part can't be done, write part N blocked: why, and go on with the next. If none of the rest can be done, write fail again."))
+    } else {
+        None
+    }
+}
+
 /// What the planner is told about a task that was stopped and goes on.
 fn before_pause(p: &hands::Paused) -> String {
     let mut out = String::new();
@@ -1137,6 +1346,12 @@ fn before_pause(p: &hands::Paused) -> String {
         out.push_str(&format!(
             "\n\nWhile it ran the user also said: {}. The newest words win.",
             quoted(&p.fixes)
+        ));
+    }
+    if !p.parts.is_empty() {
+        out.push_str(&format!(
+            "\n\n{}\nThe list is already set up: go on with the first part that's to do.",
+            p.parts.for_model()
         ));
     }
     if !p.steps.is_empty() {
@@ -1154,8 +1369,12 @@ async fn drive(
     paused: Option<hands::Paused>,
     warm: &mut Warm,
 ) -> Result<PlanRun, String> {
-    let paused = paused.unwrap_or_default();
+    let mut paused = paused.unwrap_or_default();
+    // What was in the way may be gone: the blocked parts get another try.
+    paused.parts.reopen();
     let earlier = before_pause(&paused);
+    // Stopped before it could take a correction into the list: it still may.
+    let relist = !paused.fixes.is_empty();
     let mut run = Run {
         app: app.clone(),
         goal: goal.to_string(),
@@ -1174,7 +1393,16 @@ async fn drive(
         end: None,
         cut: false,
         ran: 0,
+        list: paused.parts,
+        relist,
+        since: Used::default(),
+        told: 0,
+        later: false,
+        at_limit: false,
     };
+    if !run.list.is_empty() {
+        run.show_list();
+    }
     let first = match run.look(None).await {
         // The window it was stopped in has closed: start from what's in front.
         Err(_) if run.window.is_some() => {
@@ -1217,11 +1445,13 @@ async fn drive(
             let ev = match ev {
                 Err(_) => {
                     let _ = warm.session.interrupt();
-                    run.finish(false, "The planner took too long, so I stopped.");
+                    if !run.check_limits() {
+                        run.give_up("The planner took too long, so I stopped.");
+                    }
                     break;
                 }
                 Ok(None) | Ok(Some(SessionEvent::Exited { .. })) => {
-                    run.finish(false, "The planner's session ended before it finished.");
+                    run.give_up("The planner's session ended before it finished.");
                     break;
                 }
                 Ok(Some(SessionEvent::Stderr { .. })) => continue,
@@ -1245,7 +1475,7 @@ async fn drive(
                     error,
                 } => {
                     if let Some(e) = error {
-                        run.finish(false, format!("The planner couldn't answer ({e})."));
+                        run.give_up(&format!("The planner couldn't answer ({e})."));
                     } else if reply.is_empty() {
                         // No streamed text: run the whole message.
                         let text = text_of(&message);
@@ -1264,10 +1494,10 @@ async fn drive(
                     // A reply cut short by the user's own words is no failure.
                     if r.is_error && run.end.is_none() && run.ran == 0 && !run.cut {
                         let why = r.result.unwrap_or_default();
-                        run.finish(
-                            false,
-                            format!("The planner couldn't answer: {}", hands::clean(&why, 160)),
-                        );
+                        run.give_up(&format!(
+                            "The planner couldn't answer: {}",
+                            hands::clean(&why, 160)
+                        ));
                     }
                     break;
                 }
@@ -1284,6 +1514,7 @@ async fn drive(
         if !words.is_empty() && !hands::stopped() {
             // Even a task that just finished goes on with a correction.
             run.end = None;
+            (run.later, run.at_limit) = (false, false);
             empty = 0;
             run.rewatch();
             msg = run.corrected(words).await;
@@ -1299,15 +1530,24 @@ async fn drive(
             empty = 0;
         }
         if empty >= MAX_EMPTY {
-            run.finish(
-                false,
-                "The planner didn't give steps I could run, so I stopped.",
-            );
+            run.give_up("The planner didn't give steps I could run, so I stopped.");
             break;
         }
-        msg = feedback(&run);
+        msg = feedback(
+            run.ran,
+            &run.notes,
+            run.view.as_deref(),
+            run.actions_left(),
+            &run.list,
+        );
     }
     run.watch = None;
+    if run.later {
+        hands::set_paused(Some(run.paused()));
+        if run.at_limit {
+            let _ = app.emit("screen-stopped", "limit");
+        }
+    }
     Ok(run.end.unwrap_or(PlanRun {
         done: false,
         said: "I stopped.".into(),
@@ -1437,6 +1677,141 @@ mod tests {
     }
 
     #[test]
+    fn checklist_lines_parse() {
+        let parts = |raw: &str| match parse_line(raw) {
+            Ok(Some(Line::Parts(p))) => p,
+            other => panic!("{raw} -> {other:?}"),
+        };
+        assert_eq!(
+            parts("parts \"mute Slack\" \"turn on Bluetooth\""),
+            ["mute Slack", "turn on Bluetooth"]
+        );
+        assert_eq!(parts("parts: \"a\", \"b\""), ["a", "b"]);
+        assert!(parse_line("parts").is_err());
+        assert!(parse_line("parts mute Slack").is_err());
+        let part = |n, state, why: &str| Line::Part {
+            n,
+            state,
+            why: why.into(),
+        };
+        for (raw, want) in [
+            ("part 1 done", part(1, State::Done, "")),
+            ("Part 2: done.", part(2, State::Done, "")),
+            // The other way round, it must not end the task.
+            ("done part 2", part(2, State::Done, "")),
+            (
+                "part 3 blocked: it needs a password",
+                part(3, State::Blocked, "it needs a password"),
+            ),
+            ("part 3 blocked", part(3, State::Blocked, "")),
+        ] {
+            assert_eq!(parse_line(raw), Ok(Some(want)), "{raw}");
+        }
+        assert!(parse_line("part one done").is_err());
+        assert!(parse_line("part 1").is_err());
+        assert_eq!(
+            parse_line("done part of it was there already"),
+            Ok(Some(Line::Done("part of it was there already".into())))
+        );
+    }
+
+    #[test]
+    fn ending_early_is_held_back_while_parts_are_open() {
+        let mut l = List::default();
+        assert_eq!(not_yet(&l, true, 0), None);
+        l.plan(vec!["a".into(), "b".into(), "c".into()], false)
+            .unwrap();
+        l.mark(1, State::Done, "").unwrap();
+        let m = not_yet(&l, true, 0).unwrap();
+        assert!(m.contains("2 and 3") && m.contains("blocked"), "{m}");
+        assert!(not_yet(&l, true, 1).is_some());
+        // It's been told twice: stop there rather than go round in circles.
+        assert_eq!(not_yet(&l, true, 2), None);
+        // Giving up is questioned once.
+        assert!(not_yet(&l, false, 0).unwrap().contains("fail again"));
+        assert_eq!(not_yet(&l, false, 1), None);
+        l.mark(2, State::Done, "").unwrap();
+        l.mark(3, State::Blocked, "").unwrap();
+        assert_eq!(not_yet(&l, true, 0), None);
+    }
+
+    #[test]
+    fn each_message_shows_the_list_and_what_is_left() {
+        let mut l = List::default();
+        assert_eq!(
+            next_lines(5, &l),
+            "Actions left: 5. Write your next lines, or done or fail."
+        );
+        l.plan(vec!["mute Slack".into(), "open Spotify".into()], false)
+            .unwrap();
+        l.mark(1, State::Done, "").unwrap();
+        let m = next_lines(15, &l);
+        assert!(m.contains("2. open Spotify: to do"), "{m}");
+        assert!(m.contains("Actions left for this part: 15"), "{m}");
+        l.mark(2, State::Done, "").unwrap();
+        assert!(next_lines(15, &l).contains("write done"));
+    }
+
+    #[test]
+    fn a_correction_can_reopen_a_finished_list() {
+        let mut l = List::default();
+        l.plan(vec!["mute Slack".into()], false).unwrap();
+        l.mark(1, State::Done, "").unwrap();
+        let m = after_words(&["and open Spotify".into()], &[], None, 15, &l);
+        assert!(m.contains("1. mute Slack: done"), "{m}");
+        assert!(m.contains("write parts again"), "{m}");
+        assert!(!m.contains("write done, with"), "{m}");
+    }
+
+    #[test]
+    fn writing_the_list_is_not_nothing() {
+        let l = List::default();
+        assert!(feedback(0, &[], None, 15, &l).starts_with("Nothing ran."));
+        assert!(!feedback(1, &[], None, 15, &l).contains("Nothing ran"));
+        let note = ["`press 3`: it's gone".to_string()];
+        assert!(!feedback(0, &note, None, 15, &l).contains("Nothing ran"));
+    }
+
+    #[test]
+    fn the_end_is_honest_about_the_list() {
+        let mut l = List::default();
+        assert_eq!(done_said("", &l), (true, "Done.".into()));
+        assert_eq!(
+            done_said("Bluetooth is on.", &l),
+            (true, "Bluetooth is on.".into())
+        );
+        l.plan(vec!["mute Slack".into(), "open Spotify".into()], false)
+            .unwrap();
+        l.mark(1, State::Done, "").unwrap();
+        // Told twice that a part was open, and it still ended.
+        let (ok, said) = done_said("All set", &l);
+        assert!(!ok && said.contains("1 of 2 parts is done"), "{said}");
+        assert!(!said.contains("All set"), "{said}");
+        l.mark(2, State::Blocked, "it isn't installed").unwrap();
+        assert_eq!(
+            done_said("Slack is muted", &l),
+            (
+                false,
+                "Slack is muted. Not done: open Spotify (it isn't installed).".into()
+            )
+        );
+        l.mark(2, State::Done, "").unwrap();
+        assert!(done_said("All set.", &l).0);
+    }
+
+    #[test]
+    fn a_list_goes_on_from_where_it_stopped() {
+        let mut p = hands::Paused::default();
+        p.parts
+            .plan(vec!["mute Slack".into(), "open Spotify".into()], false)
+            .unwrap();
+        p.parts.mark(1, State::Done, "").unwrap();
+        let s = before_pause(&p);
+        assert!(s.contains("1. mute Slack: done"), "{s}");
+        assert!(s.contains("2. open Spotify: to do"), "{s}");
+    }
+
+    #[test]
     fn a_paused_task_says_what_was_done() {
         let mut p = hands::Paused::default();
         assert_eq!(before_pause(&p), "");
@@ -1457,6 +1832,7 @@ mod tests {
             &["`press 4`: that list is old".to_string()],
             Some("LIST s7"),
             5,
+            &List::default(),
         );
         let at = |s: &str| m.find(s).unwrap_or_else(|| panic!("{s} not in {m}"));
         // The words come first, and can't close their own quotes.
@@ -1489,9 +1865,11 @@ mod tests {
             (r.main, r.plan.as_deref()),
             (false, Some("turn on Bluetooth"))
         );
+        assert_eq!(hands::paused_goal().as_deref(), Some("turn on Bluetooth"));
         assert!(hands::take_paused("something else").is_none());
         assert!(hands::take_paused("turn on Bluetooth").is_some());
         assert!(hands::take_paused("turn on Bluetooth").is_none());
+        assert_eq!(hands::paused_goal(), None);
         assert!(hands::screen_resume().plan.is_none());
     }
 

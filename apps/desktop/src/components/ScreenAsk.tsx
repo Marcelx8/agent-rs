@@ -11,6 +11,7 @@ const STOPPED: Record<Why, string> = {
   mouse: "Paused: you moved the mouse, so agent-rs handed control back. Go on picks the task up again.",
   key: "Paused: you pressed a key, so agent-rs handed control back. Go on picks the task up again.",
   voice: "Paused: you said stop. Go on picks the task up again.",
+  limit: "Stopped at its limit with parts of the list left. Go on picks the list up again.",
 };
 
 /** The main session wants to click or type in another window: one yes/no
@@ -34,6 +35,8 @@ export function ScreenAsk() {
         setAsk(null);
         setStopped(whyStopped(why));
       }),
+      // Picked up again by voice: there's nothing left to go on with here.
+      on("screen-going-on", () => setStopped(null)),
     ];
     return () => offs.forEach((p) => p.then((f) => f()));
   }, []);
@@ -116,7 +119,7 @@ export function ScreenAsk() {
             )}
             {ask.start && (
               <p className="text-[12px] text-muted mt-1">
-                After this yes it clicks on its own, one step at a time. It asks again before it types, presses keys, or does anything that sends, deletes or pays. Touching the mouse or keys stops it. To change it, hold your voice key and say what you want instead.
+                After this yes it clicks on its own, one step at a time. It asks again before it types, presses keys, or does anything that sends, deletes or pays. Touching the mouse or keys stops it. To change it, hold your voice key and say what you want instead. If you asked for more than one thing, it works through them as a list.
               </p>
             )}
             {typing && ask.text?.includes("\n") && (
