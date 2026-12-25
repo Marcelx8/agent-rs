@@ -97,7 +97,16 @@ pub fn ensure_session(
         l.error = None;
         l.auth_error = false;
     });
-    let (session, events) = ChatSession::spawn(&launch).map_err(|e| e.to_string())?;
+    let (session, events) = ChatSession::spawn(&launch).map_err(|e| {
+        // Never left on "starting": the next message can try again, and the
+        // session says why this one didn't open.
+        let why = e.to_string();
+        core.set_live(app, task_id, |l| {
+            l.state = "stopped".into();
+            l.error = Some(why.clone());
+        });
+        why
+    })?;
     let generation = GENERATION.fetch_add(1, Ordering::Relaxed);
     core.chats.lock().unwrap().insert(
         task_id.to_string(),
@@ -297,11 +306,14 @@ async fn pump(
                         _ => (false, false),
                     }
                 };
-                core.record(
-                    &app,
-                    &task_id,
-                    json!({ "kind": "session_end", "code": code }),
-                );
+                // A process that was already replaced ends quietly: the session goes on.
+                if mine {
+                    core.record(
+                        &app,
+                        &task_id,
+                        json!({ "kind": "session_end", "code": code }),
+                    );
+                }
                 if mine && user_stop {
                     // End session: a stop the person asked for, not a crash.
                     core.record(
@@ -454,6 +466,10 @@ pub fn describe_tool(name: &str, input: &Value) -> String {
         "mcp__agentrs__send_to_session" => "Messaging a session".into(),
         "mcp__agentrs__read_session" => "Reading a session".into(),
         "mcp__agentrs__list_sessions" => "Checking on sessions".into(),
+        "mcp__agentrs__stop_session" => "Interrupting a session".into(),
+        "mcp__agentrs__local_model_status" => "Checking the local model".into(),
+        "mcp__agentrs__look_at_screen" => "Looking at your screen".into(),
+        "mcp__agentrs__act_on_screen" => "Working on your screen".to_string(),
         n if n.starts_with("mcp__") => {
             let mut parts = n.splitn(3, "__").skip(1);
             let server = parts.next().unwrap_or("a tool");
@@ -623,15 +639,9 @@ pub async fn send_message(
     // The log keeps the small preview only; the full image goes to Claude.
     let thumbs: Vec<&str> = images.iter().map(|i| i.thumb.as_str()).collect();
     // A 🙏 since the last message rides along with this one.
-    let sent = match thanks_waiting(&core, &task_id) {
-        Some(ts) => {
-            core.record(
-                &app,
-                &task_id,
-                json!({ "kind": "reaction_sent", "target": ts }),
-            );
-            format!("{}\n\n{text}", crate::style::THANKS)
-        }
+    let thanks = thanks_waiting(&core, &task_id);
+    let sent = match thanks {
+        Some(_) => format!("{}\n\n{text}", crate::style::THANKS),
         None => text.clone(),
     };
     let mut entry =
@@ -639,7 +649,15 @@ pub async fn send_message(
     if !thumbs.is_empty() {
         entry["images"] = json!(thumbs);
     }
-    send_content(&app, &core, &task_id, &sent, &blocks, entry)
+    send_content(&app, &core, &task_id, &sent, &blocks, entry)?;
+    if let Some(ts) = thanks {
+        core.record(
+            &app,
+            &task_id,
+            json!({ "kind": "reaction_sent", "target": ts }),
+        );
+    }
+    Ok(())
 }
 
 /// An image pasted into the message box.

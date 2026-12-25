@@ -72,6 +72,8 @@ const OWN_TOOLS: Record<string, string> = {
   read_session: "Read a session",
   stop_session: "Interrupted a session",
   local_model_status: "Checked the local model",
+  look_at_screen: "Looked at your screen",
+  act_on_screen: "Worked on your screen",
 };
 
 const BUILTIN: Record<string, string> = {
