@@ -155,7 +155,7 @@ pub fn tool_risk(tool_name: &str, input: &Value) -> Risk {
     // sessions in this app, and those sessions still ask for their own tools.
     if let Some(t) = tool_name.strip_prefix("mcp__agentrs__") {
         return match t {
-            "list_sessions" | "read_session" => Risk::Read,
+            "list_sessions" | "read_session" | "list_methods" | "run_status" => Risk::Read,
             _ => Risk::Reversible,
         };
     }
@@ -257,6 +257,14 @@ mod tests {
         assert_eq!(
             tool_risk("mcp__agentrs__read_session", &json!({})),
             Risk::Read
+        );
+        assert_eq!(
+            tool_risk("mcp__agentrs__list_methods", &json!({})),
+            Risk::Read
+        );
+        assert_eq!(
+            tool_risk("mcp__agentrs__run_method", &json!({})),
+            Risk::Reversible
         );
         assert_eq!(
             tool_risk("mcp__agentrs__send_to_session", &json!({})),

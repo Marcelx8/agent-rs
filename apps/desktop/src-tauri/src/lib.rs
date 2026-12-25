@@ -16,6 +16,7 @@ mod instant;
 mod listen;
 mod local;
 mod mcp;
+mod methods;
 mod planner;
 mod preview;
 mod pty;
@@ -59,6 +60,8 @@ pub struct Core {
     /// Held while a Claude process is started, so two callers (opening a
     /// session and sending to it at once) can't start two for one session.
     pub spawning: Mutex<()>,
+    /// Methods being played, by run id.
+    pub runs: Mutex<methods::Runs>,
 }
 
 /// Runtime state of a task, sent to the UI as `task-live`.
@@ -225,20 +228,34 @@ fn archive_task(
     task_id: String,
     archived: bool,
 ) -> Result<(), String> {
+    archive(&app, &core, &task_id, archived)?;
     if archived {
-        stop_everything_for(&core, &task_id);
-        core.set_live(&app, &task_id, |l| {
+        methods::turn_ended(&app, &core, &task_id, Err("The session was archived."));
+    }
+    Ok(())
+}
+
+pub(crate) fn archive(
+    app: &AppHandle,
+    core: &Arc<Core>,
+    task_id: &str,
+    archived: bool,
+) -> Result<(), String> {
+    if archived {
+        stop_everything_for(core, task_id);
+        core.set_live(app, task_id, |l| {
             l.state = "stopped".into();
             l.pending.clear();
         });
     }
-    core.update_task(&app, &task_id, false, |t| t.archived = archived);
+    core.update_task(app, task_id, false, |t| t.archived = archived);
     Ok(())
 }
 
 #[tauri::command]
 fn delete_task(app: AppHandle, core: CoreState<'_>, task_id: String) -> Result<(), String> {
     stop_everything_for(&core, &task_id);
+    methods::turn_ended(&app, &core, &task_id, Err("The session was deleted."));
     core.store
         .lock()
         .unwrap()
@@ -770,6 +787,7 @@ pub fn run() {
                     None
                 }
             };
+            let runs = methods::load_runs(store.dir());
             app.manage(Arc::new(Core {
                 store: Mutex::new(store),
                 chats: Mutex::new(HashMap::new()),
@@ -779,6 +797,7 @@ pub fn run() {
                 mcp: Mutex::new(mcp),
                 locals: Mutex::new(HashMap::new()),
                 spawning: Mutex::new(()),
+                runs: Mutex::new(runs),
             }));
             if settings.check_login_on_start && !settings.local_only {
                 // Use the saved /login once, so a stale token shows up as
@@ -830,6 +849,17 @@ pub fn run() {
             claude::claude_login_info,
             claude::task_commands,
             mcp::open_main_session,
+            methods::methods_list,
+            methods::method_save,
+            methods::method_delete,
+            methods::method_export,
+            methods::runs_list,
+            methods::run_start,
+            methods::run_approve,
+            methods::run_change,
+            methods::run_retry,
+            methods::run_stop,
+            methods::run_delete,
             local::local_info,
             voice::voice_status,
             voice::tts_speak,

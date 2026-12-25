@@ -288,6 +288,13 @@ fn openai_tools() -> Value {
             .as_array()
             .into_iter()
             .flatten()
+            // Methods run on Claude sessions, so a local model isn't offered them.
+            .filter(|t| {
+                !matches!(
+                    t["name"].as_str(),
+                    Some("list_methods" | "run_method" | "run_status" | "save_method")
+                )
+            })
             .map(|t| {
                 json!({
                     "type": "function",
@@ -658,6 +665,7 @@ async fn turn(
     // Idle before telling the main session, so a reply to the report runs.
     core.set_live(app, task_id, |l| l.state = "idle".into());
     crate::mcp::report_to_main(app, core, task_id, &r);
+    crate::methods::finished(app, core, task_id, &r);
     Ok(())
 }
 

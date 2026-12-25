@@ -88,6 +88,13 @@ pub fn ensure_session(
             format!("{style}\n\n{}", crate::mcp::QUICK_PROMPT),
         ]);
     } else if task.agent == Agent::Claude {
+        if task.reads_only {
+            // Not only asked to leave files alone: the tools aren't there.
+            launch.args.extend([
+                "--disallowedTools".to_string(),
+                "Edit,MultiEdit,Write,NotebookEdit".to_string(),
+            ]);
+        }
         launch
             .args
             .extend(["--append-system-prompt".to_string(), style]);
@@ -251,6 +258,7 @@ async fn pump(
                     Some(if r.is_error { "error" } else { "idle" }),
                 );
                 crate::mcp::report_to_main(&app, &core, &task_id, &r);
+                crate::methods::finished(&app, &core, &task_id, &r);
                 // A finished turn is easy to miss from another window.
                 if let Some(w) = app.get_webview_window("main") {
                     if !w.is_focused().unwrap_or(true) {
@@ -326,6 +334,12 @@ async fn pump(
                         l.pending.clear();
                         l.error = None;
                     });
+                    crate::methods::turn_ended(
+                        &app,
+                        &core,
+                        &task_id,
+                        Err("You ended the session."),
+                    );
                     break;
                 }
                 let resume_failed = mine && resuming && !got_init && code != Some(0);
@@ -351,6 +365,12 @@ async fn pump(
                         l.pending.clear();
                         l.error = None;
                     });
+                    crate::methods::turn_ended(
+                        &app,
+                        &core,
+                        &task_id,
+                        Err("The session couldn't be opened again."),
+                    );
                     break;
                 }
                 if mine && mid_turn {
@@ -389,6 +409,12 @@ async fn pump(
                             )
                         });
                     });
+                    crate::methods::turn_ended(
+                        &app,
+                        &core,
+                        &task_id,
+                        Err("Claude Code stopped before it finished."),
+                    );
                 }
                 break;
             }
@@ -469,6 +495,10 @@ pub fn describe_tool(name: &str, input: &Value) -> String {
         "mcp__agentrs__stop_session" => "Interrupting a session".into(),
         "mcp__agentrs__local_model_status" => "Checking the local model".into(),
         "mcp__agentrs__look_at_screen" => "Looking at your screen".into(),
+        "mcp__agentrs__list_methods" => "Looking at your methods".into(),
+        "mcp__agentrs__run_method" => "Starting a method".into(),
+        "mcp__agentrs__run_status" => "Checking on a run".into(),
+        "mcp__agentrs__save_method" => "Saving a method".into(),
         "mcp__agentrs__act_on_screen" => "Working on your screen".to_string(),
         n if n.starts_with("mcp__") => {
             let mut parts = n.splitn(3, "__").skip(1);
@@ -650,6 +680,7 @@ pub async fn send_message(
         entry["images"] = json!(thumbs);
     }
     send_content(&app, &core, &task_id, &sent, &blocks, entry)?;
+    crate::methods::talked_to(&app, &core, &task_id);
     if let Some(ts) = thanks {
         core.record(
             &app,
@@ -965,20 +996,25 @@ pub fn respond_permission(
 
 #[tauri::command]
 pub fn interrupt_task(app: AppHandle, core: CoreState<'_>, task_id: String) -> Result<(), String> {
-    if crate::local::interrupt(&core, &task_id) {
+    interrupt(&app, &core, &task_id)
+}
+
+/// Stop the turn a session is on.
+pub fn interrupt(app: &AppHandle, core: &Core, task_id: &str) -> Result<(), String> {
+    if crate::local::interrupt(core, task_id) {
         return Ok(());
     }
     let session = core
         .chats
         .lock()
         .unwrap()
-        .get(&task_id)
+        .get(task_id)
         .map(|r| r.session.clone());
     if let Some(s) = session {
         s.interrupt().map_err(|e| e.to_string())?;
         core.record(
-            &app,
-            &task_id,
+            app,
+            task_id,
             json!({ "kind": "notice", "text": "Interrupted." }),
         );
     }

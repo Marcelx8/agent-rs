@@ -37,6 +37,7 @@ How to work:
 - Reuse a session for follow-ups on the same piece of work instead of starting a new one.
 - Stay lean. You are the long-running conversation, so keep your own context small: don't pull whole transcripts. list_sessions gives each session's goal, state and last reply. When the user asks about one session, call read_session for that one, then answer. Keep a "## Sessions" index in NOTES.md, one line per session (name, goal, state, last result, open question), and update it when a session finishes a turn.
 - You relay between the user and the sessions: pass on their questions and choices, and send the user's answers back with send_to_session.
+- Methods are ways of working with stages (list_methods shows them, run_method starts one). For work that's bigger than one session and one sitting, or where the user wants choices, a spec, tests first or an independent check, name the one method that fits and why in a sentence, and start it when they agree. For small work just do it; a method on a small job is waste. When the user describes their own way of working, offer to save it with save_method. The user approves stages in the app; you never can.
 - Messages that begin with [agent-rs] come from the app, not from the user: a session you started finished a turn, or is waiting for the user's approval. Tell the user in one short line what happened and what, if anything, they need to do; they can open the session for the full reply. Then decide the next step.
 - You cannot approve another session's tool calls. The user does that in the app. Say which session is waiting and why.
 - The user may also run a local model through llama.cpp. Start a session with agent "local" only when the user asks for the local model (or for work to run locally) and local_model_status says it's running. Local sessions can't read or change files, so give them self-contained text work.
@@ -337,6 +338,77 @@ pub(crate) fn tools() -> Value {
                 "required": ["session_id"],
                 "additionalProperties": false
             }
+        },
+        {
+            "name": "list_methods",
+            "description": "The methods in agent-rs: named ways of working that take an idea through stages, each done by its own sessions, with the user's approval or an independent check in between. Says when each one fits. Pass the project's folder to include its own.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "folder": { "type": "string", "description": "Absolute path of the project" } },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "run_method",
+            "description": "Start a method on an idea. The app then runs its stages by itself and messages you when the run waits for the user or is finished. You can't approve a stage: only the user can. Use it when the user asks for a method by name, or agrees to one you suggested.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "method": { "type": "string", "description": "The method's id or name" },
+                    "idea": { "type": "string", "description": "What the user wants, complete enough to stand alone: the goal, limits, what done looks like. Every stage sees this." },
+                    "folder": { "type": "string", "description": "Absolute path of the folder to work in" },
+                    "name": { "type": "string", "description": "A short name for the run, two to five words" }
+                },
+                "required": ["method", "idea", "folder"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "run_status",
+            "description": "Where the user's method runs stand. With a run_id: every stage of that run and its result.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "run_id": { "type": "string" } },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "save_method",
+            "description": "Save a method the user described, so they can run it again. Write the briefs so each stands alone for a session that saw nothing else. It's saved as the user's own, or in a project's folder when they want to share it. An existing method is only replaced with replace: true, after the user asked for that.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "line": { "type": "string", "description": "What it does, in one sentence" },
+                    "about": { "type": "string", "description": "Why it works this way, two or three sentences" },
+                    "when": { "type": "string", "description": "When to use it" },
+                    "avoid": { "type": "string", "description": "When not to" },
+                    "goodFor": { "type": "array", "items": { "type": "string", "enum": ["build", "design", "3d", "video", "audio", "marketing", "data", "research", "agents"] } },
+                    "stages": {
+                        "type": "array", "minItems": 1, "maxItems": 12,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": { "type": "string" },
+                                "why": { "type": "string", "description": "Why this stage is there, in a sentence" },
+                                "brief": { "type": "string", "description": "What the session should do and reply with. The idea and earlier results are added by the app. {angle} and {letter} stand for the copy's own." },
+                                "session": { "type": "string", "enum": ["fresh", "previous"], "description": "A new session (default), or the one that did the stage before" },
+                                "angles": { "type": "array", "items": { "type": "string" }, "maxItems": 6, "description": "One session side by side for each angle" },
+                                "gate": { "type": "string", "enum": ["none", "you", "check"], "description": "none: goes straight on. you: waits for the user's approval. check: this stage judges earlier work and sends it back when it isn't right." },
+                                "backTo": { "type": "string", "description": "For a check: the name of the stage the work goes back to" },
+                                "rounds": { "type": "integer", "minimum": 1, "maximum": 20, "description": "For a check: how many looks before the user decides" },
+                                "readsOnly": { "type": "boolean", "description": "The session gets no tools for changing files" }
+                            },
+                            "required": ["name", "brief"],
+                            "additionalProperties": false
+                        }
+                    },
+                    "project_folder": { "type": "string", "description": "Save in this project instead, to share it" },
+                    "replace": { "type": "boolean" }
+                },
+                "required": ["name", "line", "when", "stages"],
+                "additionalProperties": false
+            }
         }
     ])
 }
@@ -347,6 +419,20 @@ fn arg<'a>(args: &'a Value, k: &str) -> Result<&'a str, String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| format!("`{k}` is required."))
+}
+
+/// The optional `folder`, which has to exist when it's given.
+fn folder_arg(args: &Value) -> Result<Option<PathBuf>, String> {
+    match args["folder"]
+        .as_str()
+        .map(str::trim)
+        .filter(|f| !f.is_empty())
+    {
+        Some(f) if !std::path::Path::new(f).is_dir() => {
+            Err(format!("The folder {f} doesn't exist."))
+        }
+        f => Ok(f.map(PathBuf::from)),
+    }
 }
 
 fn main_task(core: &Core) -> Option<Task> {
@@ -572,6 +658,28 @@ pub(crate) fn call(
             }
             Ok(out)
         }
+        "list_methods" => Ok(crate::methods::describe(core, folder_arg(args)?.as_deref())),
+        "run_method" => {
+            let folder = PathBuf::from(arg(args, "folder")?);
+            let key = arg(args, "method")?;
+            let method = crate::methods::find(core, Some(&folder), key)
+                .ok_or_else(|| format!("No method called {key}. Use list_methods."))?;
+            let r = crate::methods::start(
+                app,
+                core,
+                method,
+                arg(args, "idea")?,
+                folder,
+                args["name"].as_str().unwrap_or(""),
+                main_task(core).map(|t| t.id),
+            )?;
+            Ok(format!(
+                "Started \"{}\" (run {}) with {}. You'll get an [agent-rs] message when it waits for the user or is finished.",
+                r.name, r.id, r.method.name
+            ))
+        }
+        "run_status" => crate::methods::status(core, args["run_id"].as_str()),
+        "save_method" => crate::methods::save_from_main(core, args),
         "stop_session" => {
             let t = target(core, args)?;
             if crate::local::interrupt(core, &t.id) {
@@ -925,6 +1033,13 @@ pub fn open_quick_session(
     drop(store);
     let _ = app.emit("task-updated", &t);
     Ok(t)
+}
+
+/// Tell the main session about one of its sessions, by id.
+pub fn tell_main(app: &AppHandle, core: &Arc<Core>, task_id: &str, text: String) {
+    if let Ok(t) = core.task(task_id) {
+        notify_main(app, core, &t, text);
+    }
 }
 
 fn notify_main(app: &AppHandle, core: &Arc<Core>, child: &Task, text: String) {

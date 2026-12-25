@@ -43,6 +43,10 @@ export function toolSummary(tool: string, input: Record<string, any>): string {
       return [i.folder, i.brief].filter(Boolean).join(": ");
     case "mcp__agentrs__send_to_session":
       return i.message ?? "";
+    case "mcp__agentrs__run_method":
+      return [i.method, i.idea].filter(Boolean).join(": ");
+    case "mcp__agentrs__save_method":
+      return i.name ?? "";
     case "TodoWrite":
       return `${(i.todos ?? []).length} items`;
     case "BashOutput":
@@ -71,6 +75,10 @@ const OWN_TOOLS: Record<string, string> = {
   send_to_session: "Sent to a session",
   read_session: "Read a session",
   stop_session: "Interrupted a session",
+  list_methods: "Looked at your methods",
+  run_method: "Started a method",
+  run_status: "Checked on a run",
+  save_method: "Saved a method",
   local_model_status: "Checked the local model",
   look_at_screen: "Looked at your screen",
   act_on_screen: "Worked on your screen",

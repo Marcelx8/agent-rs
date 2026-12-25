@@ -79,6 +79,12 @@ pub struct Task {
     /// The task that started this one (the main session), if any.
     #[serde(default)]
     pub parent: Option<String>,
+    /// The method run this session works for, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    /// Starts without the tools that change files.
+    #[serde(default)]
+    pub reads_only: bool,
     /// Index into the app's session colours.
     #[serde(default)]
     pub color: Option<u8>,
@@ -785,6 +791,8 @@ impl Store {
             last_result: None,
             role: None,
             parent: new.parent,
+            run: None,
+            reads_only: false,
             color: Some(least_used(&self.tasks)),
             draft: String::new(),
             created_at: now,
