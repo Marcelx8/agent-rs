@@ -34,6 +34,7 @@ export const SETTINGS: { section: SectionId; label: string; words?: string }[] =
   { section: "replies", label: "Reply length", words: "brief balanced detailed short long style tone" },
   { section: "replies", label: "React instead of repeating me", words: "emoji reaction thanks" },
   { section: "replies", label: "Push back on ideas that look like mistakes", words: "pushback disagree challenge" },
+  { section: "replies", label: "Open new work beside the chat", words: "studio preview auto show files 3d video sound page" },
   { section: "replies", label: "Preferences it keeps", words: "learned memory remember rules keep" },
 
   { section: "sessions", label: "Agent for new sessions", words: "claude codex chatgpt gemini default" },

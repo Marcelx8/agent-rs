@@ -1,4 +1,6 @@
 import { useLayoutEffect, useSyncExternalStore } from "react";
+import { parseReply } from "./session";
+import { nameOf, shownAt, type Shown } from "./studio";
 import { createSaver, type SaveStatus } from "./settingsSaver";
 import {
   api,
@@ -351,6 +353,28 @@ export function openStudio(at?: Partial<StudioAt>, opts: { full?: boolean; taskI
   });
 }
 export const openFile = (file: StudioFile, opts?: { full?: boolean; taskId?: string }) => openStudio({ tab: "files", file }, opts);
+/** Something a reply points at: a file of that session, or a page of a dev server. */
+export function openShown(taskId: string, what: Shown, opts?: { full?: boolean; taskId?: string }) {
+  if ("site" in what) openStudio({ tab: "site", site: what.site }, { taskId, ...opts });
+  else openFile({ taskId, path: what.path, name: nameOf(what.path) }, { taskId, ...opts });
+}
+/** Puts what a session just made beside the chat, unless you're busy with something there. */
+async function showNew(taskId: string, lines: string[]) {
+  const what = lines.map(shownAt).find((x) => x);
+  if (!what || !state.settings?.studioAuto || small.matches) return;
+  if ("path" in what) {
+    try {
+      await api.studioStat(taskId, what.path);
+    } catch {
+      return; // it isn't there, or it's outside the folder
+    }
+  }
+  const { open, full, at } = state.studio;
+  const now = at[taskId];
+  // Mid-review, or choosing between takes: the card under the reply waits.
+  if (state.selected !== taskId || (open && (full || now?.takes || now?.tab === "changes"))) return;
+  openShown(taskId, what);
+}
 /** A diagram, chart, table or mock from a reply, over the whole window. */
 export const openSnippet = (snippet: Snippet) => openStudio({ tab: "files", snippet }, { full: true });
 export function closeStudio() {
@@ -528,6 +552,11 @@ async function start() {
       }
       // A local turn just ended, well or badly: llama-server may have come or
       // gone, so bring the connections icon up to date.
+      if (entry.kind === "assistant" && !entry.parent && !entry.error) {
+        const said = ((entry.message?.content ?? []) as { type: string; text?: string }[]).filter((b) => b.type === "text").at(-1)?.text;
+        const show = said ? parseReply(said).show : [];
+        if (show.length) void showNew(taskId, show);
+      }
       if (state.tasks[taskId]?.agent === "local" && (entry.kind === "result" || entry.tone === "err")) void refreshConnections();
       set((s) => {
         const done = entry.kind === "assistant" || entry.kind === "result" || entry.kind === "session_end";
@@ -572,6 +601,11 @@ async function start() {
         for (const k of Object.keys(models)) if (k.startsWith("claude:")) delete models[k];
         return { models };
       });
+    }),
+    // The main session's show_file.
+    on<{ taskId: string; path?: string; site?: string }>("studio-show", ({ taskId, path, site }) => {
+      const at = state.selected ?? taskId;
+      openShown(taskId, site ? { site } : { path: path ?? "" }, { taskId: at });
     }),
     on<{ taskId: string; text: string }>("task-delta", ({ taskId, text }) => queueDelta(taskId, text)),
     on<{ taskId: string }>("task-delta-reset", ({ taskId }) => {

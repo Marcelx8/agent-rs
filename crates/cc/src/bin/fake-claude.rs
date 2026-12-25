@@ -11,7 +11,7 @@
 //! - With `--mcp-config`, a prompt `delegate: <folder> | <brief>` calls the
 //!   config's first server's `start_session` tool, like the main session.
 //!   `delegate-local: <folder> | <brief>` does the same with agent "local".
-//! - `demo: work|stream|subagent|todos|plan|compact|background|rich|mock|learn|big` plays back what
+//! - `demo: work|stream|subagent|todos|plan|compact|background|rich|mock|show|learn|big` plays back what
 //!   Claude Code emits for that feature, to try the app's rendering.
 //! - `--resume gone...` fails the way a missing conversation does.
 
@@ -592,6 +592,7 @@ fn demo(which: &str, sid: &str, cwd: &str) -> String {
             result(None, "toolu_w_1", "File created successfully.");
             "I made a mock of the sign-in screen in mock.html.".into()
         }
+        "show" => "Two directions for the hero, and the donut to go with them.\n\nshow: site/index.html\nshow: assets/hero.png\nshow: models/donut.glb".into(),
         "learn" => "Switched the scripts to pnpm.\n\nlearn: Use pnpm, not npm".into(),
         "stream" => {
             // A long reply sent in small bursts, like a fast model.
@@ -618,7 +619,7 @@ fn demo(which: &str, sid: &str, cwd: &str) -> String {
             "That was a lot of files. The context is filling up.".into()
         }
         _ => format!(
-            "No demo called {which}. Try work, stream, subagent, todos, plan, compact, background, rich, mock, learn or big."
+            "No demo called {which}. Try work, stream, subagent, todos, plan, compact, background, rich, mock, show, learn or big."
         ),
     }
 }

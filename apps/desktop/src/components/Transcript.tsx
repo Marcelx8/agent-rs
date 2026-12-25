@@ -26,6 +26,7 @@ import { api, type Ask, type LogEntry, type Task } from "../api";
 import { AGENT_INFO } from "../agents";
 import { money, took, toolSummary, toolTitle } from "../format";
 import { BOOTED_AT, refreshConnections, requestSignIn, changeSettings, selectTask, openFile, timed, useApp, useNow, useRenderTimer } from "../state";
+import { ShownCards } from "./studio/Shown";
 import { fileOf, isCreation, nameOf } from "../studio";
 import { isRich, parseReply, REACTIONS, scVar } from "../session";
 import { serviceFor, ServiceIcon } from "../services";
@@ -137,6 +138,12 @@ function analyse(entries: LogEntry[]) {
 }
 
 /** Flatten the log into drawable items, top level only (subagents nest under their call). */
+/** Is there anything to show once the lines meant for the app are out? */
+function hasWords(text: string) {
+  const r = parseReply(text);
+  return !!(r.body || r.learn || r.show.length);
+}
+
 function itemize(entries: LogEntry[]): Item[] {
   const out: Item[] = [];
   // A failed resume says it once, on its own card: drop the start, stderr and exit lines before it.
@@ -158,7 +165,7 @@ function itemize(entries: LogEntry[]): Item[] {
       // An API error comes back as an assistant line; the result row or a card says it once.
       if (e.error) return;
       ((e.message?.content ?? []) as Block[]).forEach((b, j) => {
-        if (b.type === "text" && b.text?.trim() && (parseReply(b.text).body || parseReply(b.text).learn)) {
+        if (b.type === "text" && b.text?.trim() && hasWords(b.text)) {
           out.push({ key: `${i}.${j}`, type: "text", text: b.text, head, i });
           head = false;
         } else if (b.type === "thinking" && b.thinking) out.push({ key: `${i}.${j}`, type: "thinking", text: b.thinking, i });
@@ -479,8 +486,8 @@ const Reply = memo(function Reply({
   reacts?: string[];
   showBar?: boolean;
 }) {
-  const { body, learn } = parseReply(text, streaming);
-  if (!body && !learn) return null;
+  const { body, learn, show } = parseReply(text, streaming);
+  if (!body && !learn && !show.length) return null;
   const wide = isRich(body);
   return (
     <div className="row group/reply flex flex-col items-start" style={scVar(task)}>
@@ -501,6 +508,7 @@ const Reply = memo(function Reply({
           )}
         </div>
       )}
+      {!!show.length && !streaming && <ShownCards taskId={task.id} lines={show} />}
       {learn && !streaming && <KeepChip text={learn} />}
       {target != null && !streaming && body && (
         <div className="flex flex-wrap items-center">

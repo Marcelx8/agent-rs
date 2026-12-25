@@ -514,7 +514,7 @@ async function act(intent: Intent, heard: string, current: string | null, tier: 
     case "plan":
       return runPlan(intent.text, opts);
     case "openPage":
-      openPage(intent.page);
+      if (!openPage(intent.page)) return settle({ phase: "error", text: "Open a session first." }, 3000);
       return settle({ phase: "done", text: `Opened ${PAGE_NAMES[intent.page]}.` }, 1800);
     case "approveStage": {
       const st = getState();

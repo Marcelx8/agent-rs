@@ -306,6 +306,12 @@ export function SettingsDialog({
                     label="Push back on ideas that look like mistakes"
                     hint="It says so first, suggests a better way and asks before going ahead. Not for matters of taste."
                   />
+                  <Toggle
+                    checked={s.studioAuto}
+                    onChange={(studioAuto) => set({ studioAuto })}
+                    label="Open new work beside the chat"
+                    hint="A page, model, video or sound a session just made opens in the Studio by itself. Off: it waits on a card under the reply."
+                  />
                   <Kept learned={s.learned ?? []} onChange={(learned) => set({ learned })} />
                 </Group>
               )}

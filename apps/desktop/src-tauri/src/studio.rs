@@ -37,6 +37,23 @@ pub enum Kind {
     Other,
 }
 
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Page => "a page",
+            Kind::Model => "a 3D model",
+            Kind::Video => "a video",
+            Kind::Audio => "sound",
+            Kind::Image => "a picture",
+            Kind::Table => "a table",
+            Kind::Data => "data",
+            Kind::Doc => "a document",
+            Kind::Code => "code",
+            Kind::Other => "a file",
+        }
+    }
+}
+
 pub fn kind_of(p: &Path) -> Kind {
     let ext = p
         .extension()

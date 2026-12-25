@@ -22,6 +22,8 @@ function Take({ file, name, onKeep }: { file: StudioFile; name: string; onKeep: 
         <p className="p-3 text-[13px] text-err">{error}</p>
       ) : opened && kindOf(file.path) === "page" ? (
         <iframe key={opened.url} title={name} src={opened.url} sandbox="allow-scripts allow-forms allow-modals" referrerPolicy="no-referrer" className="flex-1 w-full bg-white" />
+      ) : opened && kindOf(file.path) === "video" ? (
+        <video src={opened.url} controls loop playsInline className="m-auto max-w-full max-h-full min-h-0" />
       ) : (
         opened && <img src={opened.url} alt={name} className="m-auto max-w-full max-h-full min-h-0 object-contain p-3" />
       )}
@@ -34,7 +36,7 @@ export function TakesView({ title, files }: { title: string; files: StudioFile[]
   const { tell } = useStudio();
   const names = files.map((f) => {
     const own = /takes[\\/]([^\\/]+)/i.exec(f.path)?.[1];
-    return own ? `Take ${own.replace(/\.\w+$/, "").toUpperCase()}` : f.name;
+    return own ? `Take ${own.replace(/\.\w+$/, "").toUpperCase()}` : files.some((o) => o !== f && o.name === f.name) ? f.path : f.name;
   });
   return (
     <>

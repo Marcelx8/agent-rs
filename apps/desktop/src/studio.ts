@@ -411,3 +411,36 @@ export function siteAddress(typed: string): string | null {
     return null;
   }
 }
+
+/* What a reply points at with `show: …` lines. */
+
+export type Shown = { site: string } | { path: string };
+
+/** A `show:` line's place: a local address or a file. Anywhere else on the web is left out. */
+export function shownAt(what: string): Shown | null {
+  const site = siteAddress(what);
+  if (site && /^https?:|:\d+/i.test(what)) return { site };
+  if (/^[a-z][a-z0-9+.-]+:\/\//i.test(what)) return null;
+  return what ? { path: what.replace(/^\.[\\/]/, "") } : null;
+}
+
+/** Can two of these stand next to each other and be judged by eye? */
+export const comparable = (path: string) => ["page", "image", "video"].includes(kindOf(path));
+
+const TAKE = /(?:^|[\\/])takes[\\/]([a-f])[\\/]/i;
+/** From the files several copies made in `takes/a`, `takes/b`…: the one that shows each best. */
+export function bestTakes(paths: string[]): string[] {
+  const rank = (p: string) => {
+    const kind = kindOf(p);
+    const base = kind === "page" ? 0 : kind === "image" ? 20 : kind === "video" ? 10 : 99;
+    return base + (/^index\.html?$/i.test(nameOf(p)) ? 0 : 1) + Math.min(p.split(/[\\/]/).length, 8);
+  };
+  const best = new Map<string, string>();
+  for (const p of paths) {
+    const letter = TAKE.exec(p)?.[1].toLowerCase();
+    if (!letter || !comparable(p)) continue;
+    const have = best.get(letter);
+    if (!have || rank(p) < rank(have)) best.set(letter, p);
+  }
+  return [...best].sort(([a], [b]) => a.localeCompare(b)).map(([, p]) => p);
+}

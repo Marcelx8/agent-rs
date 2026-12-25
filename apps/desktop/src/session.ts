@@ -22,8 +22,20 @@ export function localModelName(id: string) {
   return id.split(/[\\/]/).pop()!.replace(/\.gguf$/i, "");
 }
 
-/** A reply split into what the app shows and the lines meant for it: a leading `react: 👍` and a trailing `learn: …`. */
-export function parseReply(text: string, streaming = false): { body: string; react: string | null; learn: string | null } {
+export interface Reply {
+  body: string;
+  react: string | null;
+  learn: string | null;
+  /** Files (or local addresses) the reply points at with `show: …` lines. */
+  show: string[];
+}
+
+/** At most this many things under one reply. */
+const SHOWS = 4;
+const TAIL = ["show:", "learn:"];
+
+/** A reply split into what the app shows and the lines meant for it: a leading `react: 👍`, and `show: …` and `learn: …` lines at the end. */
+export function parseReply(text: string, streaming = false): Reply {
   let lines = text.split("\n");
   while (lines.length && !lines[0].trim()) lines = lines.slice(1);
   let react: string | null = null;
@@ -33,16 +45,21 @@ export function parseReply(text: string, streaming = false): { body: string; rea
     lines = lines.slice(1);
   } else if (streaming && lines.length === 1 && first && "react:".startsWith(first)) {
     // Still streaming the reaction line.
-    return { body: "", react: null, learn: null };
+    return { body: "", react: null, learn: null, show: [] };
   }
-  while (lines.length && !lines[lines.length - 1].trim()) lines = lines.slice(0, -1);
   let learn: string | null = null;
-  const last = lines[lines.length - 1]?.trim() ?? "";
-  if (last.startsWith("learn:")) {
-    learn = last.slice(6).trim() || null;
+  const show: string[] = [];
+  for (;;) {
+    const last = lines[lines.length - 1]?.trim();
+    if (last === undefined) break;
+    if (last.startsWith("learn:")) learn ??= last.slice(6).trim() || null;
+    else if (last.startsWith("show:")) {
+      const what = last.slice(5).trim().replace(/^[`"'<]+|[`"'>]+$/g, "").trim();
+      if (what && !show.includes(what)) show.unshift(what);
+    } else if (last && !(streaming && lines.length > 1 && TAIL.some((t) => t.startsWith(last)))) break;
     lines = lines.slice(0, -1);
   }
-  return { body: lines.join("\n").trim(), react, learn };
+  return { body: lines.join("\n").trim(), react, learn, show: show.slice(0, SHOWS) };
 }
 
 /** The reactions you can put on a reply, and what each tells the session. */

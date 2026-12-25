@@ -132,3 +132,29 @@ test("a date column says from when to when", () => {
   const c = s.describeColumn("day", ["2026-02-03", "2026-01-09", "", "2026-02-01"]);
   assert.deepEqual([c.kind, c.first, c.last, c.distinct], ["date", "2026-01-09", "2026-02-03", 3]);
 });
+
+test("a reply can point at what it made", async () => {
+  const { parseReply } = await import("../src/session.ts");
+  const r = parseReply("react: 👍\nTwo to pick from.\n\nshow: takes/a/index.html\nshow: `takes/b/index.html`\nlearn: always make two");
+  assert.deepEqual(r, { body: "Two to pick from.", react: "👍", learn: "always make two", show: ["takes/a/index.html", "takes/b/index.html"] });
+  // Either order, and only at the end.
+  assert.deepEqual(parseReply("Done.\nlearn: x\nshow: a.glb").show, ["a.glb"]);
+  assert.equal(parseReply("In show: notation\nshow: a.glb\nMore").body, "In show: notation\nshow: a.glb\nMore");
+  // Half a line doesn't flash by while it's written.
+  assert.equal(parseReply("Done.\nsho", true).body, "Done.");
+  assert.equal(parseReply("Done.\nsho").body, "Done.\nsho");
+});
+
+test("a show line is a file or a server on this computer", () => {
+  assert.deepEqual(s.shownAt("./site/index.html"), { path: "site/index.html" });
+  assert.deepEqual(s.shownAt("http://localhost:5173/shop"), { site: "http://localhost:5173/shop" });
+  assert.equal(s.shownAt("https://example.com/x"), null);
+  assert.deepEqual(s.shownAt("C:\\work\\a.glb"), { path: "C:\\work\\a.glb" });
+});
+
+test("takes: the file that shows each copy best", () => {
+  assert.deepEqual(
+    s.bestTakes(["takes/b/shot.png", "takes/a/about.html", "takes/a/index.html", "takes/b/deep/index.html", "takes/c/notes.md", "site/index.html"]),
+    ["takes/a/index.html", "takes/b/deep/index.html"],
+  );
+});

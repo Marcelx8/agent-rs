@@ -1,8 +1,9 @@
-import { useState } from "react";
-import { ArrowRight, Check, CircleStop, Hand, MessageCircleQuestion, RotateCcw, Route, TriangleAlert, Undo2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowRight, Check, CircleStop, Columns3, Hand, MessageCircleQuestion, RotateCcw, Route, TriangleAlert, Undo2 } from "lucide-react";
 import { api, type Live, type Run, type Task } from "../api";
 import { choices, firstWords, lastStep, letter, runLine, saidBy, stageNow } from "../methods";
-import { closeMethods, openMethods, selectTask, useApp } from "../state";
+import { closeMethods, openMethods, openStudio, selectTask, useApp, type StudioFile } from "../state";
+import { bestTakes, nameOf } from "../studio";
 import { AgentMark } from "./AgentMark";
 import { Md } from "./Rich";
 import { StageBars } from "./StageLine";
@@ -251,6 +252,7 @@ function Copies({
   if (!copy) return null;
   const task = tasks[copy.task];
   const said = saidBy(copy);
+  const takes = useTakes(step, tasks);
   return (
     <div className="rounded-xl border border-line bg-base">
       <div className={`flex items-center gap-1 px-2 py-1.5 border-line ${open || step.copies.length > 1 ? "border-b" : ""}`}>
@@ -283,6 +285,20 @@ function Copies({
           </button>
         )}
         <span className="flex-1" />
+        {takes.length > 1 && (
+          <Button
+            small
+            className="shrink-0 whitespace-nowrap"
+            onClick={() => {
+              closeMethods();
+              void selectTask(step.copies[0].task);
+              openStudio({ tab: "files", takes: { title: "Side by side", files: takes } }, { taskId: step.copies[0].task, full: true });
+            }}
+          >
+            <Columns3 />
+            Compare all {takes.length}
+          </Button>
+        )}
         {task ? (
           <Button
             small
@@ -308,6 +324,24 @@ function Copies({
       )}
     </div>
   );
+}
+
+/** What the copies of a stage made in takes/a, takes/b…, once they're all done. */
+function useTakes(step: Run["steps"][number], tasks: Record<string, Task>): StudioFile[] {
+  const [files, setFiles] = useState<StudioFile[]>([]);
+  const done = step.copies.length > 1 && step.copies.every((c) => c.state !== "running");
+  const from = step.copies.find((c) => tasks[c.task])?.task;
+  useEffect(() => {
+    setFiles([]);
+    if (!done || !from) return;
+    let live = true;
+    api
+      .studioList(from)
+      .then((all) => live && setFiles(bestTakes(all.map((f) => f.path)).map((path) => ({ taskId: from, path, name: nameOf(path) }))))
+      .catch(() => {}); // no folder any more: nothing to compare
+    return () => void (live = false);
+  }, [done, from]);
+  return files;
 }
 
 export function StopRun({ run }: { run: Run }) {

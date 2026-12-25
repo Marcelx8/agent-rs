@@ -202,6 +202,9 @@ pub struct Settings {
     /// The AI says so when an idea looks like a mistake, before doing it.
     #[serde(default = "yes")]
     pub pushback: bool,
+    /// Open what a session just made (its `show:` lines) beside the chat.
+    #[serde(default = "yes")]
+    pub studio_auto: bool,
     /// Preferences the user chose to keep, shown and editable in Settings.
     #[serde(default)]
     pub learned: Vec<Learned>,
@@ -430,6 +433,7 @@ impl Default for Settings {
             reply_style: default_reply_style(),
             react_instead_of_repeating: true,
             pushback: true,
+            studio_auto: true,
             learned: Vec::new(),
             voice: VoiceSettings::default(),
             images: ImageSettings::default(),

@@ -210,6 +210,7 @@ export interface Settings {
   replyStyle: "brief" | "balanced" | "detailed";
   reactInsteadOfRepeating: boolean;
   pushback: boolean;
+  studioAuto: boolean;
   learned: Learned[];
   voice: VoiceSettings;
   images: ImageSettings;
@@ -356,7 +357,7 @@ export type PastedImage = { mediaType: string; data: string; thumb: string };
 export type AppOption = { name: string; appId: string | null; windowId: number | null };
 
 /** The app's own pages that a spoken command can open. */
-export type AppPage = "methods" | "runs" | "learn";
+export type AppPage = "methods" | "runs" | "learn" | "studio" | "creations" | "changes" | "site";
 
 export type Intent =
   | { kind: "stopVoice" }

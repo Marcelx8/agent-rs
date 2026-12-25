@@ -509,6 +509,32 @@ const PAGES: &[(&str, &[&str])] = &[
     ("methods", &["methods", "method library", "ways of working"]),
     ("runs", &["method runs", "runs"]),
     ("learn", &["learn page", "agent practices"]),
+    ("studio", &["studio"]),
+    (
+        "creations",
+        &[
+            "creations",
+            "files it made",
+            "what it made",
+            "what you made",
+            "what this session made",
+            "what the session made",
+        ],
+    ),
+    (
+        "changes",
+        &["code changes", "changes", "diff", "what changed"],
+    ),
+    (
+        "site",
+        &[
+            "dev server",
+            "local site",
+            "local server",
+            "site",
+            "localhost",
+        ],
+    ),
 ];
 const PAGE_LEADS: &[&str] = &["show me", "show", "open", "go to"];
 
@@ -1505,6 +1531,18 @@ mod tests {
                 page: "runs".into()
             })
         );
+        for (said, page) in [
+            ("open the studio", "studio"),
+            ("Show me what it made.", "creations"),
+            ("show me the changes", "changes"),
+            ("open my dev server", "site"),
+        ] {
+            assert_eq!(
+                what(said),
+                Some(Intent::OpenPage { page: page.into() }),
+                "{said}"
+            );
+        }
         assert_eq!(
             what("Approve the stage."),
             Some(Intent::ApproveStage { pick: None })
