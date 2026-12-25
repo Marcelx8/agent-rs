@@ -100,6 +100,34 @@ pub async fn capture_window(id: i64, read_text: bool, marks: bool) -> Result<Cap
         .map_err(|e| e.to_string())?
 }
 
+/// Part of the app's own window as a PNG, in base64: what a page in the
+/// Studio looks like now. The page gives its place in CSS pixels.
+#[tauri::command]
+pub async fn studio_shot(
+    window: tauri::WebviewWindow,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    scale: f64,
+) -> Result<String, String> {
+    let px = |v: f64| (v * scale).round() as i32;
+    let area = Rect {
+        x: px(x),
+        y: px(y),
+        w: px(w),
+        h: px(h),
+    };
+    let at = window.inner_position().map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    let id = window.hwnd().map_err(|e| e.to_string())?.0 as i64;
+    #[cfg(not(windows))]
+    let id = 0;
+    tauri::async_runtime::spawn_blocking(move || imp::part(id, (at.x, at.y), area))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// The text in a picture, read by Windows' OCR. The body is the picture's
 /// RGBA pixels; its size comes in the `x-width` and `x-height` headers.
 /// Nothing (not an error) where OCR isn't available.
@@ -175,6 +203,9 @@ mod imp {
         Err(ONLY.into())
     }
     pub fn capture(_: i64, _: bool, _: bool) -> Result<Capture, String> {
+        Err(ONLY.into())
+    }
+    pub fn part(_: i64, _: (i32, i32), _: Rect) -> Result<String, String> {
         Err(ONLY.into())
     }
     pub fn ocr(_: &[u8], _: u32, _: u32) -> Result<Option<ReadText>, String> {
@@ -458,6 +489,29 @@ mod imp {
             wr.write_image_data(&rgba).map_err(|e| e.to_string())?;
         }
         Ok(out)
+    }
+
+    /// `area` of the app's own window, counted from its inside corner `at`.
+    pub fn part(id: i64, at: (i32, i32), area: Rect) -> Result<String, String> {
+        let (px, win) = grab(hwnd(id))?;
+        let (full_w, full_h) = (win.right - win.left, win.bottom - win.top);
+        let x = (at.0 - win.left + area.x).clamp(0, full_w);
+        let y = (at.1 - win.top + area.y).clamp(0, full_h);
+        let area = Rect {
+            x,
+            y,
+            w: area.w.clamp(0, full_w - x),
+            h: area.h.clamp(0, full_h - y),
+        };
+        if area.w < 2 || area.h < 2 {
+            return Err("There's nothing in view to picture.".into());
+        }
+        let px = crop(&px, full_w, area);
+        Ok(base64::engine::general_purpose::STANDARD.encode(png(
+            &px,
+            area.w as u32,
+            area.h as u32,
+        )?))
     }
 
     pub fn capture(id: i64, read_text: bool, want_marks: bool) -> Result<Capture, String> {

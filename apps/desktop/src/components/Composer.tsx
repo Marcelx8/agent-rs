@@ -491,6 +491,7 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
               </ul>
             )}
             <textarea
+              data-message-box=""
               ref={ref}
               value={text}
               onFocus={() => {

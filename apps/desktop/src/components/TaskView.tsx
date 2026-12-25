@@ -8,7 +8,7 @@ import {
   Folder,
   MoreHorizontal,
   Network,
-  PanelRight,
+  PanelRight, Shapes,
   Pencil,
   RotateCcw,
   ShieldCheck,
@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { api, type Level, type Task } from "../api";
 import { AGENT_INFO } from "../agents";
-import { toggleContext, useApp } from "../state";
+import { closeStudio, openStudio, toggleContext, useApp } from "../state";
 import { localModelName } from "../session";
 import { scVar } from "../session";
 import { backendLabel, LEVELS, money, shortPath } from "../format";
@@ -109,7 +109,7 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
   const running = state === "running" || state === "starting" || state === "waiting";
 
   return (
-    <header className="@container z-20 border-b border-line bg-panel px-5 py-2.5 relative" style={scVar(task)}>
+    <header className="@container shrink-0 z-20 border-b border-line bg-panel px-5 py-2.5 relative" style={scVar(task)}>
       <span className="swatch absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-r-full" aria-hidden />
       <div className="flex items-center gap-3 min-h-8">
         <span className="relative shrink-0">
@@ -173,7 +173,7 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
               aria-label="Trust level"
               value={task.level}
               onChange={(e) => api.setLevel(task.id, e.target.value as Level)}
-              className="h-7 rounded-md border border-line bg-base pl-7 pr-2 text-[13px]"
+              className="h-7 rounded-md border border-line bg-base pl-7 pr-2 text-[13px] @max-[600px]:w-7 @max-[600px]:pr-0"
             >
               {LEVELS.map((l) => (
                 <option key={l.value} value={l.value}>
@@ -195,6 +195,7 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
             <span className="whitespace-nowrap @max-[680px]:hidden">Close terminal</span>
           </Button>
         )}
+        <StudioToggle />
         <ContextToggle />
         <div className="relative">
           <IconButton label="More" onClick={() => setMenu((m) => !m)} aria-expanded={menu}>
@@ -227,8 +228,17 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
   );
 }
 
+function StudioToggle() {
+  const open = useApp((s) => s.studio.open);
+  return (
+    <IconButton label={`${open ? "Close" : "Open"} the Studio (${shortcut("O")})`} onClick={() => (open ? closeStudio() : openStudio())} aria-pressed={open}>
+      <Shapes />
+    </IconButton>
+  );
+}
+
 function ContextToggle() {
-  const open = useApp((s) => s.contextOpen);
+  const open = useApp((s) => s.contextOpen && !s.studio.open);
   return (
     <IconButton label={`${open ? "Hide" : "Show"} the details panel (${shortcut("I")})`} onClick={() => toggleContext()} aria-pressed={open}>
       <PanelRight />

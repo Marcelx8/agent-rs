@@ -549,3 +549,33 @@ select {
     background: color-mix(in srgb, var(--c-accent) 14%, transparent);
   }
 }
+
+/* ---- The Studio ---- */
+.doc-page .prose-claude h1 {
+  font-size: 1.7em;
+  line-height: 1.25;
+  margin-top: 0.4em;
+}
+.doc-page .prose-claude h2 {
+  font-size: 1.3em;
+  margin-top: 1.4em;
+}
+.doc-page .prose-claude h3 {
+  font-size: 1.1em;
+}
+.diff-add {
+  background: color-mix(in srgb, var(--c-run) 11%, transparent);
+}
+.diff-del {
+  background: color-mix(in srgb, var(--c-err) 11%, transparent);
+}
+.diff-part {
+  color: inherit;
+  border-radius: 2px;
+}
+.diff-add .diff-part {
+  background: color-mix(in srgb, var(--c-run) 32%, transparent);
+}
+.diff-del .diff-part {
+  background: color-mix(in srgb, var(--c-err) 32%, transparent);
+}

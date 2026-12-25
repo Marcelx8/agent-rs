@@ -606,7 +606,9 @@ mod tests {
         // The file that was opened is served whatever its kind.
         let odd = p.add_media(&dir, &dir.join("notes.xyz")).unwrap();
         assert_eq!(ask(&p, &odd, None).body().as_ref(), b"any");
-        assert!(p.add_media(&dir.join("tex"), &dir.join("clip.mp4")).is_err());
+        assert!(p
+            .add_media(&dir.join("tex"), &dir.join("clip.mp4"))
+            .is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

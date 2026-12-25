@@ -258,8 +258,16 @@ fn skip(name: &str) -> bool {
     name.starts_with('.')
         || matches!(
             name,
-            "node_modules" | "target" | "__pycache__" | "venv" | "vendor" | "bower_components"
-                | "Library" | "obj" | "coverage" | "site-packages"
+            "node_modules"
+                | "target"
+                | "__pycache__"
+                | "venv"
+                | "vendor"
+                | "bower_components"
+                | "Library"
+                | "obj"
+                | "coverage"
+                | "site-packages"
         )
 }
 
@@ -274,9 +282,18 @@ fn plumbing(name: &str) -> bool {
         || n.ends_with(".min.json")
         || matches!(
             n.as_str(),
-            "components.json" | "manifest.json" | "vercel.json" | "turbo.json" | "nx.json"
-                | "composer.json" | "deno.json" | "biome.json" | "renovate.json" | "lerna.json"
-                | "favicon.ico" | "license.md"
+            "components.json"
+                | "manifest.json"
+                | "vercel.json"
+                | "turbo.json"
+                | "nx.json"
+                | "composer.json"
+                | "deno.json"
+                | "biome.json"
+                | "renovate.json"
+                | "lerna.json"
+                | "favicon.ico"
+                | "license.md"
         )
 }
 

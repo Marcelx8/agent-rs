@@ -99,7 +99,8 @@ function XY({ spec, tall }: { spec: ChartSpec; tall?: boolean }) {
   const y = (v: number) => PAD.t + ih - ((v - lo) / (hi - lo || 1)) * ih;
   const band = iw / n;
   const cx = (i: number) => PAD.l + band * i + band / 2;
-  const every = Math.ceil(n / 10);
+  const longest = Math.min(12, Math.max(...spec.labels.map((l) => l.length)));
+  const every = Math.max(1, Math.ceil(n / 10), Math.ceil((longest * 6.4 + 12) / band));
 
   const bars = spec.type === "bar";
   const k = spec.series.length;

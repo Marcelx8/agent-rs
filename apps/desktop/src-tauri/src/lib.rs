@@ -663,6 +663,9 @@ fn nav_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                 // frames too. Each preview page is handed out once, to its
                 // frame, so the window itself can't be sent to one.
                 || (!cfg!(windows) && url.scheme() == preview::SCHEME)
+                // The same for a dev server in the Studio's Site tab. The app
+                // answers no commands from any page but its own.
+                || (!cfg!(windows) && is_local_site(url))
                 || (cfg!(debug_assertions)
                     && url.host_str() == Some("localhost")
                     && url.port() == Some(1430));
@@ -672,6 +675,13 @@ fn nav_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             own
         })
         .build()
+}
+
+/// A web server on this computer, other than the app's own.
+fn is_local_site(url: &tauri::Url) -> bool {
+    url.scheme() == "http"
+        && matches!(url.host_str(), Some("localhost") | Some("127.0.0.1"))
+        && url.port().is_some()
 }
 
 /// When this process started, for the start-up timings below.
@@ -908,6 +918,7 @@ pub fn run() {
             correct::screen_hold,
             instant::screen_instant,
             capture::capture_window,
+            capture::studio_shot,
             capture::read_image_text,
             listen::listen_start,
             listen::listen_feed,

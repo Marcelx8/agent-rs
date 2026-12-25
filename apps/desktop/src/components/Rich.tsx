@@ -2,7 +2,7 @@ import { createContext, memo, useContext, useEffect, useState, type ReactNode } 
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, Copy, Eye, Maximize2 } from "lucide-react";
-import { getState, showPreview } from "../state";
+import { openSnippet } from "../state";
 import { parseChart } from "../chartSpec";
 import { Chart } from "./Chart";
 import { PieceGuard } from "./Crash";
@@ -57,7 +57,7 @@ const COMPONENTS: Components = {
         <div className="overflow-x-auto">
           <table>{children}</table>
         </div>
-        <ExpandButton onClick={(e) => showPreview({ title: "Table", markdown: tableMarkdown(e.currentTarget) })} />
+        <ExpandButton onClick={(e) => openSnippet({ title: "Table", markdown: tableMarkdown(e.currentTarget) })} />
       </div>
     );
   },
@@ -80,7 +80,7 @@ function Drawing({ lang, code }: { lang: string; code: string }) {
         {lang === "mermaid" ? "Drawing the diagram…" : "Drawing the chart…"}
       </div>
     );
-  if (lang === "mermaid") return <Wide title="Diagram" expand={() => showPreview({ title: "Diagram", mermaid: code })}><Diagram code={code} /></Wide>;
+  if (lang === "mermaid") return <Wide title="Diagram" expand={() => openSnippet({ title: "Diagram", mermaid: code })}><Diagram code={code} /></Wide>;
   return <ChartBlock code={code} />;
 }
 
@@ -127,7 +127,7 @@ function ChartBlock({ code }: { code: string }) {
       </>
     );
   return (
-    <Wide title={spec.title ?? "Chart"} expand={() => showPreview({ title: spec.title ?? "Chart", chart: code })}>
+    <Wide title={spec.title ?? "Chart"} expand={() => openSnippet({ title: spec.title ?? "Chart", chart: code })}>
       <Chart spec={spec} />
     </Wide>
   );
@@ -161,7 +161,7 @@ export function CodeBlock({ lang, code }: { lang: string; code: string }) {
       {previewable && (
         <button
           type="button"
-          onClick={() => showPreview({ title: lang === "svg" ? "SVG preview" : "Mock preview", html: code, taskId: getState().selected ?? undefined })}
+          onClick={() => openSnippet({ title: lang === "svg" ? "SVG preview" : "Mock preview", html: code })}
           className="mt-[-0.3em] mb-2 inline-flex items-center gap-1 text-[12.5px] text-accent hover:underline [&_svg]:size-3.5"
         >
           <Eye />

@@ -1,3 +1,4 @@
+import type { Kind } from "./studio";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { Heard } from "./correction";
@@ -491,6 +492,43 @@ export type WindowCapture = {
 
 export type Decision = "allow" | "always" | "deny" | "deny_and_stop";
 
+/** A file the Studio can open. A picked one has no session, and its path is its place in the picked list. */
+export interface Creation {
+  taskId: string | null;
+  path: string;
+  name: string;
+  kind: Kind;
+  size: number;
+  modified: number;
+}
+export interface Opened extends Creation {
+  url: string;
+  full: string;
+}
+export interface Changed {
+  path: string;
+  from: string | null;
+  what: "added" | "changed" | "deleted" | "moved" | "new" | "conflict";
+  added: number;
+  removed: number;
+  binary: boolean;
+}
+export interface Changes {
+  git: boolean;
+  branch: string;
+  base: string | null;
+  files: Changed[];
+  commits: string[];
+}
+/** A web server running on this computer. */
+export interface LocalSite {
+  port: number;
+  url: string;
+  title: string;
+  /** It asks not to be shown inside another page. */
+  refuses: boolean;
+}
+
 export const api = {
   appInfo: () => invoke<{ build: string; dataDir: string; os: string; recovered?: string[] }>("app_info"),
   listTasks: () => invoke<Task[]>("list_tasks"),
@@ -626,6 +664,16 @@ export const api = {
   readTaskFile: (taskId: string, path: string) => invoke<string>("read_task_file", { taskId, path }),
   openPreview: (p: { taskId?: string; path?: string; html?: string }) =>
     invoke<void>("open_preview", { taskId: p.taskId ?? null, path: p.path ?? null, html: p.html ?? null }),
+  studioOpen: (taskId: string | null, path: string) => invoke<Opened>("studio_open", { taskId, path }),
+  studioStat: (taskId: string | null, path: string) => invoke<[number, number]>("studio_stat", { taskId, path }),
+  studioList: (taskId: string) => invoke<Creation[]>("studio_list", { taskId }),
+  studioPick: () => invoke<Creation | null>("studio_pick"),
+  studioOutside: (taskId: string | null, path: string, folder: boolean) => invoke<void>("studio_outside", { taskId, path, folder }),
+  /** A picture of part of the app's own window (Windows). Sizes in CSS pixels. */
+  studioShot: (x: number, y: number, w: number, h: number) => invoke<string>("studio_shot", { x, y, w, h, scale: window.devicePixelRatio }),
+  changesList: (taskId: string, wholeBranch: boolean) => invoke<Changes>("changes_list", { taskId, wholeBranch }),
+  changesDiff: (taskId: string, path: string, from: string | null, wholeBranch: boolean) => invoke<string>("changes_diff", { taskId, path, from, wholeBranch }),
+  sites: (also?: number) => invoke<LocalSite[]>("sites", { also: also ?? null }),
   localInfo: () => invoke<LocalInfo>("local_info"),
   connections: () => invoke<Connections>("connections"),
 };

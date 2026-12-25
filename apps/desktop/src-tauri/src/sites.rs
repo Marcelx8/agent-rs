@@ -9,9 +9,9 @@ use serde::Serialize;
 
 /// Next, Vite, Astro, Angular, Storybook, Remix, SvelteKit, Expo, Django,
 /// Flask, Rails, Laravel, Hugo, Jekyll, Gatsby, Parcel, Remotion, Jupyter.
-const PORTS: [u16; 27] = [
-    3000, 3001, 3002, 3003, 4000, 4173, 4200, 4321, 4322, 5000, 5173, 5174, 5175, 5500, 6006,
-    7000, 7860, 8000, 8001, 8080, 8081, 8188, 8501, 8787, 8888, 9000, 1313,
+const PORTS: [u16; 30] = [
+    3000, 3001, 3002, 3003, 4000, 4173, 4200, 4321, 4322, 5000, 5173, 5174, 5175, 5176, 5177, 5178,
+    5500, 6006, 7000, 7860, 8000, 8001, 8080, 8081, 8188, 8501, 8787, 8888, 9000, 1313,
 ];
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -128,12 +128,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!((s.title.as_str(), s.refuses), ("Ed & Co", false));
-        assert!(site(1, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{}").is_none());
+        assert!(site(
+            1,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{}"
+        )
+        .is_none());
         assert!(site(1, "-ERR unknown command").is_none());
         assert!(
-            site(1, "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\nX-Frame-Options: DENY\r\n\r\n")
-                .unwrap()
-                .refuses
+            site(
+                1,
+                "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\nX-Frame-Options: DENY\r\n\r\n"
+            )
+            .unwrap()
+            .refuses
         );
         assert!(site(1, "HTTP/1.1 307 Temporary\r\nLocation: /en\r\n\r\n").is_some());
     }

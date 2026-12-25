@@ -50,8 +50,8 @@ interface State {
   railOpen: boolean;
   connections: Connections | null;
   checkingConnections: boolean;
-  /** A file or snippet shown in the preview window. */
-  preview: Preview | null;
+  /** The Studio beside the chat, and what each session last had open in it. */
+  studio: { open: boolean; full: boolean; at: Record<string, StudioAt> };
   /** What happened across all sessions, newest last. */
   /** Methods at work, and the ones that finished. */
   runs: Record<string, Run>;
@@ -75,17 +75,29 @@ export interface FeedItem {
   text: string;
 }
 
-export interface Preview {
+/** A file on disk: in a session's folder, or one you picked (no session, its path is a number). */
+export interface StudioFile {
+  taskId: string | null;
+  path: string;
+  name: string;
+}
+/** Something from a reply that has no file: a mock, a diagram, a chart or a table. */
+export interface Snippet {
   title: string;
-  /** A file in the task's folder, read through the app. */
-  taskId?: string;
-  path?: string;
-  /** Or the markup itself, from a code block. */
   html?: string;
-  /** A diagram, chart or table from a reply, opened larger. */
   mermaid?: string;
   chart?: string;
   markdown?: string;
+}
+export type StudioTab = "files" | "changes" | "site";
+export interface StudioAt {
+  tab: StudioTab;
+  file?: StudioFile | null;
+  snippet?: Snippet | null;
+  /** The page of a dev server you're on. */
+  site?: string;
+  /** A few versions of one thing, side by side. */
+  takes?: { title: string; files: StudioFile[] } | null;
 }
 
 /** Under this width the details panel would squeeze the chat. */
@@ -111,7 +123,7 @@ let state: State = {
   railOpen: localStorage.getItem("agentrs.rail") !== "closed",
   connections: null,
   checkingConnections: false,
-  preview: null,
+  studio: { open: false, full: false, at: {} },
   screen: { open: false, look: null },
   runs: {},
   methods: null,
@@ -292,7 +304,9 @@ export async function loadModels(agent: Agent, backend: Backend): Promise<ModelO
 }
 
 export function toggleContext(open?: boolean) {
-  const next = open ?? !state.contextOpen;
+  // The Studio takes the panel's place while it's open.
+  const next = open ?? (state.studio.open || !state.contextOpen);
+  if (next && state.studio.open) closeStudio();
   // In a small window it's a quick look, not a choice to remember.
   if (!state.narrow) localStorage.setItem("agentrs.context", next ? "open" : "closed");
   set({ contextOpen: next });
@@ -325,8 +339,25 @@ export function toggleRail(open?: boolean) {
   set({ railOpen: next });
 }
 
-export function showPreview(p: Preview | null) {
-  set({ preview: p });
+/** Open the Studio on something, for the session it belongs to or the one you're in. */
+export function openStudio(at?: Partial<StudioAt>, opts: { full?: boolean; taskId?: string } = {}) {
+  const id = opts.taskId ?? state.selected;
+  if (!id) return;
+  set((s) => {
+    const was = s.studio.at[id] ?? { tab: "files" as const };
+    // One thing at a time: a file, a snippet or a few takes.
+    const next = at && ("file" in at || "snippet" in at || "takes" in at) ? { file: null, snippet: null, takes: null } : {};
+    return { studio: { open: true, full: opts.full ?? s.studio.full, at: { ...s.studio.at, [id]: { ...was, ...next, ...at } } } };
+  });
+}
+export const openFile = (file: StudioFile, opts?: { full?: boolean; taskId?: string }) => openStudio({ tab: "files", file }, opts);
+/** A diagram, chart, table or mock from a reply, over the whole window. */
+export const openSnippet = (snippet: Snippet) => openStudio({ tab: "files", snippet }, { full: true });
+export function closeStudio() {
+  set((s) => ({ studio: { ...s.studio, open: false, full: false } }));
+}
+export function studioFull(full: boolean) {
+  set((s) => ({ studio: { ...s.studio, full } }));
 }
 
 /** Check the network, providers and the local model. */

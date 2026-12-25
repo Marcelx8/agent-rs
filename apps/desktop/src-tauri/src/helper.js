@@ -11,6 +11,10 @@
     }
   };
   const short = (v, n) => String(v ?? "").slice(0, n);
+  const hex = (c) => {
+    const m = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(c);
+    return m ? `#${m.slice(1).map((n) => (+n).toString(16).padStart(2, "0")).join("")}` : c;
+  };
   let sent = 0;
   const wrong = (text, where) => {
     if (sent++ < 30) say({ type: "error", text: short(text, 600), where: short(where, 200) });
@@ -99,7 +103,7 @@
       component: short(component(el), 80),
       text: short((el.innerText || el.getAttribute("aria-label") || el.getAttribute("alt") || "").replace(/\s+/g, " ").trim(), 160),
       html: short(copy.outerHTML, 700),
-      style: `${Math.round(r.width)}×${Math.round(r.height)}px, ${st.fontSize} ${st.fontFamily.split(",")[0].replace(/["']/g, "")}, color ${st.color}, background ${st.backgroundColor}`.slice(0, 200),
+      style: `${Math.round(r.width)}×${Math.round(r.height)}px, ${st.fontSize} ${st.fontFamily.split(",")[0].replace(/["']/g, "")}, color ${hex(st.color)}${/^rgba\(.*, 0\)$/.test(st.backgroundColor) ? "" : `, background ${hex(st.backgroundColor)}`}`.slice(0, 200),
       rect: { x: r.left, y: r.top, w: r.width, h: r.height, vw: innerWidth, vh: innerHeight },
     });
   };
@@ -110,7 +114,15 @@
     mark();
   };
   addEventListener("message", (e) => {
-    if (e.source === app && e.data && e.data.agentrs === "point") set(!!e.data.on);
+    if (e.source !== app || !e.data) return;
+    if (e.data.agentrs === "point") set(!!e.data.on);
+    // Back to where you were, after the page was changed and shown again.
+    if (e.data.agentrs === "scroll") scrollTo({ left: +e.data.x || 0, top: +e.data.y || 0, behavior: "instant" });
+  });
+  let told = 0;
+  addEventListener("scroll", () => {
+    clearTimeout(told);
+    told = setTimeout(() => say({ type: "scroll", x: scrollX, y: scrollY }), 120);
   });
   addEventListener("mousemove", (e) => on && over(e.clientX, e.clientY), true);
   addEventListener("scroll", () => on && mark(), true);

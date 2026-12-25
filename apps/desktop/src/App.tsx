@@ -10,7 +10,9 @@ import {
   requestSignIn,
   retrySettings,
   selectTask,
-  showPreview,
+  closeStudio,
+  openStudio,
+  studioFull,
   toggleContext,
   toggleRail,
   useApp,
@@ -29,14 +31,14 @@ import { Button, Dialog } from "./components/ui";
 import type { SectionId } from "./components/settingsIndex";
 import { AGENTS, api, type Method } from "./api";
 import { AGENT_INFO, statusLine } from "./agents";
-import { Archive, ArchiveRestore, Blocks, BookOpen, CircleStop, Keyboard, Network, Orbit, PanelLeft, PanelRight, Plus, Route, ScanEye, Settings2 } from "lucide-react";
+import { Archive, ArchiveRestore, Blocks, BookOpen, CircleStop, FileDiff, Files, Globe, Keyboard, Network, Orbit, PanelLeft, PanelRight, Plus, Route, ScanEye, Settings2, Shapes } from "lucide-react";
 import { MOD, hasMod, isMac, shortcut } from "./platform";
 import { paletteOf } from "./themes";
 
 // Loaded the first time they open, to keep start-up light.
 const SettingsDialog = lazy(() => import("./components/SettingsDialog").then((m) => ({ default: m.SettingsDialog })));
 const AgentsDialog = lazy(() => import("./components/AgentsDialog").then((m) => ({ default: m.AgentsDialog })));
-const PreviewModal = lazy(() => import("./components/PreviewModal").then((m) => ({ default: m.PreviewModal })));
+const Studio = lazy(() => import("./components/studio/Studio").then((m) => ({ default: m.Studio })));
 const ScreenDialog = lazy(() => import("./components/ScreenDialog").then((m) => ({ default: m.ScreenDialog })));
 const MethodsDialog = lazy(() => import("./components/MethodsDialog").then((m) => ({ default: m.MethodsDialog })));
 const GuideDialog = lazy(() => import("./components/GuideDialog").then((m) => ({ default: m.GuideDialog })));
@@ -51,6 +53,7 @@ const SHORTCUTS: [string[], string][] = [
   [[MOD, "1"], "Switch to a session by its place in the list, 1 to 9"],
   [[MOD, "B"], "Show or hide the session list"],
   [[MOD, "I"], "Show or hide the details panel"],
+  [[MOD, "O"], "Open or close the Studio, to look at what a session makes"],
   [[MOD, ","], "Settings"],
   [["Enter"], `Send, or ${shortcut("Enter")} if you changed it in Settings`],
   [["/"], "Commands and skills, at the start of a message"],
@@ -163,6 +166,11 @@ export default function App() {
       } else if (e.key.toLowerCase() === "i") {
         e.preventDefault();
         toggleContext();
+      } else if (e.key.toLowerCase() === "o" && !e.shiftKey) {
+        // Never the webview's own "open a file".
+        e.preventDefault();
+        if (getState().studio.open) closeStudio();
+        else openStudio();
       } else if (e.key === ",") {
         e.preventDefault();
         openSettings();
@@ -220,7 +228,7 @@ export default function App() {
 
   const task = selected ? tasks[selected] : undefined;
   const contextOpen = useApp((s) => s.contextOpen);
-  const preview = useApp((s) => s.preview);
+  const studioOpen = useApp((s) => s.studio.open);
   const railOpen = useApp((s) => s.railOpen);
   const state = useApp((s) => (selected ? s.live[selected]?.state : undefined));
   const saving = useApp((s) => s.save.status);
@@ -228,7 +236,7 @@ export default function App() {
 
   /** Close what is open over the sessions, before the Ctrl+K box goes somewhere else. */
   const clear = () => {
-    showPreview(null);
+    studioFull(false);
     closeMethods();
     closeScreen();
   };
@@ -256,7 +264,11 @@ export default function App() {
         run: act(() => api.archiveTask(task.id, !task.archived)),
       },
       { id: "rail", label: `${railOpen ? "Hide" : "Show"} the session list`, words: "sidebar panel left toggle", icon: <PanelLeft />, keys: shortcut("B"), run: () => toggleRail() },
-      task && { id: "details", label: `${contextOpen ? "Hide" : "Show"} the details panel`, words: "context sidebar right toggle", icon: <PanelRight />, keys: shortcut("I"), run: () => toggleContext() },
+      task && { id: "details", label: `${contextOpen && !studioOpen ? "Hide" : "Show"} the details panel`, words: "context sidebar right toggle", icon: <PanelRight />, keys: shortcut("I"), run: () => toggleContext() },
+      task && { id: "studio", label: studioOpen ? "Close the Studio" : "Open the Studio", words: "preview view look files made creations 3d video sound pictures data toggle", icon: <Shapes />, keys: shortcut("O"), run: () => (studioOpen ? closeStudio() : openStudio()) },
+      task && { id: "creations", label: "What this session made", words: "studio files pages models video sound images tables documents creations", icon: <Files />, run: () => openStudio({ tab: "files", file: null, snippet: null, takes: null }) },
+      task && { id: "changes", label: "Go through the code changes", words: "git diff review commit branch studio", icon: <FileDiff />, run: () => openStudio({ tab: "changes" }) },
+      task && { id: "site", label: "Show a dev server", words: "localhost site web preview browser vite next studio", icon: <Globe />, run: () => openStudio({ tab: "site" }) },
       !isMac && {
         id: "companion",
         label: companionOn ? "Turn the companion off" : "Turn the companion on",
@@ -281,7 +293,7 @@ export default function App() {
       })),
     ];
     return list.filter((a): a is Action => !!a);
-  }, [task, state, railOpen, contextOpen, companionOn, methodList]);
+  }, [task, state, railOpen, contextOpen, studioOpen, companionOn, methodList]);
 
   if (bootError) return <p className="p-6 text-err">agent-rs couldn't start: {bootError}</p>;
   if (!ready) return null;
@@ -298,10 +310,16 @@ export default function App() {
         onFind={() => setFinding(true)}
       />
       {task ? (
-        <>
+        <div className="relative flex flex-1 min-w-0">
           <TaskView key={task.id} task={task} themeKey={theme} />
-          {contextOpen && <ContextPanel task={task} />}
-        </>
+          {studioOpen ? (
+            <Suspense fallback={null}>
+              <Studio key={theme} task={task} />
+            </Suspense>
+          ) : (
+            contextOpen && <ContextPanel task={task} />
+          )}
+        </div>
       ) : (
         <main className="flex-1 grid place-items-center px-8">
           <div className="max-w-[520px] w-full">
@@ -372,7 +390,6 @@ export default function App() {
         {dialog === "guide" && <GuideDialog onClose={() => setDialog(null)} />}
         {screenOpen && <ScreenDialog />}
         {methodsAt && <MethodsDialog at={methodsAt} />}
-        {preview && <PreviewModal preview={preview} />}
       </Suspense>
       {finding && (
         <FindBox

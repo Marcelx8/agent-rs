@@ -25,8 +25,9 @@ import {
 import { api, type Ask, type LogEntry, type Task } from "../api";
 import { AGENT_INFO } from "../agents";
 import { money, took, toolSummary, toolTitle } from "../format";
-import { BOOTED_AT, refreshConnections, requestSignIn, changeSettings, selectTask, showPreview, timed, useApp, useNow, useRenderTimer } from "../state";
-import { canPreview, isRich, parseReply, REACTIONS, scVar } from "../session";
+import { BOOTED_AT, refreshConnections, requestSignIn, changeSettings, selectTask, openFile, timed, useApp, useNow, useRenderTimer } from "../state";
+import { fileOf, isCreation, nameOf } from "../studio";
+import { isRich, parseReply, REACTIONS, scVar } from "../session";
 import { serviceFor, ServiceIcon } from "../services";
 import { AskCard } from "./AskCard";
 import { CodeBlock, Md } from "./Rich";
@@ -882,8 +883,8 @@ const ToolRow = memo(function ToolRow({
   const summary = toolSummary(name, input);
   const service = serviceFor(name, input);
   const background = (name === "Bash" || name === "PowerShell") && input?.run_in_background;
-  const file = (name === "Write" || name === "Edit" || name === "MultiEdit") && typeof input?.file_path === "string" ? (input.file_path as string) : null;
-  const preview = file && canPreview(file) && taskId;
+  const file = fileOf(name, input);
+  const preview = file && isCreation(file) && taskId;
   return (
     <div className={`row rounded-xl border ${flagged ? "border-wait/50" : "border-line"} ${compact ? "" : "bg-panel"}`}>
       <div className="flex items-center gap-2 pl-2 pr-2.5 py-1.5">
@@ -904,11 +905,11 @@ const ToolRow = memo(function ToolRow({
         {preview && (
           <button
             type="button"
-            onClick={() => showPreview({ title: file.replace(/^.*[\\/]/, ""), taskId, path: file })}
+            onClick={() => openFile({ taskId, path: file, name: nameOf(file) })}
             className="inline-flex items-center gap-1 text-[12px] text-accent hover:underline flex-none [&_svg]:size-3.5"
           >
             <Eye />
-            Preview
+            Open
           </button>
         )}
       </div>

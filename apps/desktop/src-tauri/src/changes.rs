@@ -197,7 +197,9 @@ fn list(git: &Git, whole_branch: bool) -> Result<Changes, String> {
         let full = git.cwd.join(&path);
         let (added, binary) = match std::fs::metadata(&full) {
             Ok(m) if m.len() <= MAX_NEW => match std::fs::read(&full) {
-                Ok(b) if !b.contains(&0) => (String::from_utf8_lossy(&b).lines().count() as u32, false),
+                Ok(b) if !b.contains(&0) => {
+                    (String::from_utf8_lossy(&b).lines().count() as u32, false)
+                }
                 _ => (0, true),
             },
             _ => (0, true),
@@ -348,7 +350,14 @@ fn diff(git: &Git, path: &str, from: Option<&str>, whole_branch: bool) -> Result
 fn new_file(git: &Git, path: &str) -> Result<String, String> {
     // Only what git itself lists as new, so nothing else can be read this way.
     let spec = format!(":(literal){path}");
-    let new = git.run(&["ls-files", "-z", "--others", "--exclude-standard", "--", &spec])?;
+    let new = git.run(&[
+        "ls-files",
+        "-z",
+        "--others",
+        "--exclude-standard",
+        "--",
+        &spec,
+    ])?;
     if !split0(&new).iter().any(|p| p == path) {
         return Ok(String::new());
     }
@@ -418,7 +427,10 @@ mod tests {
         put(&g, "pic.bin", "a\0c");
         put(&g, "deep/new.txt", "x\ny\n");
         let c = list(&g, false).unwrap();
-        assert_eq!((c.branch.as_str(), c.base.as_deref()), ("work", Some("main")));
+        assert_eq!(
+            (c.branch.as_str(), c.base.as_deref()),
+            ("work", Some("main"))
+        );
         assert_eq!(c.commits, ["add b"]);
         let row = |c: &Changes, p: &str| {
             let f = c.files.iter().find(|f| f.path == p).unwrap();

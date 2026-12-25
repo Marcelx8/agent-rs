@@ -17,9 +17,6 @@ export function isRich(md: string): boolean {
   return /```|^\s*\|.*\|\s*$|!\[[^\]]*\]\(|<(table|svg|img)\b/m.test(md);
 }
 
-const PREVIEWABLE = /\.(html?|svg)$/i;
-export const canPreview = (path: string) => PREVIEWABLE.test(path);
-
 /** "/models/qwen2.5-coder-7b-instruct-q4_k_m.gguf" → "qwen2.5-coder-7b-instruct-q4_k_m". */
 export function localModelName(id: string) {
   return id.split(/[\\/]/).pop()!.replace(/\.gguf$/i, "");
