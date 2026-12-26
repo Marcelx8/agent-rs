@@ -264,6 +264,59 @@ export function toggle(b: Beat, part: string, track: string, at: number, pitch: 
   return withLine(b, part, track, [...cut, { at, long: pitch == null ? 1 : (together ?? Math.min(long, next - at)), pitch, hard: 1 }].sort((x, y) => x.at - y.at));
 }
 
+/** How long a note is held, with the ones that start with it: the file has one length for a chord. */
+export function hold(b: Beat, part: string, track: string, at: number, long: number): Beat {
+  const p = partOf(b, part);
+  const now = p?.lines[track];
+  if (!p || !now) return b;
+  const next = now.reduce((least, n) => (n.at > at ? Math.min(least, n.at) : least), stepsOf(p));
+  const to = Math.max(1, Math.min(Math.round(long), next - at));
+  return now.some((n) => n.at === at && n.long !== to) ? withLine(b, part, track, now.map((n) => (n.at === at ? { ...n, long: to } : n))) : b;
+}
+
+/** Picks one note up and puts it down somewhere else. */
+export function shift(b: Beat, part: string, track: string, from: { at: number; pitch: number }, to: { at: number; pitch: number }): Beat {
+  const p = partOf(b, part);
+  const note = p?.lines[track]?.find((n) => n.at === from.at && n.pitch === from.pitch);
+  if (!p || !note || (from.at === to.at && from.pitch === to.pitch) || to.at < 0 || to.at >= stepsOf(p) || to.pitch < 12 || to.pitch > 119) return b;
+  const rest = withLine(b, part, track, p.lines[track].filter((n) => n !== note));
+  // On top of another one there's nowhere to put it.
+  if (partOf(rest, part)!.lines[track].some((n) => n.pitch === to.pitch && to.at >= n.at && to.at < n.at + n.long)) return b;
+  const put = toggle(rest, part, track, to.at, to.pitch, note.long);
+  return withLine(put, part, track, partOf(put, part)!.lines[track].map((n) => (n.at === to.at && n.pitch === to.pitch ? { ...n, hard: note.hard } : n)));
+}
+
+/** Normal, then an accent, then soft, for one hit or everything that starts there. */
+export const harder = (n: number) => (n > 1.1 ? 0.5 : n < 0.8 ? 1 : 1.25);
+export function withHard(b: Beat, part: string, track: string, at: number, hard: number): Beat {
+  return withLine(b, part, track, (partOf(b, part)?.lines[track] ?? []).map((n) => (n.at === at ? { ...n, hard } : n)));
+}
+
+/** Longer or shorter. Longer repeats what's there. */
+export function withBars(b: Beat, part: string, bars: number): Beat {
+  const p = partOf(b, part);
+  const to = Math.min(32, Math.max(1, Math.round(bars)));
+  if (!p || to === p.bars) return b;
+  const every = stepsOf(p);
+  const end = to * BAR;
+  const lines = Object.fromEntries(
+    Object.entries(p.lines).map(([t, notes]) => {
+      const all: Note[] = [];
+      for (let from = 0; from < end; from += every) for (const n of notes) if (from + n.at < end) all.push({ ...n, at: from + n.at, long: Math.min(n.long, end - from - n.at) });
+      return [t, all];
+    }),
+  );
+  return { ...b, parts: b.parts.map((o) => (o === p ? { ...p, bars: to, lines } : o)) };
+}
+
+/** Every melodic note up or down, together. Drums stay. */
+export function transpose(b: Beat, by: number, only?: string): Beat {
+  const moved = new Set(b.tracks.filter((t) => !isDrum(t) && (!only || t.name === only)).map((t) => t.name));
+  const all = b.parts.flatMap((p) => Object.entries(p.lines).flatMap(([t, notes]) => (moved.has(t) ? notes.map((n) => n.pitch!) : [])));
+  if (!all.length || Math.min(...all) + by < 12 || Math.max(...all) + by > 119) return b;
+  return { ...b, parts: b.parts.map((p) => ({ ...p, lines: Object.fromEntries(Object.entries(p.lines).map(([t, notes]) => [t, moved.has(t) ? notes.map((n) => ({ ...n, pitch: n.pitch! + by })) : notes])) })) };
+}
+
 export function addTrack(b: Beat, sound: Sound): Beat {
   if (b.tracks.length >= MAX_TRACKS) return b;
   let name = sound[0].toUpperCase() + sound.slice(1);
@@ -273,6 +326,14 @@ export function addTrack(b: Beat, sound: Sound): Beat {
 
 export const dropTrack = (b: Beat, name: string): Beat =>
   b.tracks.length < 2 ? b : { ...b, tracks: b.tracks.filter((t) => t.name !== name), parts: b.parts.map((p) => ({ ...p, lines: Object.fromEntries(Object.entries(p.lines).filter(([k]) => k !== name)) })) };
+
+/** Out of the beat, and out of the song. The last one stays. */
+export function dropPart(b: Beat, name: string): Beat {
+  if (b.parts.length < 2) return b;
+  const parts = b.parts.filter((p) => p.name !== name);
+  const song = b.song.filter((n) => n !== name);
+  return { ...b, parts, song: song.length ? song : [parts[0].name] };
+}
 
 /** A copy of a part to change, played right after the one it came from. */
 export function copyPart(b: Beat, name: string): [Beat, string] {
@@ -288,11 +349,14 @@ export function copyPart(b: Beat, name: string): [Beat, string] {
   return [{ ...b, parts: [...b.parts, { ...p, name: made }], song }, made];
 }
 
-/** The scale a melody mostly sits in, to offer the right rows to click on. */
+/** The rows to click on: every key round the notes that are there, high ones first. */
 export function rowsFor(notes: Note[], bass: boolean): number[] {
   const used = notes.map((n) => n.pitch!).filter((n) => n != null);
-  const low = Math.min(...used, bass ? 33 : 57);
-  const high = Math.max(...used, bass ? 48 : 72);
+  // An octave to play in when it's empty, and a little room above and below when it isn't.
+  const [least, most] = used.length ? [Math.min(...used) - 2, Math.max(...used) + 2] : bass ? [33, 45] : [57, 69];
+  const room = Math.max(0, 13 - (most - least + 1));
+  const low = Math.max(12, least - Math.floor(room / 2));
+  const high = Math.min(119, most + Math.ceil(room / 2));
   const rows: number[] = [];
   for (let n = high; n >= low; n--) rows.push(n);
   return rows;
