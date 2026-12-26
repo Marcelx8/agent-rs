@@ -10,6 +10,7 @@
 //!
 //! Nothing here clicks, types or moves anything; it only looks.
 
+use crate::spot::View;
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request};
 
@@ -211,11 +212,32 @@ mod imp {
     pub fn ocr(_: &[u8], _: u32, _: u32) -> Result<Option<ReadText>, String> {
         Ok(None)
     }
+    pub fn view_png(_: &View) -> Result<String, String> {
+        Err(ONLY.into())
+    }
+}
+
+/// A picture for the hands planner, as base64 PNG.
+pub(crate) fn view_png(v: &View) -> Result<String, String> {
+    imp::view_png(v)
+}
+
+/// The text read around a place: lines, with each word's box in screen
+/// pixels. None when Windows has nothing to read it with.
+#[cfg(windows)]
+pub(crate) type Lines = Option<Vec<crate::spot::Words>>;
+
+/// A window as the hands planner gets it (see `spot`), with `cover` (places
+/// in window pixels) blacked out. `read`: read its text at full size too.
+#[cfg(windows)]
+pub(crate) fn view(id: i64, cover: &[Rect], read: bool) -> Result<(View, Lines), String> {
+    imp::view(id, cover, read)
 }
 
 #[cfg(windows)]
 mod imp {
     use super::*;
+    use crate::spot;
     use base64::Engine;
     use std::time::{Duration, Instant};
     use windows::core::BOOL;
@@ -228,7 +250,8 @@ mod imp {
     };
     use windows::Win32::Graphics::Gdi::{
         CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
-        ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+        MonitorFromWindow, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+        DIB_RGB_COLORS, MONITOR_DEFAULTTONEAREST,
     };
     use windows::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
     use windows::Win32::System::Com::{
@@ -239,6 +262,7 @@ mod imp {
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows::Win32::UI::Accessibility::*;
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW,
         GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
@@ -725,9 +749,115 @@ mod imp {
         }
     }
 
-    /// Windows' OCR on top-down BGRA pixels, in the user's languages.
+    /// A window's visible part for the hands planner: small enough that
+    /// Claude doesn't resize it, at the place it has on the screen.
+    pub fn view(id: i64, cover: &[Rect], read: bool) -> Result<(View, Lines), String> {
+        let h = hwnd(id);
+        unsafe {
+            if !IsWindow(Some(h)).as_bool() {
+                return Err("That window has closed.".into());
+            }
+            if IsIconic(h).as_bool() {
+                return Err("That window is minimised.".into());
+            }
+        }
+        let (px, win) = grab(h)?;
+        let (full_w, full_h) = (win.right - win.left, win.bottom - win.top);
+        let area = frame_in(h, &win);
+        let own = unsafe { GetDpiForWindow(h) };
+        let mut screen = (0u32, 0u32);
+        let _ = unsafe {
+            let on = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+            GetDpiForMonitor(on, MDT_EFFECTIVE_DPI, &mut screen.0, &mut screen.1)
+        };
+        // A window Windows scales up may be drawn at its own, smaller size.
+        let (dw, dh) = spot::drawn(&px, full_w as u32, full_h as u32, own, screen.0);
+        let (x, y) = (
+            |v: i32| (v as i64 * dw as i64 / full_w as i64) as i32,
+            |v: i32| (v as i64 * dh as i64 / full_h as i64) as i32,
+        );
+        let inner = Rect {
+            x: x(area.x),
+            y: y(area.y),
+            w: (x(area.x + area.w) - x(area.x)).max(1),
+            h: (y(area.y + area.h) - y(area.y)).max(1),
+        };
+        let px = crop(&px, full_w, inner);
+        if px.chunks_exact(4).all(|p| p[..3] == [0, 0, 0]) {
+            return Err("It came out black: some apps don't let their window be captured.".into());
+        }
+        let (iw, ih) = (inner.w as u32, inner.h as u32);
+        let on_screen = Rect {
+            x: win.left + area.x,
+            y: win.top + area.y,
+            ..area
+        };
+        let lines = if read {
+            lines(&px, iw, ih)?.map(|all| {
+                let sx = |v: i32| (v as i64 * area.w as i64 / iw as i64) as i32;
+                let sy = |v: i32| (v as i64 * area.h as i64 / ih as i64) as i32;
+                let place = |r: Rect| Rect {
+                    x: on_screen.x + sx(r.x),
+                    y: on_screen.y + sy(r.y),
+                    w: sx(r.w),
+                    h: sy(r.h),
+                };
+                all.into_iter()
+                    .map(|(t, words)| (t, words.into_iter().map(place).collect()))
+                    .collect()
+            })
+        } else {
+            None
+        };
+        let (w, hgt) = spot::fit(iw, ih);
+        let mut view = View {
+            window: id,
+            area: on_screen,
+            w,
+            h: hgt,
+            px: spot::shrink(&px, iw, ih, w, hgt),
+        };
+        view.cover(cover, (area.x, area.y));
+        Ok((view, lines))
+    }
+
+    /// Without the unused fourth byte, and packed well: Claude Code makes a
+    /// big file smaller itself, which would move every place in it.
+    pub fn view_png(v: &View) -> Result<String, String> {
+        let rgb: Vec<u8> = v
+            .px
+            .chunks_exact(4)
+            .flat_map(|p| [p[2], p[1], p[0]])
+            .collect();
+        let mut out = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut out, v.w, v.h);
+            enc.set_color(png::ColorType::Rgb);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.set_compression(png::Compression::Balanced);
+            let mut wr = enc.write_header().map_err(|e| e.to_string())?;
+            wr.write_image_data(&rgb).map_err(|e| e.to_string())?;
+        }
+        Ok(base64::engine::general_purpose::STANDARD.encode(out))
+    }
+
+    /// The text in a picture, summed up.
     pub fn ocr(bgra: &[u8], w: u32, h: u32) -> Result<Option<ReadText>, String> {
-        let run = || -> windows::core::Result<Option<ReadText>> {
+        Ok(lines(bgra, w, h)?.and_then(|lines| {
+            let (body, words, coverage) = summarize(&lines, w as i64 * h as i64);
+            (words > 0).then_some(ReadText {
+                body,
+                source: "ocr",
+                coverage,
+                words,
+            })
+        }))
+    }
+
+    /// Windows' OCR on top-down BGRA pixels, in the user's languages: each
+    /// line with its words' boxes.
+    fn lines(bgra: &[u8], w: u32, h: u32) -> Result<Lines, String> {
+        let run = || -> windows::core::Result<Lines> {
             let engine = match OcrEngine::TryCreateFromUserProfileLanguages() {
                 Ok(e) => e,
                 // No OCR language installed: nothing to read with.
@@ -762,13 +892,7 @@ mod imp {
                 }
                 lines.push((text, boxes));
             }
-            let (body, words, coverage) = summarize(&lines, w as i64 * h as i64);
-            Ok((words > 0).then_some(ReadText {
-                body,
-                source: "ocr",
-                coverage,
-                words,
-            }))
+            Ok(Some(lines))
         };
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);

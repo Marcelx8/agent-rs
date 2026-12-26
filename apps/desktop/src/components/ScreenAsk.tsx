@@ -96,6 +96,13 @@ export function ScreenAsk() {
             <p id="screen-ask-q" className="font-medium mt-0.5 break-words">
               {ask.question}
             </p>
+            {ask.picture && (
+              <img
+                src={`data:image/png;base64,${ask.picture}`}
+                alt="The place it would click, ringed in red"
+                className="mt-1.5 max-w-full rounded-md border border-line"
+              />
+            )}
             {typing && (
               <pre
                 aria-label="The exact text"
@@ -120,7 +127,7 @@ export function ScreenAsk() {
             )}
             {ask.start && (
               <p className="text-[12px] text-muted mt-1">
-                After this yes it clicks on its own, one step at a time. It asks again before it types, presses keys, or does anything that sends, deletes or pays. Touching the mouse or keys stops it. To change it, hold your voice key and say what you want instead. If you asked for more than one thing, it works through them as a list.
+                After this yes it clicks on its own, one step at a time. It asks again before it types, presses keys, or does anything that sends, deletes or pays. If a window has no names for its buttons, Claude gets a picture of that window. Touching the mouse or keys stops it. To change it, hold your voice key and say what you want instead. If you asked for more than one thing, it works through them as a list.
               </p>
             )}
             {typing && ask.text?.includes("\n") && (
@@ -133,11 +140,11 @@ export function ScreenAsk() {
         </div>
         <div className="flex items-center justify-end gap-2 mt-3">
           <span className="text-[12px] text-muted mr-auto">No answer in {left} s counts as no. Esc says no.</span>
-          {/* A risky click, typing (you may be typing here yourself) or a
-              chain, whose steps can type too, waits for a deliberate press,
-              not a stray Enter. */}
+          {/* A risky click, a click by position (the picture needs a look),
+              typing (you may be typing here yourself) or a chain, whose steps
+              can type too, waits for a deliberate press, not a stray Enter. */}
           <Button onClick={() => answer(false)}>No</Button>
-          <Button autoFocus={!ask.risky && !typing && !chain} tone={ask.risky ? "danger" : "primary"} onClick={() => answer(true)}>
+          <Button autoFocus={!ask.risky && !typing && !chain && !ask.picture} tone={ask.risky ? "danger" : "primary"} onClick={() => answer(true)}>
             Yes, do it
           </Button>
         </div>
