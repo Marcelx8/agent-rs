@@ -619,6 +619,8 @@ export type ScreenAsk = {
   start: boolean;
   risky: boolean;
   seconds: number;
+  /** A click by position: the place, ringed, as a PNG in base64. */
+  picture: string | null;
 };
 
 /** Text read from a picture on this computer. */

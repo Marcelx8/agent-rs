@@ -46,6 +46,7 @@ mod pty;
 mod router;
 mod sites;
 mod skills;
+mod spot;
 mod studio;
 mod style;
 mod teach;

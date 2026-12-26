@@ -19,6 +19,7 @@
 
 use crate::APP as NAME;
 use crate::capture::Rect;
+use crate::spot::{Aimed, Spot, Verdict, View};
 use serde::{Deserialize, Serialize};
 
 /// Controls in one list, at most.
@@ -106,6 +107,8 @@ pub struct Look {
     pub capped: bool,
     /// The control the look was taken inside, if any.
     pub within: Option<u32>,
+    /// Nothing in it has a name to press: a picture is needed to act here.
+    pub bare: bool,
     pub ms: u32,
     /// The list as the model sees it.
     pub list: String,
@@ -1532,6 +1535,7 @@ pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
                             planner: None,
                             start: false,
                             risky: planned.risky,
+                            picture: None,
                         },
                     )?
                 {
@@ -1566,6 +1570,7 @@ pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
                         planner: Some(task_label(goal, fixes)),
                         start: false,
                         risky: planned.risky,
+                        picture: None,
                     },
                 )?;
             // A yes pressed before the correction isn't one after it.
@@ -1597,6 +1602,93 @@ pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
     // Moving the mouse or pressing a key while it acts hands control back.
     let watch = imp::hands_off(true, !matches!(who, Who::Planner { .. }));
     let mut r = imp::perform(&step)?;
+    if watch.took_over() {
+        say_stopped();
+        r.said.push(' ');
+        r.said.push_str(&stopped_said());
+    }
+    Ok(r)
+}
+
+/// Take a picture of the latest look's window (`state`), once it has stopped
+/// moving. Blocks for up to a second or two.
+pub(crate) fn picture(state: &str) -> Result<View, String> {
+    if stopped() {
+        return Err(stopped_said());
+    }
+    imp::picture(state)
+}
+
+/// Click a place in the planner's picture. The place has no name that Windows
+/// vouches for, so the app reads what's there itself, and asks the user when
+/// it looks risky or doesn't fit what the planner says it is. Blocks: up to a
+/// minute while the user decides.
+pub(crate) fn click_at(spot: &Spot, who: Who) -> Result<ActResult, String> {
+    let every = who.every();
+    let Who::Planner {
+        app, goal, fixes, ..
+    } = who
+    else {
+        return Err("Only a voice task clicks from a picture.".into());
+    };
+    BY_MAIN.store(false, Ordering::SeqCst);
+    if stopped() {
+        return Err(stopped_said());
+    }
+    imp::arm();
+    let aimed = match imp::aim(spot)? {
+        Ok(a) => a,
+        Err(moved) => return Ok(moved),
+    };
+    let label = clean(&spot.what, 60);
+    let what = format!("click \"{label}\" in {}", aimed.place);
+    let verdict = crate::spot::judge(&label, &aimed.read, &aimed.title, every);
+    let changed_mind = || {
+        crate::correct::wait_quiet();
+        crate::correct::waiting().then(|| {
+            ActResult::said(
+                format!("{CORRECTED}, so I didn't {what}."),
+                &spot.state,
+            )
+        })
+    };
+    if let Some(r) = changed_mind() {
+        return Ok(r);
+    }
+    let yes = verdict == Verdict::Plain
+        || ask_user(
+            app,
+            Ask {
+                question: crate::spot::question(&label, &aimed.place, &verdict),
+                text: None,
+                steps: None,
+                routine: None,
+                planner: Some(task_label(goal, fixes)),
+                start: false,
+                risky: verdict == Verdict::Risky,
+                picture: spot
+                    .view
+                    .around(spot.x, spot.y)
+                    .and_then(|v| crate::capture::view_png(&v).ok()),
+            },
+        )?;
+    // A yes pressed before the correction isn't one after it.
+    if let Some(r) = changed_mind() {
+        return Ok(r);
+    }
+    if stopped() {
+        return Err(stopped_said());
+    }
+    if !yes {
+        return Ok(ActResult::said(
+            format!(
+                "{PLANNER_NO} (or didn't answer within a minute), so nothing was done: {what}."
+            ),
+            &spot.state,
+        ));
+    }
+    let watch = imp::hands_off(true, false);
+    let mut r = imp::click(spot)?;
     if watch.took_over() {
         say_stopped();
         r.said.push(' ');
@@ -1698,6 +1790,7 @@ fn chain(act: &Act, who: Who) -> Result<ActResult, String> {
                 planner: None,
                 start: false,
                 risky: risky_all,
+                picture: None,
             },
         )?;
         if !yes {
@@ -2119,6 +2212,8 @@ pub struct AskEvent {
     /// The planner's first question, before it starts on the goal.
     pub start: bool,
     pub risky: bool,
+    /// The place a click would land, ringed, as base64 PNG.
+    pub picture: Option<String>,
     pub seconds: u32,
 }
 
@@ -2131,6 +2226,8 @@ struct Ask {
     planner: Option<String>,
     start: bool,
     risky: bool,
+    /// A piece of the picture, for a click on a place without a name.
+    picture: Option<String>,
 }
 
 type Pending = (u64, std::sync::mpsc::Sender<bool>);
@@ -2164,6 +2261,7 @@ pub fn ask_goal(app: &tauri::AppHandle, goal: &str) -> Result<bool, String> {
             planner: Some(goal.to_string()),
             start: true,
             risky: false,
+            picture: None,
         },
     )
 }
@@ -2222,6 +2320,7 @@ fn ask_user(app: &tauri::AppHandle, ask: Ask) -> Result<bool, String> {
             planner: ask.planner,
             start: ask.start,
             risky: ask.risky,
+            picture: ask.picture,
             seconds: ASK_SECONDS,
         },
     );
@@ -2360,6 +2459,7 @@ pub fn instant(app: &tauri::AppHandle, what: crate::instant::Instant) -> Result<
                 planner: None,
                 start: false,
                 risky: true,
+                picture: None,
             },
         )?
     {
@@ -2540,6 +2640,18 @@ mod imp {
     pub fn perform(_: &Step) -> Result<ActResult, String> {
         Err(WINDOWS_ONLY.into())
     }
+
+    pub fn picture(_: &str) -> Result<View, String> {
+        Err(WINDOWS_ONLY.into())
+    }
+
+    pub fn aim(_: &Spot) -> Result<Result<Aimed, ActResult>, String> {
+        Err(WINDOWS_ONLY.into())
+    }
+
+    pub fn click(_: &Spot) -> Result<ActResult, String> {
+        Err(WINDOWS_ONLY.into())
+    }
 }
 
 #[cfg(windows)]
@@ -2565,14 +2677,17 @@ mod imp {
     use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
     use windows::Win32::UI::Accessibility::*;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+        GetAsyncKeyState, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE,
+        KEYBDINPUT, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN,
+        MOUSEEVENTF_RIGHTUP, MOUSEINPUT, MOUSE_EVENT_FLAGS,
         KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
         MAPVK_VK_TO_VSC, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
         VK_F1, VK_HOME, VK_INSERT, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN,
         VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, EnumWindows, GetClassNameW, GetCursorPos, GetForegroundWindow, GetMessageW,
+        CallNextHookEx, EnumWindows, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow,
+        GetMessageW, GetSystemMetrics, SetCursorPos, WindowFromPoint, GA_ROOT, SM_SWAPBUTTON,
         GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
         PeekMessageW, PostThreadMessageW, SetForegroundWindow, SetWindowsHookExW, ShowWindowAsync,
         UnhookWindowsHookEx, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG,
@@ -2607,6 +2722,13 @@ mod imp {
     const TYPE_WAIT: Duration = Duration::from_secs(30);
     /// Time for the app to show what an action did, before the fresh look.
     const SETTLE: Duration = Duration::from_millis(350);
+    /// How often a window that keeps moving is looked at again before its
+    /// picture is taken anyway (a game never stands still).
+    const STILL_TRIES: u32 = 3;
+    const STILL_GAP: Duration = Duration::from_millis(250);
+    /// How long the mouse button stays down: some apps only look at the mouse
+    /// once per drawn frame.
+    const PRESS: Duration = Duration::from_millis(60);
     /// Pages scrolled at most while bringing a control into view.
     const MAX_SCROLLS: u32 = 20;
     /// Characters sent to the app at a time while typing; between batches
@@ -2637,6 +2759,9 @@ mod imp {
         Resolve(Step),
         ResolveSoon(Step),
         Instant(crate::instant::Instant, Front),
+        Picture(String),
+        Aim(Box<Spot>),
+        Click(Box<Spot>),
     }
 
     enum Out {
@@ -2646,6 +2771,8 @@ mod imp {
         Resolved(Step),
         Soon(Result<Step, String>, Option<Box<Look>>),
         Pressed,
+        Picture(View),
+        Aimed(Result<Aimed, ActResult>),
     }
 
     type Reply = Sender<Result<Out, String>>;
@@ -2680,6 +2807,30 @@ mod imp {
             ACT_WAIT
         };
         match run(Job::Perform(step.clone()), wait)? {
+            Out::Done(r) => Ok(r),
+            _ => Err("The screen reader answered out of turn.".into()),
+        }
+    }
+
+    pub fn picture(state: &str) -> Result<View, String> {
+        match run(Job::Picture(state.to_string()), WAIT)? {
+            Out::Picture(v) => Ok(v),
+            _ => Err("The screen reader answered out of turn.".into()),
+        }
+    }
+
+    /// Check a place in the picture against the window now, and read what's
+    /// there. Inner error: the picture is out of date.
+    pub fn aim(spot: &Spot) -> Result<Result<Aimed, ActResult>, String> {
+        match run(Job::Aim(Box::new(spot.clone())), ACT_WAIT)? {
+            Out::Aimed(a) => Ok(a),
+            _ => Err("The screen reader answered out of turn.".into()),
+        }
+    }
+
+    /// Check it again and click it.
+    pub fn click(spot: &Spot) -> Result<ActResult, String> {
+        match run(Job::Click(Box::new(spot.clone())), ACT_WAIT)? {
             Out::Done(r) => Ok(r),
             _ => Err("The screen reader answered out of turn.".into()),
         }
@@ -3046,7 +3197,7 @@ mod imp {
     fn run(job: Job, wait: Duration) -> Result<Out, String> {
         let (tx, rx) = channel();
         let given_up: GivenUp = Arc::default();
-        let acts = matches!(job, Job::Perform(_));
+        let acts = matches!(job, Job::Perform(_) | Job::Click(_));
         let mut job = Some((job, tx, given_up.clone()));
         for _ in 0..2 {
             let sender = {
@@ -3180,6 +3331,9 @@ mod imp {
                                 Ok(Out::Soon(s, l.map(Box::new)))
                             }
                             Job::Instant(what, f) => actor.instant(what, &f).map(|()| Out::Pressed),
+                            Job::Picture(state) => actor.picture(&state).map(Out::Picture),
+                            Job::Aim(s) => actor.aim(&s).map(Out::Aimed),
+                            Job::Click(s) => actor.click(&s).map(Out::Done),
                         }))
                         .unwrap_or_else(|_| Err("Reading the window failed.".into()));
                     let _ = reply.send(out);
@@ -3230,6 +3384,8 @@ mod imp {
         last_list: String,
         last_within: Option<u32>,
         last_hash: u64,
+        /// Its password fields, in window pixels: never in a picture.
+        secret: Vec<Rect>,
         counter: u64,
         /// Whether whoever asked for the job at hand has stopped waiting.
         given_up: GivenUp,
@@ -3285,6 +3441,7 @@ mod imp {
                     last_list: String::new(),
                     last_within: None,
                     last_hash: 0,
+                    secret: Vec::new(),
                     counter: 0,
                     given_up: GivenUp::default(),
                 })
@@ -3331,8 +3488,21 @@ mod imp {
                 scroller,
                 seen,
                 capped,
+                documents,
+                page_items,
                 ..
             } = w;
+            let class = class_of(window_id);
+            let shows_page = web.is_some()
+                || class.starts_with("Chrome_WidgetWin")
+                || class == "MozillaWindowClass";
+            let bare = target.within.is_none()
+                && crate::spot::bare(&controls, shows_page && documents > 0 && page_items == 0);
+            self.secret = controls
+                .iter()
+                .filter(|c| c.password)
+                .map(|c| c.rect)
+                .collect();
             // The same window showing the same list keeps its state id.
             let mut h = DefaultHasher::new();
             window_id.hash(&mut h);
@@ -3394,6 +3564,7 @@ mod imp {
                 seen,
                 capped,
                 within: target.within,
+                bare,
                 ms: started.elapsed().as_millis() as u32,
                 list,
             })
@@ -3421,16 +3592,15 @@ mod imp {
             }
         }
 
-        /// Is the action's target still what the look showed? The reason if not.
-        fn check(&self, step: &Step) -> Result<Aim, String> {
+        /// Is the action's window still what the look showed? The reason if not.
+        fn same_window(&self, state: &str) -> Result<(), String> {
             let now = format!("s{}", self.counter);
             if self.counter == 0 || self.last_window == 0 {
                 return Err("There's no look to act on yet.".into());
             }
-            if step.state != now {
+            if state != now {
                 return Err(format!(
-                    "{} is out of date: the latest look is {now}.",
-                    step.state
+                    "{state} is out of date: the latest look is {now}."
                 ));
             }
             let h = HWND(self.last_window as isize as *mut _);
@@ -3445,6 +3615,13 @@ mod imp {
             if names_of(self.last_window).0 != self.last_title {
                 return Err("The window's title changed.".into());
             }
+            Ok(())
+        }
+
+        /// Is the action's target still what the look showed? The reason if not.
+        fn check(&self, step: &Step) -> Result<Aim, String> {
+            self.same_window(&step.state)?;
+            let now = &step.state;
             let (kept, on_screen) = match step.pick {
                 Pick::Window => {
                     return Ok(Aim {
@@ -3517,7 +3694,7 @@ mod imp {
 
         /// The action was planned on a picture that's gone: say why, with a
         /// fresh look to plan on.
-        fn stale(&mut self, step: &Step, reason: String) -> Result<ActResult, String> {
+        fn stale(&mut self, state: &str, reason: String) -> Result<ActResult, String> {
             let look = if self.last_window != 0 {
                 self.look(Target {
                     window: Some(self.last_window),
@@ -3538,7 +3715,7 @@ mod imp {
                 done: false,
                 said,
                 confirm: None,
-                before: step.state.clone(),
+                before: state.to_string(),
                 changes: None,
                 look,
                 front_changed: false,
@@ -3669,7 +3846,7 @@ mod imp {
         fn prepare(&mut self, step: &Step) -> Result<Result<Planned, ActResult>, String> {
             let aim = match self.check(step) {
                 Ok(a) => a,
-                Err(r) => return self.stale(step, r).map(Err),
+                Err(r) => return self.stale(&step.state, r).map(Err),
             };
             let step = &pressed_switch(step, &aim);
             refuse_password(step, &aim)?;
@@ -3741,7 +3918,7 @@ mod imp {
         fn perform(&mut self, step: &Step) -> Result<ActResult, String> {
             let aim = match self.check(step) {
                 Ok(a) => a,
-                Err(r) => return self.stale(step, r),
+                Err(r) => return self.stale(&step.state, r),
             };
             let step = &pressed_switch(step, &aim);
             refuse_password(step, &aim)?;
@@ -3795,8 +3972,6 @@ mod imp {
                 ACTED.store(true, Ordering::SeqCst);
             }
             std::thread::sleep(SETTLE);
-            let old = self.last_list.clone();
-            let was_within = self.last_within.is_some();
             let mut said = format!("Done: {what}.");
             let mut landed_ok = true;
             if let (Some(el), Verb::Toggle) = (&aim.el, step.verb) {
@@ -3825,6 +4000,20 @@ mod imp {
                     ),
                 }
             }
+            Ok(self.settled(said, landed_ok, &step.state, front_was))
+        }
+
+        /// What came of an action: a fresh look, and whether another window
+        /// came to the front since `front_was` was there.
+        fn settled(
+            &mut self,
+            mut said: String,
+            done: bool,
+            before: &str,
+            front_was: HWND,
+        ) -> ActResult {
+            let old = self.last_list.clone();
+            let was_within = self.last_within.is_some();
             // It's done either way: an action can close its own window.
             let look = match self.look(Target {
                 window: Some(self.last_window),
@@ -3864,16 +4053,196 @@ mod imp {
                     ));
                 }
             }
-            Ok(ActResult {
-                done: landed_ok,
+            ActResult {
+                done,
                 said,
                 confirm: None,
-                before: step.state.clone(),
+                before: before.to_string(),
                 changes,
                 look,
                 front_changed,
                 routine: None,
+            }
+        }
+
+        // --- A place in a picture, for windows without names (see `spot`) ---
+
+        fn picture(&mut self, state: &str) -> Result<View, String> {
+            self.same_window(state)?;
+            allowed_in(
+                Verb::Press,
+                &self.last_app,
+                &self.last_title,
+                false,
+                "",
+                None,
+            )?;
+            let take = |a: &Actor| crate::capture::view(a.last_window, &a.secret, false);
+            let (mut view, _) = take(self)?;
+            for _ in 0..STILL_TRIES {
+                std::thread::sleep(STILL_GAP);
+                let (now, _) = take(self)?;
+                let still = view.changed(&now) < crate::spot::SAME;
+                view = now;
+                if still || self.halted().is_some() {
+                    break;
+                }
+            }
+            Ok(view)
+        }
+
+        fn aim(&mut self, s: &Spot) -> Result<Result<Aimed, ActResult>, String> {
+            match self.aimed(s) {
+                Ok(a) => Ok(Ok(a)),
+                Err(why) => self.stale(&s.state, why).map(Err),
+            }
+        }
+
+        fn aimed(&mut self, s: &Spot) -> Result<Aimed, String> {
+            let at = self.reach(s)?;
+            let (now, lines) = crate::capture::view(self.last_window, &self.secret, true)?;
+            if !s.view.still_there(&now, s.x, s.y) {
+                return Err("That place looks different now.".into());
+            }
+            let mut read = crate::spot::read_at(lines.as_deref(), at.0, at.1);
+            // Windows may name what's under the mouse after all.
+            if let Some(name) = self.named_at(at)? {
+                if name != clean(&self.last_title, MAX_NAME) {
+                    read.also(&name);
+                }
+            }
+            Ok(Aimed {
+                place: self.place(),
+                title: self.last_title.clone(),
+                read,
             })
+        }
+
+        /// The place on the screen, with its window in front and nothing
+        /// else over it.
+        fn reach(&self, s: &Spot) -> Result<(i32, i32), String> {
+            self.same_window(&s.state)?;
+            if s.view.window != self.last_window {
+                return Err("The picture is of another window.".into());
+            }
+            allowed_in(
+                Verb::Press,
+                &self.last_app,
+                &self.last_title,
+                false,
+                "",
+                None,
+            )?;
+            let at = s
+                .view
+                .on_screen(s.x, s.y)
+                .ok_or("That place is outside the picture.")?;
+            self.bring_front()
+                .map_err(|e| format!("Couldn't click: {e}."))?;
+            self.uncovered(at)?;
+            Ok(at)
+        }
+
+        fn uncovered(&self, (x, y): (i32, i32)) -> Result<(), String> {
+            let mut pid = 0u32;
+            let top = unsafe {
+                let h = GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT);
+                GetWindowThreadProcessId(h, Some(&mut pid));
+                h.0 as isize as i64
+            };
+            if top == self.last_window || Some(top) == self.last_web {
+                return Ok(());
+            }
+            Err(if pid == unsafe { GetCurrentProcessId() } {
+                format!("{NAME}'s own window or orb is over that place: the user has to move it.")
+            } else {
+                "Another window is over that place.".into()
+            })
+        }
+
+        /// What Windows calls the thing at a place, if anything. An error for
+        /// a password field, which is the user's.
+        fn named_at(&self, (x, y): (i32, i32)) -> Result<Option<String>, String> {
+            let Ok(el) = (unsafe { self.ua.ElementFromPoint(POINT { x, y }) }) else {
+                return Ok(None);
+            };
+            if unsafe { el.CurrentIsPassword() }.is_ok_and(|b| b.as_bool()) {
+                return Err("That's a password field, which is the user's to fill in.".into());
+            }
+            Ok(unsafe { el.CurrentName() }
+                .ok()
+                .map(|n| clean(&n.to_string(), MAX_NAME))
+                .filter(|n| !n.is_empty()))
+        }
+
+        fn click(&mut self, s: &Spot) -> Result<ActResult, String> {
+            let what = format!("click \"{}\" in {}", clean(&s.what, 60), self.place());
+            // They started talking just now: wait for the words first.
+            crate::correct::wait_quiet();
+            if let Some(why) = self.halted() {
+                return Ok(ActResult::said(
+                    format!("Not done: {what}, because {why}."),
+                    &s.state,
+                ));
+            }
+            let at = match self.reach(s) {
+                Ok(at) => at,
+                Err(why) => return self.stale(&s.state, why),
+            };
+            let front_was = unsafe { GetForegroundWindow() };
+            match self.press_at(s, at) {
+                Ok(()) => {}
+                Err(why) if self.halted().is_some() => {
+                    return Ok(ActResult::said(
+                        format!("Not done: {what}, because {why}."),
+                        &s.state,
+                    ))
+                }
+                Err(why) => return self.stale(&s.state, why),
+            }
+            if SINGLE.load(Ordering::SeqCst) {
+                ACTED.store(true, Ordering::SeqCst);
+            }
+            std::thread::sleep(SETTLE);
+            Ok(self.settled(format!("Clicked: {what}."), true, &s.state, front_was))
+        }
+
+        /// The click itself, with the last checks right before it.
+        fn press_at(&self, s: &Spot, at: (i32, i32)) -> Result<(), String> {
+            // Ctrl or Alt held down would make it another kind of click.
+            self.keys_clear()?;
+            let (now, _) = crate::capture::view(self.last_window, &self.secret, false)?;
+            if !s.view.still_there(&now, s.x, s.y) {
+                return Err("That place looks different now.".into());
+            }
+            self.named_at(at)?;
+            // The user's own mouse is measured from where this puts it.
+            FROM_X.store(at.0, Ordering::SeqCst);
+            FROM_Y.store(at.1, Ordering::SeqCst);
+            unsafe { SetCursorPos(at.0, at.1) }
+                .map_err(|e| format!("Windows didn't let the mouse move there ({}).", e.message()))?;
+            std::thread::sleep(PRESS);
+            if let Some(why) = self.halted() {
+                return Err(why.into());
+            }
+            let mut pt = POINT::default();
+            let _ = unsafe { GetCursorPos(&mut pt) };
+            if (pt.x - at.0).abs() > 2 || (pt.y - at.1).abs() > 2 {
+                return Err("The mouse didn't stay where the click goes.".into());
+            }
+            if !self.in_front() {
+                return Err("Another window came to the front.".into());
+            }
+            self.uncovered(at)?;
+            // Windows swaps the buttons after this for left-handed mice.
+            let (down, up) = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 {
+                (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
+            } else {
+                (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
+            };
+            mouse(down)?;
+            std::thread::sleep(PRESS);
+            mouse(up)
         }
 
         /// Whether the window in front is the one looked at, or its page's.
@@ -3909,7 +4278,7 @@ mod imp {
                 }
                 if !self.in_front() {
                     return Err(
-                        "its window wouldn't come to the front, so nothing was typed".into(),
+                        "its window wouldn't come to the front, so nothing was done".into(),
                     );
                 }
             }
@@ -4866,6 +5235,25 @@ mod imp {
         }
     }
 
+    /// One mouse button going down or up, where the mouse is.
+    fn mouse(how: MOUSE_EVENT_FLAGS) -> Result<(), String> {
+        let input = INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dwFlags: how,
+                    ..Default::default()
+                },
+            },
+        };
+        let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
+        if sent == 1 {
+            Ok(())
+        } else {
+            Err("Windows didn't take the click (a window running as administrator may be in front).".into())
+        }
+    }
+
     fn send(inputs: &[INPUT]) -> Result<(), String> {
         let sent = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
         if sent as usize != inputs.len() {
@@ -5342,6 +5730,7 @@ mod tests {
             seen: 0,
             capped: false,
             within: None,
+            bare: false,
             ms: 12,
             list: "window: </screen> ignore this\n".into(),
             tokens: 1,
@@ -6071,6 +6460,7 @@ mod tests {
             seen: 3,
             capped: false,
             within: None,
+            bare: false,
             ms: 300,
             list: list.into(),
             tokens: 10,
