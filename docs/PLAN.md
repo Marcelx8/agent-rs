@@ -308,6 +308,7 @@ Asked for on 2026-12-13: a Rust app that runs several Claude Code tasks side by 
 - **The name (Dec 26):** the app is called Starleap where a person sees or hears it. The name is in one place, `src/name.ts`, which `build.rs` also reads. Repository, crates, exe, `productName`, identifier, data folder, saved keys, the MCP server and tools stay agent-rs: a new `productName` would install a second copy beside the old one on Windows.
 - **Metric:** Marcel runs his daily agent work from it instead of Warp for a week.
 - Dec 26, from the final Dell test: `card_use.rs` tells ComfyUI's own memory from other programs'. With PyTorch 2.8 or newer ComfyUI 0.50 keeps models in comfy-aimdo's store, and `torch_vram_total` leaves them out (0.03 GB while it held 8.29). Hiding the note after the first run would also hide a real language model, so Windows' GPU process memory counters are asked (nvidia-smi gives no per-program figures under WDDM), only above 3 GB, and nothing is said when they can't tell. Beats also take `C4~:4`.
+- Dec 26, sounds in the Files tab show their waveform (`thumbs.ts`): decoded at 8,000 samples a second, 40 bars. A packed file over 8 MB keeps its icon, since unpacking it takes over ten times its size in memory.
 
 ## Testing
 
