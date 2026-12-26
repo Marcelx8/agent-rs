@@ -52,6 +52,8 @@ export function numberIn(text: string): number | null {
   return n;
 }
 
+/** Words that start a request, so they don't name anything by themselves: an "Open hat" isn't meant by "open". */
+const VERBS = /^(open|close|play|stop|add|put|make|show|hide)$/;
 /** The name said, out of these: the whole name first, then without its ending, then one word of it. */
 export function nameIn(text: string, names: string[]): string | null {
   const words = ` ${text} `;
@@ -59,6 +61,6 @@ export function nameIn(text: string, names: string[]): string | null {
   const long = [...names].sort((a, b) => b.length - a.length);
   const whole = long.find((n) => said(n.toLowerCase()));
   if (whole) return whole;
-  const some = long.filter((n) => n.toLowerCase().split(/\s+/).some((w) => w.length > 2 && said(w)));
+  const some = long.filter((n) => n.toLowerCase().split(/\s+/).some((w) => w.length > 2 && !VERBS.test(w) && said(w)));
   return some.length === 1 ? some[0] : null;
 }

@@ -12,7 +12,7 @@ import { useSyncExternalStore } from "react";
 import { api, type AppOption, type Intent, type PlanStep, type Task } from "./api";
 import { progress, type Part } from "./checklist";
 import { afterWords } from "./correction";
-import { hearHere } from "./hear";
+import { aboutOpen, hearHere } from "./hear";
 import { choices, letter, spokenApproval, stageOf, waitingRuns } from "./methods";
 import { openPage, PAGE_NAMES } from "./pages";
 import { getState, openScreen, selectTask } from "./state";
@@ -329,7 +329,12 @@ export async function run(text: string, opts: { speak?: boolean; companion?: boo
     if (ask.kind === "what" && !/^(open|launch|start)\b/.test(said)) text = `open ${text}`;
   }
   // What's open in front of you hears it first: "louder drums", "as thumbnails".
-  const did = hearHere(text, !opts.companion || document.hasFocus());
+  let did: string | null;
+  try {
+    did = await hearHere(text, !opts.companion || document.hasFocus());
+  } catch (e) {
+    return settle({ phase: "error", text: String(e) }, 5000);
+  }
   if (did) {
     opts.log?.(`for what's open: ${did}`);
     if (opts.companion) void voice.play(`here:${Date.now()}`, did);
@@ -337,6 +342,8 @@ export async function run(text: string, opts: { speak?: boolean; companion?: boo
   }
   const r = await api.routeCommand(text, current, opts.companion ?? false);
   opts.log?.(`router: ${r.intent.kind} (${r.tier}, ${r.confidence.toFixed(2)})`);
+  const open = r.intent.kind === "prompt" ? aboutOpen(text) : null;
+  if (open) return act({ kind: "prompt", text: open.text }, text, open.taskId, r.tier, r.confidence, "", opts.speak ?? false, opts);
   // In companion mode a plain question goes to the quick session (Haiku, kept
   // warm), not into whatever work session happens to be open.
   if (opts.companion && r.intent.kind === "prompt") r.intent = { kind: "quick", text: r.intent.text };
@@ -573,7 +580,8 @@ async function act(intent: Intent, heard: string, current: string | null, tier: 
       if (task?.mode !== "chat") return settle({ phase: "done", text: `"${heard}" wasn't a command, and this session is a terminal, so nothing was sent.` }, 6000);
       await api.send(target, intent.text);
       if (speak || getState().settings?.voice.speakReplies) followAloud(task, opts);
-      return settle({ phase: "done", text: `Sent: "${intent.text}"` }, 3000);
+      const to = target !== getState().selected ? ` to ${task.name}` : "";
+      return settle({ phase: "done", text: `Sent${to}: "${heard}"` }, 3000);
     }
     case "chooseApp": {
       // Could be either: ask which, and open none until told.

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   boot,
   closeMethods,
@@ -27,12 +27,14 @@ import { FindBox, askingYes, type Action } from "./components/FindBox";
 import { startCompanion, stopCompanion, useCompanionOn } from "./companion";
 import { CommandPill } from "./components/CommandPill";
 import { startVoiceCommands } from "./commands";
+import { offerActions, WHAT } from "./hear";
+import type { Spoken } from "./spoken";
 import { filesLook, setFilesLook, VIEW_NAMES, VIEWS } from "./files";
 import { Button, Dialog } from "./components/ui";
-import type { SectionId } from "./components/settingsIndex";
+import { SECTIONS, type SectionId } from "./components/settingsIndex";
 import { AGENTS, api, type Method } from "./api";
 import { AGENT_INFO, statusLine } from "./agents";
-import { Archive, ArchiveRestore, Blocks, BookOpen, CircleStop, FileDiff, Files, FolderTree, Globe, Keyboard, LayoutGrid, Network, Orbit, Palette, PanelLeft, PanelRight, Plus, Route, ScanEye, Settings2, Shapes } from "lucide-react";
+import { Archive, ArchiveRestore, Blocks, BookOpen, CircleStop, FileDiff, Files, FolderTree, Globe, Keyboard, LayoutGrid, Mic, Network, Orbit, Palette, PanelLeft, PanelRight, Plus, Route, ScanEye, Settings2, Shapes } from "lucide-react";
 import { MOD, hasMod, isMac, shortcut } from "./platform";
 import { paletteOf } from "./themes";
 import { APP } from "./name";
@@ -43,9 +45,10 @@ const AgentsDialog = lazy(() => import("./components/AgentsDialog").then((m) => 
 const Studio = lazy(() => import("./components/studio/Studio").then((m) => ({ default: m.Studio })));
 const ScreenDialog = lazy(() => import("./components/ScreenDialog").then((m) => ({ default: m.ScreenDialog })));
 const MethodsDialog = lazy(() => import("./components/MethodsDialog").then((m) => ({ default: m.MethodsDialog })));
+const SayDialog = lazy(() => import("./components/SayDialog").then((m) => ({ default: m.SayDialog })));
 const GuideDialog = lazy(() => import("./components/GuideDialog").then((m) => ({ default: m.GuideDialog })));
 
-type DialogName = "new" | "settings" | "agents" | "shortcuts" | "guide";
+type DialogName = "new" | "settings" | "agents" | "shortcuts" | "guide" | "say";
 
 const SHORTCUTS: [string[], string][] = [
   [[MOD, "K"], "Find a session, an action, a setting or anything that was said"],
@@ -251,9 +254,12 @@ export default function App() {
 
   const showFiles = () => openStudio({ tab: "files", file: null, snippet: null, takes: null });
   const act = (what: () => Promise<unknown>) => () => void what().catch((e) => setQuickError(String(e)));
+  // What a page or dialog answers to by voice, and whether it's the one open.
+  const says = (name: DialogName, ...say: string[]) => ({ say, on: dialog === name, close: () => setDialog(null) });
+  const page = (p: "library" | "runs" | "learn", ...say: string[]) => ({ say, on: methodsAt?.page === p, close: closeMethods });
   const actions = useMemo<Action[]>(() => {
     const list: (Action | false | undefined)[] = [
-      task?.role !== "main" && { id: "main", label: "Open the main session", words: "coordinator", icon: <Network />, keys: shortcut("M"), run: () => void openMain() },
+      task?.role !== "main" && { id: "main", label: "Open the main session", words: "coordinator", icon: <Network />, keys: shortcut("M"), say: ["main session"], run: () => void openMain() },
       { id: "quick", label: "New session in the folder you used last", words: "start create chat", icon: <Plus />, keys: shortcut("T"), run: () => void quickSession() },
       { id: "new", label: "New session, choosing folder and agent", words: "start create chat terminal claude codex gemini", icon: <Plus />, keys: shortcut("N"), run: () => setDialog("new") },
       task && task.mode === "chat" && !task.archived && state !== "stopped" && {
@@ -266,30 +272,33 @@ export default function App() {
         icon: task.archived ? <ArchiveRestore /> : <Archive />,
         run: act(() => api.archiveTask(task.id, !task.archived)),
       },
-      { id: "rail", label: `${railOpen ? "Hide" : "Show"} the session list`, words: "sidebar panel left toggle", icon: <PanelLeft />, keys: shortcut("B"), run: () => toggleRail() },
-      task && { id: "details", label: `${contextOpen && !studioOpen ? "Hide" : "Show"} the details panel`, words: "context sidebar right toggle", icon: <PanelRight />, keys: shortcut("I"), run: () => toggleContext() },
-      task && { id: "studio", label: studioOpen ? "Close the Studio" : "Open the Studio", words: "preview view look files made creations 3d video sound pictures data toggle", icon: <Shapes />, keys: shortcut("O"), run: () => (studioOpen ? closeStudio() : openStudio()) },
-      task && { id: "creations", label: "What this session made", words: "studio files pages models video sound images tables documents creations", icon: <Files />, run: showFiles },
+      { id: "rail", label: `${railOpen ? "Hide" : "Show"} the session list`, words: "sidebar panel left toggle", icon: <PanelLeft />, keys: shortcut("B"), say: ["session list", "sessions", "sidebar", "side list"], on: railOpen, run: () => toggleRail() },
+      task && { id: "details", label: `${contextOpen && !studioOpen ? "Hide" : "Show"} the details panel`, words: "context sidebar right toggle", icon: <PanelRight />, keys: shortcut("I"), say: ["details", "details panel"], on: contextOpen && !studioOpen, run: () => toggleContext() },
+      task && { id: "studio", label: studioOpen ? "Close the Studio" : "Open the Studio", words: "preview view look files made creations 3d video sound pictures data toggle", icon: <Shapes />, keys: shortcut("O"), say: ["studio"], on: studioOpen, run: () => (studioOpen ? closeStudio() : openStudio()) },
+      task && { id: "creations", label: "What this session made", words: "studio files pages models video sound images tables documents creations", icon: <Files />, say: ["files", "creations"], run: showFiles },
       ...(task ? VIEWS.map((v) => ({ id: `files-${v}`, label: `Show files as ${VIEW_NAMES[v].toLowerCase()}`, words: "studio view thumbnail grid tile rows creations layout", icon: <LayoutGrid />, run: () => (setFilesLook({ view: v }), showFiles()) })) : []),
       task && { id: "files-folders", label: "Group files by folder, or stop", words: "studio creations sort view", icon: <FolderTree />, run: () => (setFilesLook({ folders: !filesLook().folders }), showFiles()) },
-      task && { id: "changes", label: "Go through the code changes", words: "git diff review commit branch studio", icon: <FileDiff />, run: () => openStudio({ tab: "changes" }) },
-      task && { id: "site", label: "Show a dev server", words: "localhost site web preview browser vite next studio", icon: <Globe />, run: () => openStudio({ tab: "site" }) },
-      task && { id: "design", label: "Show the design system", words: "colors fonts type spacing tokens theme palette contrast components css tailwind design.md studio", icon: <Palette />, run: () => openStudio({ tab: "design" }) },
+      task && { id: "changes", label: "Go through the code changes", words: "git diff review commit branch studio", icon: <FileDiff />, say: ["changes", "code changes"], run: () => openStudio({ tab: "changes" }) },
+      task && { id: "site", label: "Show a dev server", words: "localhost site web preview browser vite next studio", icon: <Globe />, say: ["dev server"], run: () => openStudio({ tab: "site" }) },
+      task && { id: "design", label: "Show the design system", words: "colors fonts type spacing tokens theme palette contrast components css tailwind design.md studio", icon: <Palette />, say: ["design system"], run: () => openStudio({ tab: "design" }) },
       !isMac && {
         id: "companion",
         label: companionOn ? "Turn the companion off" : "Turn the companion on",
         words: "orb float hands-free voice listen",
         icon: <Orbit />,
+        say: ["companion", "companion mode", "orb"],
+        on: companionOn,
         run: act(async () => (companionOn ? stopCompanion() : startCompanion())),
       },
-      { id: "methods", label: "Methods", words: "workflow agentic process spec plan test loop critics takes stages practice graph branch parallel side by side join harness cost limit", icon: <Route />, run: () => openMethods() },
-      { id: "runs", label: "Method runs", words: "workflow progress stages waiting", icon: <Route />, run: () => openMethods({ page: "runs" }) },
-      { id: "learn", label: "Learn how to work with agents", words: "methods practices agentic context brief guide help", icon: <Route />, run: () => openMethods({ page: "learn" }) },
-      { id: "screen", label: "Screen reading", words: "look windows buttons accessibility routines", icon: <ScanEye />, run: () => openScreen() },
-      { id: "agents", label: "Agents and sign-in", words: "login account claude codex gemini model", icon: <Blocks />, run: () => setDialog("agents") },
-      { id: "settings", label: "Settings", words: "preferences options", icon: <Settings2 />, keys: shortcut(","), run: () => openSettings() },
-      { id: "guide", label: "Guide", words: "help docs manual how", icon: <BookOpen />, run: () => setDialog("guide") },
-      { id: "shortcuts", label: "Keyboard shortcuts", words: "keys help", icon: <Keyboard />, keys: shortcut("/"), run: () => setDialog("shortcuts") },
+      { id: "methods", label: "Methods", words: "workflow agentic process spec plan test loop critics takes stages practice graph branch parallel side by side join harness cost limit", icon: <Route />, ...page("library", "methods"), run: () => openMethods() },
+      { id: "runs", label: "Method runs", words: "workflow progress stages waiting", icon: <Route />, ...page("runs", "method runs", "runs"), run: () => openMethods({ page: "runs" }) },
+      { id: "learn", label: "Learn how to work with agents", words: "methods practices agentic context brief guide help", icon: <Route />, ...page("learn", "learn page", "learning page"), run: () => openMethods({ page: "learn" }) },
+      { id: "screen", label: "Screen reading", words: "look windows buttons accessibility routines", icon: <ScanEye />, say: ["screen reading"], on: screenOpen, close: closeScreen, run: () => openScreen() },
+      { id: "agents", label: "Agents and sign-in", words: "login account claude codex gemini model", icon: <Blocks />, ...says("agents", "agents", "agents page", "sign in"), run: () => setDialog("agents") },
+      { id: "settings", label: "Settings", words: "preferences options", icon: <Settings2 />, keys: shortcut(","), ...says("settings", "settings", "preferences", "options"), run: () => openSettings() },
+      { id: "guide", label: "Guide", words: "help docs manual how", icon: <BookOpen />, ...says("guide", "guide", "help", "manual"), run: () => setDialog("guide") },
+      { id: "say", label: "What can I say?", words: "voice commands speak talk phrases help", icon: <Mic />, ...says("say", WHAT), run: () => setDialog("say") },
+      { id: "shortcuts", label: "Keyboard shortcuts", words: "keys help", icon: <Keyboard />, keys: shortcut("/"), ...says("shortcuts", "keyboard shortcuts", "shortcuts"), run: () => setDialog("shortcuts") },
       ...methodList.map((m) => ({
         id: `method-${m.id}`,
         label: `Method: ${m.name}`,
@@ -299,7 +308,21 @@ export default function App() {
       })),
     ];
     return list.filter((a): a is Action => !!a);
-  }, [task, state, railOpen, contextOpen, studioOpen, companionOn, methodList]);
+  }, [task, state, railOpen, contextOpen, studioOpen, companionOn, methodList, dialog, methodsAt, screenOpen]);
+
+  // The same list by voice, with what has no button of its own.
+  const spoken = useRef<() => Spoken[]>(() => []);
+  spoken.current = () => {
+    const open = dialog || methodsAt || screenOpen || finding || studioOpen;
+    const shut = () => (finding ? setFinding(false) : dialog ? setDialog(null) : screenOpen ? closeScreen() : methodsAt ? closeMethods() : closeStudio());
+    return [
+      ...actions,
+      { label: "Search", say: ["search", "search box"], on: finding, run: () => setFinding(true), close: () => setFinding(false) },
+      ...SECTIONS.map((x) => ({ label: x.title, say: [`${x.title.toLowerCase()} settings`], run: () => (clear(), openSettings(x.id)) })),
+      ...(open ? [{ label: "Close", say: ["this", "that", "it"], on: true, run: shut }] : []),
+    ];
+  };
+  useEffect(() => offerActions(() => spoken.current()), []);
 
   if (bootError) return <p className="p-6 text-err">{APP} couldn't start: {bootError}</p>;
   if (!ready) return null;
@@ -394,6 +417,7 @@ export default function App() {
           />
         )}
         {dialog === "guide" && <GuideDialog onClose={() => setDialog(null)} />}
+        {dialog === "say" && <SayDialog onClose={() => setDialog(null)} />}
         {screenOpen && <ScreenDialog />}
         {methodsAt && <MethodsDialog at={methodsAt} />}
       </Suspense>

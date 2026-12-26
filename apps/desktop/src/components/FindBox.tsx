@@ -4,6 +4,7 @@ import { AGENT_INFO } from "../agents";
 import { api, type Said } from "../api";
 import { boxSessions, find, marked, SAID_FROM, type Entry } from "../find";
 import { ago, folderName } from "../format";
+import type { Spoken } from "../spoken";
 import { getState, openAt, selectTask, useApp, useNow } from "../state";
 import { sessionLine } from "../status";
 import { AgentMark } from "./AgentMark";
@@ -12,14 +13,12 @@ import { Lamp } from "./ui";
 import { hasMod, isMac } from "../platform";
 
 /** Something you can do from the box. */
-export interface Action {
+export interface Action extends Spoken {
   id: string;
-  label: string;
   words?: string;
   icon: ReactNode;
   /** The shortcut that does the same. */
   keys?: string;
-  run: () => void;
 }
 
 interface Item extends Entry {
