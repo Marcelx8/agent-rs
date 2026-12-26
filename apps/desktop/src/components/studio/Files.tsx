@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { FolderOpen, Sparkles } from "lucide-react";
 import { api, type Creation, type Task } from "../../api";
 import { ago } from "../../format";
@@ -9,33 +9,43 @@ import { Bar, Empty, Gap, KindIcon, useStudio } from "./parts";
 
 type Found = Creation & { from?: string };
 
+/** What each session's list last held, so coming back to it shows it at once. */
+const known = new Map<string, { list: Found[]; text: string }>();
+
+/** Rows drawn at first, and added each time you scroll near the end. */
+const STEP = 60;
+
 /** Everything a session made that you can look at or listen to. The main session shows them all. */
 export function FilesTab({ task }: { task: Task }) {
   const { fail } = useStudio();
   const all = task.role === "main";
-  const [list, setList] = useState<Found[] | null>(null);
+  const [list, setList] = useState<Found[] | null>(() => known.get(task.id)?.list ?? null);
   const filter = useApp((s) => s.studio.at[task.id]?.filter);
   const state = useApp((s) => s.live[task.id]?.state);
-  const same = useRef("");
 
   useEffect(() => {
     let live = true;
+    let timer = 0;
     const look = async () => {
-      if (document.hidden) return;
+      const from = performance.now();
       // The main session's list already holds every session's files, each once.
       // Asking the other sessions as well listed them twice.
-      const got = await api.studioList(task.id).catch(() => []);
+      const got = document.hidden ? null : await api.studioList(task.id).catch(() => null);
       if (!live) return;
-      const { tasks } = getState();
-      const next = got.map((c): Found => (c.taskId && c.taskId !== task.id ? { ...c, from: tasks[c.taskId]?.name } : c));
-      const now = JSON.stringify(next);
-      if (now !== same.current) (setList(next), (same.current = now));
+      const was = known.get(task.id);
+      if (got || !(was || document.hidden)) {
+        const { tasks } = getState();
+        const list = (got ?? []).map((c): Found => (c.taskId && c.taskId !== task.id ? { ...c, from: tasks[c.taskId]?.name } : c));
+        const text = JSON.stringify(list);
+        if (text !== was?.text) (known.set(task.id, { list, text }), setList(list));
+      }
+      // The next look waits for this one to end, and a slow folder gets more rest.
+      timer = window.setTimeout(look, Math.max(all ? 8000 : 3000, (performance.now() - from) * 10));
     };
     void look();
-    const timer = setInterval(look, all ? 8000 : 3000);
     return () => {
       live = false;
-      clearInterval(timer);
+      clearTimeout(timer);
     };
   }, [task.id, all, state]);
 
@@ -73,33 +83,58 @@ export function FilesTab({ task }: { task: Task }) {
           Open a file
         </Button>
       </Bar>
-      <div className="flex-1 min-h-0 overflow-auto p-2">
+      <div key={on ?? "all"} className="flex-1 min-h-0 overflow-auto p-2">
         {list && !list.length && (
           <Empty icon={<Sparkles />} title="Nothing to look at yet">
             <p>Pages, 3D models, video, sound, pictures, tables and documents that {all ? "your sessions make" : "this session makes"} show up here, and change here as they change on disk.</p>
           </Empty>
         )}
-        <ul>
-          {shown.map((c) => (
-            <li key={`${c.taskId} ${c.path}`}>
-              <button
-                type="button"
-                onClick={() => openFile({ taskId: c.taskId, path: c.path, name: c.name })}
-                className="w-full flex items-center gap-3 rounded-lg px-2.5 py-2 text-left hover:bg-raised"
-              >
-                <span className="grid place-items-center size-8 rounded-md bg-base border border-line text-muted shrink-0">
-                  <KindIcon kind={c.kind} className="size-4" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium text-[13.5px]">{c.name}</span>
-                  <span className="block truncate text-[12px] text-muted">{[c.from, folderOf(c.path)].filter(Boolean).join(", ") || KIND_NAMES[c.kind][0]}</span>
-                </span>
-                <span className="text-[12px] text-muted shrink-0">{ago(c.modified)}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <Rows files={shown} />
       </div>
     </>
   );
 }
+
+/** The list, drawn as far as you've scrolled: hundreds of rows at once make each filter slow. */
+function Rows({ files }: { files: Found[] }) {
+  const [upTo, setUpTo] = useState(STEP);
+  const end = useRef<HTMLDivElement>(null);
+  const more = files.length > upTo;
+  useEffect(() => {
+    if (!more || !end.current) return;
+    const o = new IntersectionObserver(([e]) => e.isIntersecting && setUpTo((n) => n + STEP), { root: end.current.parentElement, rootMargin: "800px" });
+    o.observe(end.current);
+    return () => o.disconnect();
+  }, [more, upTo]);
+  return (
+    <>
+      <ul>
+        {files.slice(0, upTo).map((c) => (
+          <Row key={`${c.taskId} ${c.path}`} file={c} when={ago(c.modified)} />
+        ))}
+      </ul>
+      {more && <div ref={end} className="h-px" />}
+    </>
+  );
+}
+
+const Row = memo(function Row({ file: c, when }: { file: Found; when: string }) {
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => openFile({ taskId: c.taskId, path: c.path, name: c.name })}
+        className="w-full flex items-center gap-3 rounded-lg px-2.5 py-2 text-left hover:bg-raised"
+      >
+        <span className="grid place-items-center size-8 rounded-md bg-base border border-line text-muted shrink-0">
+          <KindIcon kind={c.kind} className="size-4" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-medium text-[13.5px]">{c.name}</span>
+          <span className="block truncate text-[12px] text-muted">{[c.from, folderOf(c.path)].filter(Boolean).join(", ") || KIND_NAMES[c.kind][0]}</span>
+        </span>
+        <span className="text-[12px] text-muted shrink-0">{when}</span>
+      </button>
+    </li>
+  );
+});
