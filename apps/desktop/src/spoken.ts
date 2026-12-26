@@ -36,7 +36,8 @@ export function toApp(text: string): { t: string; named: boolean } {
 }
 
 export function hearAction(t: string, list: Spoken[]): { say: string; run?: () => void; anywhere?: boolean } | null {
-  const whole = list.find((x) => x.does?.includes(t));
+  // `t` has lost its small words ("now", "please"), so the sentences lose them too.
+  const whole = list.find((x) => x.does?.some((d) => plain(d) === t));
   if (whole) return { say: whole.done ?? `${whole.label}.`, run: whole.run, anywhere: whole.anywhere };
   const want = ON.test(t) ? true : OFF.test(t) ? false : null;
   if (want === null) return null;

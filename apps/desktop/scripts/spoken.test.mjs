@@ -74,3 +74,9 @@ test("the orb's place is kept from any window, and by a whole sentence only", ()
   assert.equal(h.anywhere, true);
   assert.equal(hearAction("start here with the login page", offers), null);
 });
+
+test("a sentence with a small word in it, like now or please, is still heard", () => {
+  const offers = [{ label: "Start the orb where it is now", does: ["start here from now on"], anywhere: true, run() {} }];
+  assert.ok(hearAction(toApp("Start here from now on.").t, offers));
+  assert.ok(hearAction(toApp("Please start here from now on").t, offers));
+});
