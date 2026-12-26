@@ -12,6 +12,7 @@ import { useSyncExternalStore } from "react";
 import { api, type AppOption, type Intent, type PlanStep, type Task } from "./api";
 import { progress, type Part } from "./checklist";
 import { afterWords } from "./correction";
+import { hearHere } from "./hear";
 import { letter, spokenApproval, stageNow, waitingRuns } from "./methods";
 import { openPage, PAGE_NAMES } from "./pages";
 import { getState, openScreen, selectTask } from "./state";
@@ -325,6 +326,13 @@ export async function run(text: string, opts: { speak?: boolean; companion?: boo
       return settle({ phase: "done", text: "OK, I won't open anything." }, 2500);
     }
     if (ask.kind === "what" && !/^(open|launch|start)\b/.test(said)) text = `open ${text}`;
+  }
+  // What's open in front of you hears it first: "louder drums", "as thumbnails".
+  const did = hearHere(text, !opts.companion || document.hasFocus());
+  if (did) {
+    opts.log?.(`for what's open: ${did}`);
+    if (opts.companion) void voice.play(`here:${Date.now()}`, did);
+    return settle({ phase: "done", text: did }, 2500);
   }
   const r = await api.routeCommand(text, current, opts.companion ?? false);
   opts.log?.(`router: ${r.intent.kind} (${r.tier}, ${r.confidence.toFixed(2)})`);

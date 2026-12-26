@@ -23,6 +23,8 @@ const VideoView = lazy(() => import("./Video").then((m) => ({ default: m.VideoVi
 const SoundView = lazy(() => import("./Sound").then((m) => ({ default: m.SoundView })));
 const PictureView = lazy(() => import("./Picture").then((m) => ({ default: m.PictureView })));
 const TableView = lazy(() => import("./Table").then((m) => ({ default: m.TableView })));
+const SceneView = lazy(() => import("./Scene").then((m) => ({ default: m.SceneView })));
+const BeatView = lazy(() => import("./Beat").then((m) => ({ default: m.BeatView })));
 const TextView = lazy(() => import("./Text").then((m) => ({ default: m.TextView })));
 
 function FileView({ file }: { file: StudioFile }) {
@@ -72,6 +74,10 @@ function FileView({ file }: { file: StudioFile }) {
             <SoundView opened={opened} />
           ) : kind === "image" ? (
             <PictureView opened={opened} version={version} />
+          ) : kind === "scene" ? (
+            <SceneView opened={opened} version={version} />
+          ) : kind === "beat" ? (
+            <BeatView opened={opened} version={version} />
           ) : kind === "table" || kind === "data" ? (
             <TableView opened={opened} version={version} />
           ) : (

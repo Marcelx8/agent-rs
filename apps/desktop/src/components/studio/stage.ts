@@ -5,6 +5,8 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import dracoJs from "three/addons/libs/draco/gltf/draco_wasm_wrapper.js?url";
 import dracoWasm from "three/addons/libs/draco/gltf/draco_decoder.wasm?url";
+import { placeLight } from "../../scene/build";
+import type { Light } from "../../scene/scene";
 import type { ModelFacts } from "../../studio";
 
 export interface Part {
@@ -152,6 +154,10 @@ export class Stage {
   private radius = 1;
   private env: THREE.Texture;
   private over = false;
+  /** A scene file brings its own light; a model on its own gets one that follows the view. */
+  private lit: Light | null = null;
+  private floor: THREE.Mesh | null = null;
+  private mid = new THREE.Vector3();
   clips: THREE.AnimationClip[] = [];
   onTime: (t: number) => void = () => {};
 
@@ -211,7 +217,7 @@ export class Stage {
     this.controls.autoRotateSpeed = 1.6;
     const moved = this.controls.update(dt);
     // The light follows the view, so no side is ever black.
-    this.key.position.copy(this.camera.position).add(new THREE.Vector3(this.radius, this.radius * 1.5, 0));
+    if (!this.lit) this.key.position.copy(this.camera.position).add(new THREE.Vector3(this.radius, this.radius * 1.5, 0));
     this.renderer.render(this.scene, this.camera);
     if (playing || moved || this.look.spin) this.draw();
   };
@@ -219,6 +225,60 @@ export class Stage {
   async open(url: string, ext: string): Promise<ModelFacts | null> {
     const { root, clips } = await load(url, ext);
     if (this.over) return (clear(root), null);
+    const facts = this.put(root, clips);
+    if (clips.length) this.play(0);
+    return facts;
+  }
+
+  /** A scene file, drawn again after each change: the view, the move and its time stay. */
+  show(root: THREE.Object3D, clips: THREE.AnimationClip[], ground: string | null): ModelFacts {
+    const was = this.action && { name: this.action.getClip().name, time: this.action.time, paused: this.action.paused };
+    const facts = this.put(root, clips);
+    const i = was ? clips.findIndex((c) => c.name === was.name) : -1;
+    if (i >= 0) {
+      this.play(i);
+      this.action!.time = Math.min(was!.time, clips[i].duration);
+      this.mixer!.update(0);
+      this.action!.paused = was!.paused;
+    }
+    this.renderer.shadowMap.enabled = true;
+    if (this.floor) (this.scene.remove(this.floor), this.floor.geometry.dispose(), (this.floor.material as THREE.Material).dispose());
+    const wide = this.radius * 14;
+    // With no ground of its own there's still a shadow to stand on.
+    const paint = ground ? new THREE.MeshStandardMaterial({ color: ground, roughness: 1 }) : new THREE.ShadowMaterial({ opacity: 0.28 });
+    this.floor = new THREE.Mesh(new THREE.CircleGeometry(wide / 2, 96), paint);
+    this.floor.rotation.x = -Math.PI / 2;
+    this.floor.position.copy(this.grid!.position);
+    this.floor.position.y -= this.radius * 2e-3;
+    this.floor.receiveShadow = true;
+    this.scene.add(this.floor);
+    if (this.lit) this.light(this.lit);
+    return facts;
+  }
+
+  light(l: Light) {
+    this.lit = l;
+    placeLight(this.key, l, this.mid, this.radius);
+    this.scene.environmentIntensity = l.fill;
+    this.key.castShadow = true;
+    const c = this.key.shadow.camera;
+    const r = this.radius * 1.6;
+    [c.left, c.right, c.top, c.bottom, c.near, c.far] = [-r, r, r, -r, this.radius, this.radius * 9];
+    c.updateProjectionMatrix();
+    this.key.shadow.mapSize.set(2048, 2048);
+    this.key.shadow.normalBias = this.radius * 0.012;
+    this.key.shadow.radius = 5;
+    this.draw();
+  }
+
+  /** The first drawn piece of a named part. */
+  pickName(name: string) {
+    let found: THREE.Mesh | null = null;
+    this.root?.getObjectByName(name)?.traverse((o) => (found ??= (o as THREE.Mesh).isMesh ? (o as THREE.Mesh) : null));
+    this.pick(found);
+  }
+
+  private put(root: THREE.Object3D, clips: THREE.AnimationClip[]): ModelFacts {
     const again = !!this.root;
     this.pick(null);
     if (this.root) (this.scene.remove(this.root), clear(this.root));
@@ -242,13 +302,12 @@ export class Stage {
     this.grid = new THREE.GridHelper(square * count, count, this.lines.line, this.lines.line);
     (this.grid.material as THREE.Material).transparent = true;
     (this.grid.material as THREE.Material).opacity = 0.55;
-    const mid = box.getCenter(new THREE.Vector3());
+    const mid = box.getCenter(this.mid);
     this.grid.position.set(mid.x, box.min.y, mid.z);
     this.scene.add(this.grid);
     this.set(this.look);
     // A model that was only changed keeps the view you had.
     if (!again) this.fit();
-    if (clips.length) this.play(0);
     return factsOf(root, clips, size);
   }
 
@@ -336,10 +395,10 @@ export class Stage {
     this.draw();
   }
 
-  /** What's on the stage, as a picture on a plain ground. */
-  async picture(ground: string): Promise<Blob> {
+  /** What's on the stage, as a picture on a plain ground, or on none. */
+  async picture(ground: string | null): Promise<Blob> {
     const box = this.box?.visible;
-    this.scene.background = new THREE.Color(ground);
+    this.scene.background = ground ? new THREE.Color(ground) : null;
     this.renderer.render(this.scene, this.camera);
     const blob = await new Promise<Blob | null>((ok) => this.renderer.domElement.toBlob(ok, "image/png"));
     this.scene.background = null;
@@ -357,6 +416,7 @@ export class Stage {
     this.pick(null);
     if (this.root) clear(this.root);
     this.grid?.dispose();
+    this.floor?.geometry.dispose();
     this.env.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();

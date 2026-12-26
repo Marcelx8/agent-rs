@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { AudioLines, Box, File, FileCode2, FileText, Film, Globe, Image, MoreHorizontal, Table2 } from "lucide-react";
+import { AudioLines, Box, Drum, File, FileCode2, FileText, Film, Globe, Image, MoreHorizontal, Shapes, Table2, Workflow } from "lucide-react";
 import { api, type Opened, type Task } from "../../api";
 import { addToBox } from "../../box";
 import { readImage } from "../../compose";
@@ -18,6 +18,9 @@ const ICONS: Record<Kind, typeof File> = {
   doc: FileText,
   code: FileCode2,
   other: File,
+  beat: Drum,
+  scene: Shapes,
+  flow: Workflow,
 };
 export function KindIcon({ kind, className }: { kind: Kind; className?: string }) {
   const I = ICONS[kind];

@@ -22,9 +22,23 @@ use crate::CoreState;
 #[derive(Default)]
 pub struct Picked(Mutex<Vec<PathBuf>>);
 
+impl Picked {
+    /// The number the page asks for this file by from now on.
+    pub fn number(&self, file: &Path) -> usize {
+        let mut list = self.0.lock().unwrap();
+        list.iter().position(|p| p == file).unwrap_or_else(|| {
+            list.push(file.to_path_buf());
+            list.len() - 1
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
+    Beat,
+    Scene,
+    Flow,
     Page,
     Model,
     Video,
@@ -40,6 +54,9 @@ pub enum Kind {
 impl Kind {
     pub fn name(self) -> &'static str {
         match self {
+            Kind::Beat => "a beat",
+            Kind::Scene => "a 3D scene",
+            Kind::Flow => "a workflow",
             Kind::Page => "a page",
             Kind::Model => "a 3D model",
             Kind::Video => "a video",
@@ -55,6 +72,17 @@ impl Kind {
 }
 
 pub fn kind_of(p: &Path) -> Kind {
+    // Files the Studio can change too are JSON with a second ending.
+    let name = name_of(p).to_ascii_lowercase();
+    for (end, kind) in [
+        (".beat.json", Kind::Beat),
+        (".scene.json", Kind::Scene),
+        (".comfy.json", Kind::Flow),
+    ] {
+        if name.ends_with(end) {
+            return kind;
+        }
+    }
     let ext = p
         .extension()
         .and_then(|e| e.to_str())
@@ -101,7 +129,11 @@ pub struct Opened {
     pub full: String,
 }
 
-fn describe(task_id: Option<&str>, path: String, full: &Path) -> Result<Creation, String> {
+pub(crate) fn describe(
+    task_id: Option<&str>,
+    path: String,
+    full: &Path,
+) -> Result<Creation, String> {
     let m = std::fs::metadata(full).map_err(|_| gone(full))?;
     if !m.is_file() {
         return Err("That's a folder, not a file.".into());
@@ -120,13 +152,13 @@ fn gone(p: &Path) -> String {
     format!("{} isn't there any more.", name_of(p))
 }
 
-fn name_of(p: &Path) -> String {
+pub(crate) fn name_of(p: &Path) -> String {
     p.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
 }
 
-fn millis(m: &std::fs::Metadata) -> u64 {
+pub(crate) fn millis(m: &std::fs::Metadata) -> u64 {
     m.modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
@@ -164,7 +196,7 @@ fn in_folder(cwd: &Path, path: &str) -> Result<(PathBuf, PathBuf), String> {
 }
 
 /// The folder and path behind what the page asked for.
-fn find(
+pub(crate) fn find(
     core: &CoreState<'_>,
     picked: &Picked,
     task_id: Option<&str>,
@@ -211,6 +243,12 @@ pub fn studio_open(
         url,
         full: crate::plain_path(&full),
     })
+}
+
+/// The app is done with an address `studio_open` gave.
+#[tauri::command]
+pub fn studio_done(previews: State<'_, Previews>, url: String) {
+    previews.done(&url);
 }
 
 /// When a file last changed and how big it is, to show it again when a
@@ -423,12 +461,7 @@ pub async fn studio_pick(
         .map_err(|e| e.to_string())?
         .canonicalize()
         .map_err(|e| e.to_string())?;
-    let mut list = picked.0.lock().unwrap();
-    let at = list.iter().position(|p| *p == file).unwrap_or_else(|| {
-        list.push(file.clone());
-        list.len() - 1
-    });
-    describe(None, at.to_string(), &file).map(Some)
+    describe(None, picked.number(&file).to_string(), &file).map(Some)
 }
 
 /// Show the file in its folder, or open it in its own app. Only kinds that

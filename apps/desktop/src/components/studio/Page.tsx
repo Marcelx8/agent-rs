@@ -3,6 +3,7 @@ import { Bug, Camera, Monitor, MousePointerClick, RotateCw, Smartphone, Tablet }
 import { api, type Opened } from "../../api";
 import { isWindows } from "../../platform";
 import { elementNote, errorsNote, pictureNote, type PageError, type PickedElement } from "../../studio";
+import { keepStill } from "../../thumbs";
 import { Button } from "../ui";
 import { Bar, Gap, Tool, useStudio, whereIs } from "./parts";
 
@@ -85,6 +86,20 @@ export function PageView({ opened, version, onReload }: { opened: Opened; versio
     window.addEventListener("message", hear);
     return () => window.removeEventListener("message", hear);
   }, [where, tell]);
+
+  // How it looks once it has settled, for its thumbnail in the Files tab.
+  useEffect(() => {
+    if (!isWindows) return;
+    const timer = setTimeout(() => {
+      const f = frame.current;
+      const r = f?.getBoundingClientRect();
+      if (!f || !r || document.hidden) return;
+      // It's a picture of the window, so not while something lies over the page.
+      const clear = [0.1, 0.5, 0.9].every((x) => [0.1, 0.5, 0.9].every((y) => document.elementFromPoint(r.left + r.width * x, r.top + r.height * y) === f));
+      if (clear) void shootFrame(f).then((b) => keepStill(opened, b)).catch(() => {});
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [opened.url]);
 
   const picture = () =>
     shootFrame(frame.current).then(

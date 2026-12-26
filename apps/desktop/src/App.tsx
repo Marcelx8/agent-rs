@@ -27,11 +27,12 @@ import { FindBox, askingYes, type Action } from "./components/FindBox";
 import { startCompanion, stopCompanion, useCompanionOn } from "./companion";
 import { CommandPill } from "./components/CommandPill";
 import { startVoiceCommands } from "./commands";
+import { filesLook, setFilesLook, VIEW_NAMES, VIEWS } from "./files";
 import { Button, Dialog } from "./components/ui";
 import type { SectionId } from "./components/settingsIndex";
 import { AGENTS, api, type Method } from "./api";
 import { AGENT_INFO, statusLine } from "./agents";
-import { Archive, ArchiveRestore, Blocks, BookOpen, CircleStop, FileDiff, Files, Globe, Keyboard, Network, Orbit, PanelLeft, PanelRight, Plus, Route, ScanEye, Settings2, Shapes } from "lucide-react";
+import { Archive, ArchiveRestore, Blocks, BookOpen, CircleStop, FileDiff, Files, FolderTree, Globe, Keyboard, LayoutGrid, Network, Orbit, PanelLeft, PanelRight, Plus, Route, ScanEye, Settings2, Shapes } from "lucide-react";
 import { MOD, hasMod, isMac, shortcut } from "./platform";
 import { paletteOf } from "./themes";
 
@@ -247,6 +248,7 @@ export default function App() {
     if (finding) void api.methodsList(task?.cwd).then(setMethodList).catch(() => {});
   }, [finding]);
 
+  const showFiles = () => openStudio({ tab: "files", file: null, snippet: null, takes: null });
   const act = (what: () => Promise<unknown>) => () => void what().catch((e) => setQuickError(String(e)));
   const actions = useMemo<Action[]>(() => {
     const list: (Action | false | undefined)[] = [
@@ -266,7 +268,9 @@ export default function App() {
       { id: "rail", label: `${railOpen ? "Hide" : "Show"} the session list`, words: "sidebar panel left toggle", icon: <PanelLeft />, keys: shortcut("B"), run: () => toggleRail() },
       task && { id: "details", label: `${contextOpen && !studioOpen ? "Hide" : "Show"} the details panel`, words: "context sidebar right toggle", icon: <PanelRight />, keys: shortcut("I"), run: () => toggleContext() },
       task && { id: "studio", label: studioOpen ? "Close the Studio" : "Open the Studio", words: "preview view look files made creations 3d video sound pictures data toggle", icon: <Shapes />, keys: shortcut("O"), run: () => (studioOpen ? closeStudio() : openStudio()) },
-      task && { id: "creations", label: "What this session made", words: "studio files pages models video sound images tables documents creations", icon: <Files />, run: () => openStudio({ tab: "files", file: null, snippet: null, takes: null }) },
+      task && { id: "creations", label: "What this session made", words: "studio files pages models video sound images tables documents creations", icon: <Files />, run: showFiles },
+      ...(task ? VIEWS.map((v) => ({ id: `files-${v}`, label: `Show files as ${VIEW_NAMES[v].toLowerCase()}`, words: "studio view thumbnail grid tile rows creations layout", icon: <LayoutGrid />, run: () => (setFilesLook({ view: v }), showFiles()) })) : []),
+      task && { id: "files-folders", label: "Group files by folder, or stop", words: "studio creations sort view", icon: <FolderTree />, run: () => (setFilesLook({ folders: !filesLook().folders }), showFiles()) },
       task && { id: "changes", label: "Go through the code changes", words: "git diff review commit branch studio", icon: <FileDiff />, run: () => openStudio({ tab: "changes" }) },
       task && { id: "site", label: "Show a dev server", words: "localhost site web preview browser vite next studio", icon: <Globe />, run: () => openStudio({ tab: "site" }) },
       !isMac && {

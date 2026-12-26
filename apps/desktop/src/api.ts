@@ -529,6 +529,11 @@ export interface Changes {
   files: Changed[];
   commits: string[];
 }
+/** Things you keep together: games, apps, whatever you call them. One thing can be in several. */
+export interface Collection {
+  name: string;
+  items: { taskId: string | null; path: string; name: string; kind: Kind; size: number; modified: number; from: string | null; gone: boolean }[];
+}
 /** A web server running on this computer. */
 export interface LocalSite {
   port: number;
@@ -676,9 +681,20 @@ export const api = {
   openPreview: (p: { taskId?: string; path?: string; html?: string }) =>
     invoke<void>("open_preview", { taskId: p.taskId ?? null, path: p.path ?? null, html: p.html ?? null }),
   studioOpen: (taskId: string | null, path: string) => invoke<Opened>("studio_open", { taskId, path }),
+  studioDone: (url: string) => invoke<void>("studio_done", { url }),
   studioStat: (taskId: string | null, path: string) => invoke<[number, number]>("studio_stat", { taskId, path }),
   studioList: (taskId: string) => invoke<Creation[]>("studio_list", { taskId }),
   studioPick: () => invoke<Creation | null>("studio_pick"),
+  /** Saves a beat, a scene or a workflow. `seen` is when it last changed as far as we know. */
+  studioSave: (taskId: string | null, path: string, text: string, seen: number) => invoke<{ at: [number, number] }>("studio_save", { taskId, path, text, seen }),
+  /** Puts a file made from this one beside it. */
+  studioExport: (from: { taskId: string | null; path: string }, ending: "wav" | "mid" | "glb" | "png" | "json", bytes: Uint8Array<ArrayBuffer>) =>
+    invoke<Creation>("studio_export", bytes, { headers: { "x-path": encodeURIComponent(from.path), "x-task": encodeURIComponent(from.taskId ?? ""), "x-ending": ending } }),
+  collections: () => invoke<Collection[]>("collections"),
+  collectionPut: (taskId: string, path: string, name: string) => invoke<string>("collection_put", { taskId, path, name }),
+  collectionTake: (name: string, taskId: string | null, path: string) => invoke<void>("collection_take", { name, taskId, path }),
+  /** No `to` makes one, "" removes it, anything else is its new name. */
+  collectionName: (name: string, to?: string) => invoke<void>("collection_name", { name, to: to ?? null }),
   studioOutside: (taskId: string | null, path: string, folder: boolean) => invoke<void>("studio_outside", { taskId, path, folder }),
   /** A picture of part of the app's own window (Windows). Sizes in CSS pixels. */
   studioShot: (x: number, y: number, w: number, h: number) => invoke<string>("studio_shot", { x, y, w, h, scale: window.devicePixelRatio }),

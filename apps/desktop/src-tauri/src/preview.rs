@@ -142,6 +142,15 @@ impl Previews {
         format!("{}/{token}/{name}", base_url())
     }
 
+    /// Forgets an address the app is done with, so a folder of small
+    /// pictures doesn't push out what's open.
+    pub fn done(&self, url: &str) {
+        self.map
+            .lock()
+            .unwrap()
+            .retain(|(token, _)| !url.contains(&format!("/{token}/")));
+    }
+
     /// Answer a request on the preview scheme.
     pub fn serve(&self, req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         let path = req.uri().path();
@@ -563,6 +572,14 @@ mod tests {
             p.add_html(i.to_string(), None);
         }
         assert_eq!(get(&p, &first).0, 404);
+    }
+
+    #[test]
+    fn an_address_that_is_done_with_is_gone_and_the_others_stay() {
+        let p = Previews::default();
+        let (a, b) = (p.add_html("a".into(), None), p.add_html("b".into(), None));
+        p.done(&a);
+        assert_eq!((get(&p, &a).0, get(&p, &b).0), (404, 200));
     }
 
     fn ask(p: &Previews, url: &str, range: Option<&str>) -> Response<Cow<'static, [u8]>> {

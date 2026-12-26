@@ -10,6 +10,7 @@ mod changes;
 mod chat;
 mod checklist;
 mod claude;
+mod collections;
 mod companion;
 mod conn;
 mod correct;
@@ -18,6 +19,7 @@ mod hands;
 mod instant;
 mod listen;
 mod local;
+mod make;
 mod mcp;
 mod methods;
 mod planner;
@@ -868,10 +870,17 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             perf_mark,
             studio::studio_open,
+            studio::studio_done,
             studio::studio_stat,
             studio::studio_list,
             studio::studio_pick,
             studio::studio_outside,
+            make::studio_save,
+            make::studio_export,
+            collections::collections,
+            collections::collection_put,
+            collections::collection_take,
+            collections::collection_name,
             changes::changes_list,
             changes::changes_diff,
             sites::sites,
