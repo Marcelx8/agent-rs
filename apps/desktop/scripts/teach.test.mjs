@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { DRUMS, TONES, readBeat, songTime } from "../src/beat/beat.ts";
+import { BACKS, BONES, EARS, FRINGES, GARMENTS, MOUTHS, NECKS, SHOES, WEAR, readCharacter } from "../src/character/character.ts";
 import { FINISHES, SHAPES, readScene } from "../src/scene/scene.ts";
 
 const skill = (name) => readFileSync(new URL(`../src-tauri/teach/skills/${name}/SKILL.md`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
@@ -32,8 +33,18 @@ test("the scene skill's example opens, and it names every shape and finish", () 
   for (const s of [...SHAPES, ...FINISHES]) assert.match(text, new RegExp(`\\b${s}\\b`), s);
 });
 
+test("the character skill's example opens, and it names everything a character can have", () => {
+  const text = skill("character");
+  const { character, problems } = readCharacter(example(text));
+  assert.deepEqual(problems, []);
+  assert.equal(character.moves[0].name, "Salute");
+  const bones = BONES.map((b) => b.replace(/^(left|right) /, ""));
+  const keys = Object.values(WEAR).flatMap((w) => Object.keys(w));
+  for (const s of [...FRINGES, ...BACKS, ...MOUTHS, ...EARS, ...NECKS, ...SHOES, ...GARMENTS, ...bones, ...keys]) assert.match(text, new RegExp(`\\b${s}\\b`), s);
+});
+
 test("they stay short, because every session carries the descriptions", () => {
-  for (const name of ["beat", "scene", "comfy"]) {
+  for (const name of ["beat", "scene", "character", "comfy"]) {
     const text = skill(name);
     assert.ok(/description: (.*)/.exec(text)[1].length < 420, name);
     assert.ok(text.length < 7500, `${name}: ${text.length}`);

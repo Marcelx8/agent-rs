@@ -27,6 +27,10 @@ export function dress(f: Frame, chains: Chain[]): Dressed {
   const pieces: Piece[] = [];
   const hides: { from: number; at: Hides }[] = [];
   const outer: Field[] = [f.skin];
+  /** The trousers so far, which a coat's tails fall over. */
+  const legwear: Field[] = [];
+  /** The tops and coats so far. A tight one over a loose one still goes over it. */
+  const tops: Field[] = [];
   /** What hangs free, as how far it stands out at each height. */
   const hung: ((h: number, a: number) => number)[] = [];
   const hangs = (h: number, a: number) => Math.max(0, ...hung.map((r) => r(h, a)));
@@ -349,7 +353,7 @@ export function dress(f: Frame, chains: Chain[]): Dressed {
         const arms0 = all.torso.length;
         const puff = n("flare");
         const extra = base + (coat ? 0.006 : 0);
-        const smoothField = melted(forms, (0.03 + 0.03 * loose) * U, (k, t) => {
+        const own = melted(forms, (0.03 + 0.03 * loose) * U, (k, t) => {
           if (k >= arms0) {
             const s = Math.min(1, (t * armLong) / Math.max(0.05 * U, sleeve));
             return U * (extra + loose * (0.005 + 0.009 * s) + puff * 0.045 * smooth(0.55, 1, s) ** 1.5);
@@ -357,6 +361,9 @@ export function dress(f: Frame, chains: Chain[]): Dressed {
           if (k === 0) return U * (extra + loose * (1 - 0.95 * Math.max(0, ...pinch.map((at) => Math.exp(-(((t - at) / 0.09) ** 2))))) * (0.006 + 0.026 * Math.exp(-(((t - 0.36) / 0.22) ** 2)) + 0.012 * smooth(0.4, 0.1, t)));
           return k === 1 ? U * (neck === "high" ? extra + 0.002 : 0) : U * (extra + loose * 0.004);
         });
+        const beneath = [...tops];
+        tops.push(own);
+        const smoothField: Field = beneath.length ? (x, yy, z) => Math.min(own(x, yy, z), ...beneath.map((g) => g(x, yy, z) - 0.006 * U)) : own;
         const elbow = armLong * 0.53;
         const skirts = [...hung];
         const field: Field = (x, yy, z) => {
@@ -406,7 +413,7 @@ export function dress(f: Frame, chains: Chain[]): Dressed {
           const reach = Math.min(start - y(0.865) + (long - 0.35) * 0.72 * U + 0.03 * U, start - 0.05 * U);
           // Only the body counts at the top, not the sleeves beside it.
           const hipsOnly = melted([...all.torso, ...all.legs], 0.04 * U, () => U * (extra + loose * 0.012));
-          falls(w, i, "Coat tails", start, reach, 0.002 * U, 0.16 + 0.28 * loose, 0, Math.max(0.02, open / U), n("band"), (x, yy, z) => (Math.abs(x) < 0.23 * U ? Math.min(hipsOnly(x, yy, z), yy >= low ? body(x, yy, z) : 9) : 9));
+          falls(w, i, "Coat tails", start, reach, 0.002 * U, 0.16 + 0.28 * loose, 0, Math.max(0.02, open / U), n("band"), (x, yy, z) => (Math.abs(x) < 0.23 * U ? Math.min(hipsOnly(x, yy, z), yy >= low ? body(x, yy, z) : 9, ...legwear.map((g) => g(x, yy, z) - 0.004 * U)) : Math.abs(x) - 0.22 * U));
         }
         break;
       }
@@ -428,6 +435,7 @@ export function dress(f: Frame, chains: Chain[]): Dressed {
         const keep: Field = (_, yy) => Math.max(low - yy, yy - high);
         const box: [V3, V3] = [[-0.3 * U, low - 0.02 * U, -0.24 * U], [0.3 * U, high + 0.02 * U, 0.24 * U]];
         cloth(w, i, "Trousers", forms, field, keep, box, 0.012, n("band"));
+        legwear.push(field);
         break;
       }
       case "skirt": {

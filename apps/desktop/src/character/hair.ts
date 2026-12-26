@@ -175,10 +175,12 @@ export function buildHair(f: Frame, parts: HeadParts, chains: Chain[], outside: 
   const lines = strands.map((s) => {
     const a0 = s.from[0] * rad;
     const off = (lift * 0.62 + 0.012 + Math.max(-0.04, s.out) * 0.5) * H;
+    // One that stands far off still grows from the head, not from the air beside it.
+    const root = Math.min(off, (lift * 0.62 + 0.03) * H);
     const ring = Math.sqrt(Math.max(0, 1 - ((s.from[1] - 0.6) / 0.4) ** 2));
     let p: V3 = [cx + Math.sin(a0) * ring * 0.338 * H, cy + (s.from[1] - 0.6) * H, cz + Math.cos(a0) * ring * 0.408 * H];
     const g0 = slope(skull, p);
-    p = [0, 1, 2].map((k) => p[k] + g0[k] * off * (s.tie ? 1 : 0.6)) as V3;
+    p = [0, 1, 2].map((k) => p[k] + g0[k] * (s.tie ? off : root * 0.6)) as V3;
     const STEPS = Math.max(14, Math.min(46, Math.round(s.long * 17)));
     const ds = (s.long * H) / STEPS;
     const path: V3[] = [];

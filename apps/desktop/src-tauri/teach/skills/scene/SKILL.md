@@ -1,6 +1,6 @@
 ---
 name: scene
-description: Make or change a 3D character, object or small scene as a .scene.json file that the user turns, recolors, relights and exports for Blender or a game (.glb) in the Studio beside the chat. Use when they ask for a 3D model, character, prop or figurine, or something 3D from a photo or description, or ask to change a .scene.json file. Not for full web apps or games, or for exact engineering parts.
+description: Make or change a 3D object, animal, robot, figurine or small scene as a .scene.json file that the user turns, recolors, relights and exports for Blender or a game (.glb) in the Studio. Use when they ask for a 3D model, prop or simple figure, something 3D from a photo or description, or to change a .scene.json file. For an anime style person use the character skill. Not for web apps, games or exact engineering parts.
 ---
 
 # A scene is one text file
@@ -56,4 +56,5 @@ Write `<name>.scene.json` in the project. The Studio draws it, lets the user pic
 
 - Check that every `on` and every part in `moves` is a name that exists, and that nothing floats or sinks below the ground.
 - When you change a scene, read the file as it is now, change only what was asked, and keep the user's own edits.
-- End your reply with a last line `show: <name>.scene.json`, so it opens beside the chat. You can't see it, so ask the user what looks off.
+- Look at it: a few seconds after you save, the app draws `.agentrs/looks/<name>.png` in your folder, from three sides, with mistakes in the file in red below. Read it and fix what's off, up to three rounds. If it isn't there after 15 seconds, go on without it.
+- End your reply with a last line `show: <name>.scene.json`, so it opens beside the chat.
