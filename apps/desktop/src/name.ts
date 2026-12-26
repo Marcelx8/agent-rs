@@ -2,4 +2,4 @@
 // the only place it's written: build.rs reads it for the Rust side, and
 // docs/GUIDE.md says {app}. Repository, exe, data folder and saved keys don't
 // follow it (see CLAUDE.md).
-export const APP = "agent-rs";
+export const APP = "Starleap";
