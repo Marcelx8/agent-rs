@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { DRUMS, TONES, readBeat, songTime } from "../src/beat/beat.ts";
 import { FINISHES, SHAPES, readScene } from "../src/scene/scene.ts";
 
-const skill = (name) => readFileSync(new URL(`../src-tauri/teach/skills/${name}/SKILL.md`, import.meta.url), "utf8");
+const skill = (name) => readFileSync(new URL(`../src-tauri/teach/skills/${name}/SKILL.md`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const example = (text) => /```json\n([\s\S]*?)```/.exec(text)[1];
 
 test("the beat skill's example plays, and it names every sound", () => {

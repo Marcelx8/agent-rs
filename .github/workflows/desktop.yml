@@ -103,8 +103,11 @@ jobs:
         working-directory: apps/desktop
         run: npm test
       - name: Fetch the voice engine's libraries
+        if: ${{ !cancelled() }}
         run: node apps/desktop/scripts/voice-libs.mjs
       - name: Tests
+        if: ${{ !cancelled() }}
         run: cargo test --workspace
       - name: Clippy
+        if: ${{ !cancelled() }}
         run: cargo clippy --workspace --all-targets -- -D warnings
