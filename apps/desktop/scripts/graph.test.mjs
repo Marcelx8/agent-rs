@@ -213,3 +213,32 @@ test("a method explains itself: when a stage runs, who does it, and where it goe
   assert.match(say(b, "join"), /Waits for words and looks/);
   assert.match(say([stage("a", undefined, { gate: "you", angles: ["x", "y"] })], "a"), /2 new sessions.*You pick/);
 });
+
+test("a stage that was under way when the run stopped says so, not that it never began", () => {
+  const stages = [stage("a"), stage("b"), stage("c")];
+  const run = { method: { stages }, state: "stopped", steps: [{ stage: 0, open: false, took: [1], copies: [] }, { stage: 1, open: true, why: "gate", copies: [] }] };
+  assert.deepEqual(states(run), ["done", "halted", "todo"]);
+});
+
+test("taking out a stage never makes its path skip what came after it", () => {
+  const two = () => [
+    stage("do", [{ name: "Small", when: "it's small", to: "fix" }, { name: "Otherwise", to: "check" }]),
+    stage("fix", [{ to: "check" }]),
+    stage("check", undefined, { gate: "check", backTo: "do", rounds: 3 }),
+  ];
+  const left = removeStage(two(), 1);
+  assert.deepEqual(to(left, "do"), ["check"]);
+  assert.equal(isGraph(left), false);
+
+  const three = two();
+  three[0].next = [three[0].next[0], { name: "Big", when: "it's big", to: "check" }, { name: "Nothing", when: "it's done", to: null }];
+  const before = JSON.stringify(three);
+  const both = removeStage(three, 1);
+  assert.equal(JSON.stringify(three), before);
+  assert.deepEqual(both[0].next.map((w) => [w.name, w.when, w.to]), [["Big", "it's small, or it's big", "check"], ["Nothing", "it's done", null]]);
+});
+
+test("the way back is never drawn over a path that ends", () => {
+  const d = draw([stage("do", [{ name: "Done", when: "it's done", to: null }, { name: "Otherwise", to: "check" }]), stage("check", undefined, { gate: "check", backTo: "do", rounds: 3 })]);
+  for (const s of d.spots.filter((x) => x.kind === "end")) assert.ok(d.loops.every((l) => Math.abs(l.y - s.y) >= 0.3), JSON.stringify(d));
+});

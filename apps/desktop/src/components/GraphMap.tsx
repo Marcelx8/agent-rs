@@ -319,7 +319,7 @@ const Port = ({ side, lit, dim, choice }: { side: "left" | "right"; lit: boolean
 
 const rank = (s: LineState | "plain") => ["off", "todo", "plain", "next", "taken"].indexOf(s);
 
-const STATE_WORDS = { done: "done", running: "working", waiting: "waits for you", todo: "not started", off: "not taken", skipped: "left out" } as const;
+const STATE_WORDS = { done: "done", running: "working", waiting: "waits for you", todo: "not started", off: "not taken", skipped: "left out", halted: "stopped here" } as const;
 
 /** It waits because something went wrong, not for your opinion. */
 const CUT = { closed: "was cut off", failed: "didn't finish", cost: "at the cost limit", needs: "asks something" } as const;

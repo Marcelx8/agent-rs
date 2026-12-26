@@ -1260,6 +1260,21 @@ impl Run {
         }
     }
 
+    /// Did a check send work back past this stage, and the new round hasn't
+    /// come by here? It took another path then, or isn't here yet.
+    fn from_before(&self, stage: usize) -> bool {
+        let Some(last) = self.steps.iter().rposition(|x| x.stage == stage) else {
+            return false;
+        };
+        self.steps[last + 1..].iter().any(|x| {
+            x.passed == Some(false)
+                && self.method.reaches(stage, x.stage)
+                && x.took
+                    .iter()
+                    .any(|to| *to == stage || self.method.reaches(*to, stage))
+        })
+    }
+
     /// What earlier stages came to, for a session that wasn't there.
     fn material(&self, stage: usize, skip_task: Option<&str>) -> String {
         let mut parts: Vec<(String, String)> = Vec::new();
@@ -1277,6 +1292,11 @@ impl Run {
                 ));
                 continue;
             }
+            let old = if self.from_before(i) {
+                " (from before the work was sent back, so it may not fit any more)"
+            } else {
+                ""
+            };
             for (k, c) in step.copies.iter().enumerate() {
                 if step.picked.is_some_and(|p| p != k) || c.output.is_empty() {
                     continue;
@@ -1289,7 +1309,7 @@ impl Run {
                 } else {
                     s.name.clone()
                 };
-                parts.push((title, c.output.clone()));
+                parts.push((title + old, c.output.clone()));
             }
             if let Some(n) = &step.note {
                 parts.push((format!("What the user said about {}", s.name), n.clone()));
@@ -2070,8 +2090,46 @@ pub fn talked_to(app: &AppHandle, core: &Arc<Core>, task: &str) {
     let _ = with_run(app, core, &id, |r| r.talked_to(task));
 }
 
+/// The user is about to say something in a session. When its stage is done,
+/// or the whole run is, what's left of the run's limit no longer holds there:
+/// Claude Code would cut short a talk that has nothing to do with it.
+pub fn before_talk(app: &AppHandle, core: &Arc<Core>, task: &str) {
+    let Ok(t) = core.task(task) else { return };
+    if t.budget_usd.is_none() {
+        return;
+    }
+    let working = t
+        .run
+        .and_then(|id| get(core, &id).ok())
+        .is_some_and(|r| r.has_at_work(task));
+    if working {
+        return;
+    }
+    core.update_task(app, task, false, |t| t.budget_usd = None);
+    // It takes that only at its start: this opens again with the same talk.
+    if let Some(c) = core.chats.lock().unwrap().remove(task) {
+        let s = c.session.clone();
+        tauri::async_runtime::spawn(async move { s.kill().await });
+    }
+}
+
 impl Run {
+    /// Is this session's stage still open, in a run that's going?
+    fn has_at_work(&self, task: &str) -> bool {
+        !self.over() && self.step_of(task).is_some_and(|at| self.steps[at].open)
+    }
+
     fn used(&mut self, task: &str, spent: u64) {
+        // What you talk about in a session after the run is yours, not the run's.
+        let working = self.step_of(task).is_some_and(|at| {
+            self.steps[at]
+                .copies
+                .iter()
+                .any(|c| c.task == task && c.state == CopyState::Running)
+        });
+        if self.over() && !working {
+            return;
+        }
         self.spent += spent;
         if let Some(at) = self.step_of(task) {
             if let Some(c) = self.steps[at].copies.iter_mut().find(|c| c.task == task) {

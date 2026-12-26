@@ -9,6 +9,7 @@ export const FILL: Record<StageState, string> = {
   waiting: "bg-wait",
   todo: "bg-muted/35",
   skipped: "bg-muted/35",
+  halted: "bg-muted/70",
   off: "bg-muted/20",
 };
 
@@ -57,6 +58,7 @@ const SVG_FILL: Record<StageState, string> = {
   waiting: "fill-wait",
   todo: "fill-muted/45",
   skipped: "fill-muted/45",
+  halted: "fill-muted/80",
   off: "fill-muted/20",
 };
 

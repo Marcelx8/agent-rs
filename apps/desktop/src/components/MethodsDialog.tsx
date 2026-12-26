@@ -6,6 +6,7 @@ import { addToBox } from "../box";
 import { folderName, shortPath } from "../format";
 import { cents, choices, costLine, GOOD_FOR, goodForLabel, runLine, shortIdea, stageOf, stepLine, stepNow, waitingRuns, waitingSteps, workingSteps, emptyMethod } from "../methods";
 import { PRACTICES } from "../practices";
+import { keepDraft, readDraft, type Draft } from "../methodDraft";
 import { closeMethods, getState, openMethods, selectTask, useApp, type MethodsAt } from "../state";
 import { chooses, isGraph, isOtherwise, standing } from "../graph";
 import { ownSettings } from "../stageSettings";
@@ -144,7 +145,7 @@ export function MethodsDialog({ at }: { at: MethodsAt }) {
               }}
             />
           ) : (
-            <LibraryPage methods={methods} />
+            <LibraryPage methods={methods} onDraft={(d) => setEditing(d)} />
           )}
         </div>
       </div>
@@ -154,7 +155,8 @@ export function MethodsDialog({ at }: { at: MethodsAt }) {
 
 const Page = ({ children }: { children: ReactNode }) => <div className="h-full overflow-y-auto px-6 py-5">{children}</div>;
 
-function LibraryPage({ methods }: { methods: Method[] | null }) {
+function LibraryPage({ methods, onDraft }: { methods: Method[] | null; onDraft: (d: Draft) => void }) {
+  const [draft, setDraft] = useState(readDraft);
   const [what, setWhat] = useState<string | null>(null);
   const list = useMemo(() => {
     const own = (m: Method) => (m.source === "builtin" ? 1 : 0);
@@ -163,6 +165,27 @@ function LibraryPage({ methods }: { methods: Method[] | null }) {
   const used = GOOD_FOR.filter((g) => methods?.some((m) => m.goodFor.includes(g.value)));
   return (
     <Page>
+      {draft && (
+        <div className="mb-5 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-raised/60 px-3.5 py-2.5 text-[13.5px]">
+          <p className="flex-1 min-w-[200px]">
+            You were changing <b className="font-semibold">{draft.method.name || "a new method"}</b> and didn't save it.
+          </p>
+          <Button small tone="primary" onClick={() => onDraft(draft)}>
+            <Pencil />
+            Pick it up again
+          </Button>
+          <Button
+            small
+            tone="quiet"
+            onClick={() => {
+              keepDraft(null);
+              setDraft(null);
+            }}
+          >
+            Drop it
+          </Button>
+        </div>
+      )}
       <h3 className="text-[17px] font-semibold">Pick a way of working</h3>
       <p className="text-muted text-[13.5px] mt-1 max-w-[64ch]">
         Give an idea to a method and it runs through real sessions, stage by stage. It stops where your judgement counts and has

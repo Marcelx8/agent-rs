@@ -994,3 +994,60 @@ fn methods_without_paths_are_saved_the_way_they_always_were() {
     }
     assert!(v.get("limitCents").is_none());
 }
+
+#[test]
+fn work_from_before_a_loop_went_round_isnt_passed_on_as_new() {
+    let mut check = st("check", &[]);
+    check.gate = Gate::Check;
+    check.back_to = Some("look".into());
+    check.rounds = 3;
+    let mut r = run_of(graph(vec![
+        st(
+            "look",
+            &[("Bug", "it's broken", "fix"), ("New", "it's new", "build")],
+        ),
+        st("fix", &[("", "", "check")]),
+        st("build", &[("", "", "check")]),
+        check,
+        st("ship", &[]),
+    ]));
+    let b = r.first();
+    let t = play(&mut r, b);
+    let next = r.turn_ended(&t[0], Ok("PATH: Bug"));
+    let f = go(&mut r, next);
+    assert_eq!(f[0].0, "fix");
+    let next = r.turn_ended(&f[0].1, Ok("Patched"));
+    assert!(!r.material(3, None).contains("sent back"));
+    let c = go(&mut r, next);
+    let next = r.turn_ended(&c[0].1, Ok("It's not a bug\nVERDICT: fix"));
+    let l = go(&mut r, next);
+    let next = r.turn_ended(&l[0].1, Ok("PATH: New"));
+    let b = go(&mut r, next);
+    assert_eq!(b[0].0, "build");
+    r.turn_ended(&b[0].1, Ok("Built"));
+    let said = r.material(3, None);
+    assert!(
+        said.contains("fix (from before the work was sent back"),
+        "{said}"
+    );
+    assert!(
+        said.contains("\nbuild:\n") && said.contains("\nlook:\n"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_talk_after_the_run_isnt_held_to_its_limit_or_counted_in_it() {
+    let mut r = run_of(graph(vec![st("a", &[]), st("b", &[])]));
+    let b = r.first();
+    let a = play(&mut r, b)[0].clone();
+    assert!(r.has_at_work(&a));
+    r.used(&a, 5);
+    let next = r.turn_ended(&a, Ok("Done"));
+    assert!(!r.has_at_work(&a));
+    let b = go(&mut r, next)[0].1.clone();
+    r.turn_ended(&b, Ok("Done"));
+    assert!(r.over());
+    r.used(&b, 7);
+    assert_eq!(r.spent, 5);
+}

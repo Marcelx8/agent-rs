@@ -1,9 +1,10 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronRight, CornerDownRight, List, Plus, RotateCcw, Split, Trash2, Undo2, Workflow } from "lucide-react";
 import { api, type Method, type Stage } from "../api";
 import { folderName } from "../format";
 import { addAfter, addBeside, addLoop, addPath, after, before, canBeside, canLoop, chooses, clean, connect, cut, firstGap, gaps, isGraph, MAX_STAGES, MAX_WAYS, place, removeStage, restore, setWays, setWaysToNew, waysOf } from "../graph";
 import { GOOD_FOR, moveStage, newStage, tidyChecks } from "../methods";
+import { keepDraft } from "../methodDraft";
 import { ownSettings } from "../stageSettings";
 import { GraphMap } from "./GraphMap";
 import { CostLimit } from "./CostLimit";
@@ -44,6 +45,15 @@ export function MethodEditor({
   const [busy, setBusy] = useState(false);
   const list = useRef<HTMLOListElement>(null);
   const form = useRef<HTMLElement>(null);
+
+  // Escape or a click elsewhere closes this: what you changed is still there after.
+  useEffect(() => {
+    if (m !== start) keepDraft({ method: m, was, graph: view === "graph" });
+  }, [m, start, was, view]);
+  const cancel = () => {
+    keepDraft(null);
+    onClose();
+  };
 
   const put = (p: Partial<Method>) => setM((x) => ({ ...x, ...p }));
   const stages = (f: (s: Stage[]) => Stage[]) => setM((x) => ({ ...x, stages: tidyChecks(f(x.stages)) }));
@@ -107,6 +117,7 @@ export function MethodEditor({
       const saved = await api.methodSave({ ...m, stages: clean(m.stages), source: where }, inProject ? folder : null, was);
       // Changed from yours to the project's, or back: it moves instead of being there twice.
       if (was && start.source !== where) await api.methodDelete(was, start.source, folder).catch(() => {});
+      keepDraft(null);
       onSaved(saved);
     } catch (e) {
       setError(String(e));
@@ -204,7 +215,7 @@ export function MethodEditor({
               <div className="max-h-[min(46vh,360px)] overflow-y-auto -mx-3 px-3">
                 <GraphMap stages={m.stages} at={open} onPick={(i) => setPicked(m.stages[i].id)} edit={{ gaps: missing, tried, onConnect: (a, b) => (shape((all) => connect(all, a, b)), setPicked(m.stages[a].id)), onCut: (a, way) => shape((all) => cut(all, a, way)), onWay: openWay }} />
               </div>
-              <p className="text-[12px] text-muted pt-1">Drag from a blue dot to connect two stages. Click a line to take it away.</p>
+              <p className="text-[12px] text-muted pt-1">Drag from the dot on a stage's right side to connect it. Click a line to take it away.</p>
             </div>
             <section ref={form} aria-label={m.stages[open].name || "This stage"} className="rounded-xl border border-line bg-base px-4 pt-1.5 pb-3">
               <div className="flex items-center gap-2 h-9 mb-1">
@@ -308,7 +319,7 @@ export function MethodEditor({
           />
         )}
         <span className="flex-1 min-w-0 text-[12.5px] text-err text-right">{error}</span>
-        <Button tone="quiet" onClick={onClose}>
+        <Button tone="quiet" onClick={cancel}>
           Cancel
         </Button>
         <Button tone="primary" disabled={busy || !m.name.trim()} onClick={() => void save()}>

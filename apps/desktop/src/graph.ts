@@ -217,7 +217,7 @@ export function draw(stages: Stage[]): Drawing {
     const between = spots.filter((x, k) => x.col >= col[to] && x.col <= col[i] && k !== i && k !== to);
     const [high, low] = [spots[i].y, spots[to].y].sort((a, b) => a - b);
     let y = high - 0.35;
-    const inTheWay = between.some((x) => x.kind === "stage" && ((x.y - 0.25 < y && y < x.y + 0.72) || ((x.col === col[i] || x.col === col[to]) && x.y > high - 0.5 && x.y < low)));
+    const inTheWay = between.some((x) => (x.kind !== "stage" && Math.abs(x.y - y) < 0.22) || (x.kind === "stage" && ((x.y - 0.25 < y && y < x.y + 0.72) || ((x.col === col[i] || x.col === col[to]) && x.y > high - 0.5 && x.y < low))));
     if (inTheWay) y = Math.min(high, ...between.map((x) => x.y)) - 0.37;
     while (loops.some((l) => col[l.to] < col[i] && col[to] < col[l.from] && Math.abs(l.y - y) < 0.16)) y -= 0.17;
     const covered = (e: number) => between.some((x) => x.kind === "stage" && x.col === col[e] && x.y < spots[e].y && x.y > y - 0.5);
@@ -280,7 +280,7 @@ export function explain(stages: Stage[]): { at: number; say: string }[] {
 
 // A run on it
 
-export type StageState = "done" | "running" | "waiting" | "todo" | "off" | "skipped";
+export type StageState = "done" | "running" | "waiting" | "todo" | "off" | "skipped" | "halted";
 
 /** Did this step send work back? Then the stage it went to, and all that comes after, is to do again. */
 function sentBackTo(run: Run, k: number): number | null {
@@ -317,7 +317,7 @@ export function states(run: Run): StageState[] {
   return stages.map((_, i) => {
     const step = at[i] == null ? null : run.steps[at[i]!];
     if (step && !step.open) return step.skipped ? "skipped" : "done";
-    if (step) return over ? "todo" : step.why ? "waiting" : "running";
+    if (step) return over ? "halted" : step.why ? "waiting" : "running";
     if (run.state === "done") return "off";
     // Nothing under way can get here any more.
     return !run.steps.length || alive.some((a) => a === i || reaches(stages, a, i)) ? "todo" : "off";
@@ -334,11 +334,6 @@ export function lineState(run: Run, line: Line, all: StageState[] = states(run),
   const on = chooses(run.method.stages[line.from]) ? !!step.way && step.way === (line.way.name ?? "") : to != null && !!step.took?.includes(to);
   if (step.open) return step.way || step.took?.length ? (on ? "next" : "todo") : "todo";
   return on ? "taken" : "off";
-}
-
-/** Each choice the run made, in order, with why. */
-export function choicesMade(run: Run): { step: number; stage: string; way: string; because: string | null }[] {
-  return run.steps.flatMap((s, i) => (s.way && !s.open ? [{ step: i, stage: run.method.stages[s.stage].name, way: s.way, because: s.because ?? null }] : []));
 }
 
 // Changing it
@@ -487,12 +482,22 @@ export function removeStage(stages: Stage[], i: number): Stage[] {
     if (s === gone) continue;
     const ways = s.next!;
     if (!ways.some((w) => w.to === gone.id)) continue;
-    if (ways.length === 1 && !chooses(s)) s.next = gone.next!.map((w) => ({ ...w }));
+    if (chooses(s)) {
+      const at = ways.findIndex((w) => w.to === gone.id);
+      const to = on.find((t) => !ways.some((x) => x.to === t));
+      if (to || !on.length) ways[at] = { ...ways[at], to: to ?? null };
+      else {
+        // Another path goes on to the same place, so the two are one now.
+        const [w] = ways.splice(at, 1);
+        const same = ways.find((x) => x.to === on[0])!;
+        if (ways.length === 1) s.next = [{ to: same.to }];
+        else if (!isOtherwise(same)) same.when = [w.when?.trim(), same.when?.trim()].filter(Boolean).join(", or ");
+      }
+    } else if (ways.length === 1) s.next = gone.next!.map((w) => ({ ...w }));
     else
       s.next = ways.flatMap((w) => {
         if (w.to !== gone.id) return [w];
         const to = on.find((t) => !ways.some((x) => x.to === t));
-        if (chooses(s)) return [{ ...w, to: to ?? null }];
         // Going there straight as well says nothing when another way gets there too.
         const round = ways.some((x) => x !== w && x.to && to && reaches(stages, place(stages, x.to), place(stages, to)));
         return to && !round ? [{ ...w, to }] : [];

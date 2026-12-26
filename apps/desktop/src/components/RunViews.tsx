@@ -71,7 +71,7 @@ export function RunAnswer({ run, at = stepNow(run), pick, onPick, small }: { run
               </button>
             ))}
           </div>
-          {can.path && (
+          {can.path && small && (
             <p className="text-muted mt-1.5">
               It suggests {can.path}
               {can.because ? `: ${can.because}` : ""}
@@ -81,6 +81,7 @@ export function RunAnswer({ run, at = stepNow(run), pick, onPick, small }: { run
       )}
       {(changing || (can.go && !small)) && (
         <input
+          key={changing ? "change" : "note"}
           autoFocus={changing}
           value={note}
           onChange={(e) => setNote(e.target.value)}
@@ -150,7 +151,7 @@ export function RunAnswer({ run, at = stepNow(run), pick, onPick, small }: { run
             {cutOff(run) && !small && (
               <Button small disabled={busy} title="Every stage that was cut off goes on where it stopped" onClick={() => void act(() => api.runRetry(run.id))}>
                 <RotateCcw />
-                Carry on with all {waitingSteps(run).length}
+                Carry on with {allOf(waitingSteps(run).length)}
               </Button>
             )}
             {can.skip && (
@@ -169,6 +170,7 @@ export function RunAnswer({ run, at = stepNow(run), pick, onPick, small }: { run
 }
 
 const WHY = { gate: Hand, path: Split, needs: MessageCircleQuestion, cost: Coins } as const;
+const allOf = (n: number) => (n === 2 ? "both" : `all ${n}`);
 /** The sign for why it waits. */
 export function WhyIcon({ why }: { why: RunWhy | null | undefined }) {
   const Icon = (why && WHY[why as keyof typeof WHY]) || TriangleAlert;
@@ -202,7 +204,7 @@ export function RunCard({ run }: { run: Run }) {
         {all ? (
           <Button small tone="wait" onClick={() => void api.runRetry(run.id).then(() => setError(null), (e) => setError(String(e)))}>
             <RotateCcw />
-            Carry on with all {waiting.length}
+            Carry on with {allOf(waiting.length)}
           </Button>
         ) : waiting.length > 1 ? (
           <Button small tone="wait" onClick={open}>

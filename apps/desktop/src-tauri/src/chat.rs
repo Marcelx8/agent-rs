@@ -785,6 +785,7 @@ pub async fn send_message(
     if !thumbs.is_empty() {
         entry["images"] = json!(thumbs);
     }
+    crate::methods::before_talk(&app, &core, &task_id);
     send_content(&app, &core, &task_id, &sent, &blocks, entry)?;
     crate::methods::talked_to(&app, &core, &task_id);
     if let Some(ts) = thanks {
