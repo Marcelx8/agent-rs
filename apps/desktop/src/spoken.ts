@@ -53,7 +53,7 @@ export function hearAction(t: string, list: Spoken[]): { say: string; run?: () =
 /** "File this under games", "mark it as a game", "put this in the Trees collection". */
 export function hearFiling(text: string, collections: string[]): string | null {
   const t = plain(text);
-  const m = /^(file|mark|put|add|save|keep) (?:this|it|that)(?: one| file| beat| scene| page| picture| video| sound)? (?:under|as|in|into|to|with) (.+)$/.exec(t);
+  const m = /^(file|mark|put|add|save|keep) (?:this|it|that)(?: one| file| beat| scene| character| page| picture| video| sound)? (?:under|as|in|into|to|with) (.+)$/.exec(t);
   if (!m) return null;
   const named = / (?:collection|topic)$/.test(m[2]);
   const said = bare(m[2].replace(/ (?:collection|topic)$/, "")).replace(/^an /, "");

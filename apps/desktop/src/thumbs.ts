@@ -10,7 +10,7 @@ import { extOf, type Kind } from "./studio";
 export const SIDE = 400;
 const KEEP = 2500;
 /** Past this a still costs more than it's worth: the tile shows its kind. */
-const MOST: Partial<Record<Kind, number>> = { image: 80e6, video: 2e9, model: 60e6, scene: 2e6, beat: 1e6 };
+const MOST: Partial<Record<Kind, number>> = { image: 80e6, video: 2e9, model: 60e6, scene: 2e6, character: 2e6, beat: 1e6 };
 export const hasStill = (c: Found) => !c.gone && (c.kind === "page" || c.size <= (MOST[c.kind] ?? 0));
 
 const markOf = (c: Found) => `1 ${c.modified} ${c.size}`;
@@ -136,7 +136,7 @@ function drop() {
 async function ofShape(c: Found, url: string) {
   clearTimeout(letGo);
   const { Stage } = await import("./components/studio/stage");
-  const lit = c.kind === "scene";
+  const lit = c.kind === "scene" || c.kind === "character";
   // A scene's own light stays on the stage, so a model gets a fresh one.
   if (shared && shared.lit !== lit) drop();
   if (!shared) {
@@ -149,7 +149,18 @@ async function ofShape(c: Found, url: string) {
   }
   const { stage } = shared;
   try {
-    if (lit) {
+    if (c.kind === "character") {
+      const [{ readCharacter }, { assemble }, { Shapes }] = await Promise.all([import("./character/character"), import("./character/build"), import("./character/ask")]);
+      const { character } = readCharacter(await text(url));
+      const shapes = new Shapes();
+      const shape = await shapes.ask(character, true).finally(() => shapes.stop());
+      const { root, clips } = assemble(character, shape!);
+      stage.show(root, clips, null);
+      stage.light(character.light);
+      stage.play(0);
+      stage.seek(0.4);
+      stage.pause(true);
+    } else if (lit) {
       const [{ readScene }, { buildScene }] = await Promise.all([import("./scene/scene"), import("./scene/build")]);
       const { scene } = readScene(await text(url));
       const { root, clips } = buildScene(scene);
@@ -188,7 +199,7 @@ async function make(c: Found): Promise<Blob | null> {
 const ready = new Map<string, { mark: string; url: string | null }>();
 type Job = { c: Found; tell: Set<(url: string | null) => void>; busy: boolean };
 const jobs = new Map<string, Job>();
-const lane = (k: Kind) => (k === "model" || k === "scene" ? "shape" : "flat");
+const lane = (k: Kind) => (k === "model" || k === "scene" || k === "character" ? "shape" : "flat");
 const ROOM = { flat: 3, shape: 1 };
 
 function remember(c: Found, blob: Blob | null): string | null {

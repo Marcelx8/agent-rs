@@ -147,7 +147,7 @@ export function dress(f: Frame, chains: Chain[]): Dressed {
     }
     if (past) for (const h of heights) if (from - h > past * 0.7 && from - h <= past) for (let k = 0; k < STEEP; k++) {
       const a = (k / STEEP) * Math.PI * 2;
-      steeps[k] = Math.max(steeps[k], (Math.max(...others.map((o) => o(h, a))) + 0.012 * U - first(a)) / (from - h));
+      steeps[k] = Math.max(steeps[k], (Math.max(...others.map((o) => o(h, a))) - first(a)) / (from - h));
     }
     const outline: { h: number; r: (a: number) => number }[] = [];
     const rows = heights.map((h) => {

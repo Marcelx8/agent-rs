@@ -899,6 +899,7 @@ pub fn run() {
             studio::studio_outside,
             make::studio_save,
             make::studio_export,
+            make::studio_look,
             offline::studio_offline,
             comfy::comfy_status,
             comfy::comfy_look,

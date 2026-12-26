@@ -107,7 +107,8 @@ const KIND_WORDS: [RegExp, Kind][] = [
   [/\b(videos?|clips?)\b/, "video"],
   [/\b(sounds?|audio)\b/, "audio"],
   [/\b(beats?)\b/, "beat"],
-  [/\b(scenes?|characters?)\b/, "scene"],
+  [/\b(scenes?)\b/, "scene"],
+  [/\b(characters?)\b/, "character"],
   [/\b(models?|3d)\b/, "model"],
   [/\b(pages?|web ?pages?|html)\b/, "page"],
   [/\b(documents?|docs|notes)\b/, "doc"],
@@ -158,7 +159,7 @@ export function hearFiles(text: string, here: { files: Found[]; collections: str
   }
   if (/^(open|show)\b/.test(t)) {
     const asked = t.replace(/^(open|show)( me)?( the)? /, "").replace(/[-_]/g, " ");
-    const spoken = (f: Found) => f.name.toLowerCase().replace(/\.[a-z0-9]+$/, "").replace(/\.(beat|scene|comfy)$/, "").replace(/[-_.]+/g, " ").trim();
+    const spoken = (f: Found) => f.name.toLowerCase().replace(/\.[a-z0-9]+$/, "").replace(/\.(beat|scene|character|comfy)$/, "").replace(/[-_.]+/g, " ").trim();
     const hit = here.files.filter((f) => spoken(f) === asked);
     if (hit.length) return { say: `Opening ${hit[0].name}.`, open: hit.sort(newest)[0] };
   }

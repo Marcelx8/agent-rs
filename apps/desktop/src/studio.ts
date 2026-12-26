@@ -1,7 +1,7 @@
 // What the Studio works out about files, changes and numbers, apart from any
 // drawing, so it can be tested on its own.
 
-export type Kind = "page" | "model" | "video" | "audio" | "image" | "table" | "data" | "doc" | "code" | "other" | "beat" | "scene" | "flow";
+export type Kind = "page" | "model" | "video" | "audio" | "image" | "table" | "data" | "doc" | "code" | "other" | "beat" | "scene" | "character" | "flow";
 
 const KINDS: Record<string, Kind> = {};
 for (const [kind, ends] of [
@@ -18,7 +18,7 @@ for (const [kind, ends] of [
 
 /** What a file is, going by its name. The app itself decides again when it opens it. */
 export function kindOf(path: string): Kind {
-  const made = /\.(beat|scene|comfy)\.json$/i.exec(path)?.[1].toLowerCase();
+  const made = /\.(beat|scene|character|comfy)\.json$/i.exec(path)?.[1].toLowerCase();
   if (made) return made === "comfy" ? "flow" : (made as Kind);
   return KINDS[/\.([^.\\/]+)$/.exec(path)?.[1]?.toLowerCase() ?? ""] ?? "code";
 }
@@ -45,10 +45,11 @@ export const KIND_NAMES: Record<Kind, [string, string]> = {
   other: ["File", "Other"],
   beat: ["Beat", "Beats"],
   scene: ["3D scene", "Scenes"],
+  character: ["Character", "Characters"],
   flow: ["Workflow", "Workflows"],
 };
 /** The kinds the Studio can change and save itself. */
-export const isMade = (k: Kind) => k === "beat" || k === "scene" || k === "flow";
+export const isMade = (k: Kind) => ["beat", "scene", "character", "flow"].includes(k);
 
 /** One button above the list of files. Tables and data share one, since both read "Data". */
 export interface Filter {

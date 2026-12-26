@@ -1,7 +1,7 @@
-//! What the Studio writes: a beat, a scene or a workflow you changed in it,
+//! What the Studio writes: a beat, a scene, a character or a workflow you changed in it,
 //! and the files made from one (.wav, .mid, .glb, .png), put beside it.
 //!
-//! Only the Studio's own three kinds can be written over, only while they
+//! Only the Studio's own kinds can be written over, only while they
 //! exist, and never when a session changed the file after it was opened.
 //! An export never replaces a file.
 
@@ -11,7 +11,7 @@ use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request};
 use tauri::State;
 
-use crate::studio::{describe, find, kind_of, millis, name_of, Creation, Kind, Picked};
+use crate::studio::{describe, find, in_folder, kind_of, millis, name_of, Creation, Kind, Picked};
 use crate::CoreState;
 
 const MAX_TEXT: usize = 8 * 1024 * 1024;
@@ -42,8 +42,8 @@ pub fn studio_save(
 }
 
 fn save(full: &Path, text: &str, seen: u64) -> Result<Saved, String> {
-    if !matches!(kind_of(full), Kind::Beat | Kind::Scene | Kind::Flow) {
-        return Err("The Studio only saves beats, scenes and workflows.".into());
+    if !matches!(kind_of(full), Kind::Beat | Kind::Scene | Kind::Character | Kind::Flow) {
+        return Err("The Studio only saves beats, scenes, characters and workflows.".into());
     }
     if text.len() > MAX_TEXT {
         return Err("That's too large to save as one file.".into());
@@ -116,15 +116,7 @@ fn export(from: &Path, ending: &str, bytes: &[u8]) -> Result<PathBuf, String> {
 /// The same for any ending: the caller says which are fine.
 pub(crate) fn beside(from: &Path, ending: &str, bytes: &[u8]) -> Result<PathBuf, String> {
     let name = name_of(from);
-    let stem = [".beat.json", ".scene.json", ".comfy.json"]
-        .iter()
-        .find_map(|e| {
-            let at = name.len().checked_sub(e.len())?;
-            (name.is_char_boundary(at) && name[at..].eq_ignore_ascii_case(e)).then(|| &name[..at])
-        })
-        .or_else(|| name.rsplit_once('.').map(|(s, _)| s))
-        .filter(|s| !s.is_empty())
-        .unwrap_or("export");
+    let stem = stem_of(&name).unwrap_or("export");
     for n in 1..1000 {
         let to = from.with_file_name(match n {
             1 => format!("{stem}.{ending}"),
@@ -148,6 +140,54 @@ pub(crate) fn beside(from: &Path, ending: &str, bytes: &[u8]) -> Result<PathBuf,
         }
     }
     Err("There are too many files with that name.".into())
+}
+
+/// The name without its ending: `night` for `night.beat.json`.
+fn stem_of(name: &str) -> Option<&str> {
+    [".beat.json", ".scene.json", ".character.json", ".comfy.json"]
+        .iter()
+        .find_map(|e| {
+            let at = name.len().checked_sub(e.len())?;
+            (name.is_char_boundary(at) && name[at..].eq_ignore_ascii_case(e)).then(|| &name[..at])
+        })
+        .or_else(|| name.rsplit_once('.').map(|(s, _)| s))
+        .filter(|s| !s.is_empty())
+}
+
+/// Put a picture of a character or a scene where the session that made it can
+/// read it: `.agentrs/looks/<name>.png` in its folder. It's drawn again each
+/// time the file is written, and git leaves the folder alone.
+#[tauri::command]
+pub fn studio_look(core: CoreState<'_>, request: Request<'_>) -> Result<(), String> {
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Nothing to write.".into());
+    };
+    let head = |name: &str| request.headers().get(name).and_then(|v| v.to_str().ok()).map(unescape);
+    let task = head("x-task").ok_or("Which session is this for?")?;
+    let path = head("x-path").ok_or("Which file is this from?")?;
+    look(&core.task(&task)?.cwd, &path, bytes).map(|_| ())
+}
+
+fn look(cwd: &Path, path: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    let (root, rel) = in_folder(cwd, path)?;
+    if !matches!(kind_of(&rel), Kind::Scene | Kind::Character) || !bytes.starts_with(b"\x89PNG") || bytes.len() > MAX_TEXT {
+        return Err("Only a picture of a character or a scene goes there.".into());
+    }
+    let dir = root.join(".agentrs").join("looks");
+    // A link would put it somewhere else.
+    if [root.join(".agentrs"), dir.clone()].iter().any(|d| d.is_symlink()) {
+        return Err("That folder leads somewhere else, so no picture was kept.".into());
+    }
+    let full = dir.join(format!("{}.png", stem_of(&name_of(&rel)).unwrap_or("look")));
+    std::fs::create_dir_all(&dir)
+        .and_then(|_| std::fs::write(dir.join(".gitignore"), "*\n"))
+        .and_then(|_| {
+            // Whole or not at all: the session may be waiting to read it.
+            let part = full.with_extension("part");
+            std::fs::write(&part, bytes).and_then(|_| std::fs::rename(&part, &full))
+        })
+        .map_err(|e| format!("Couldn't keep the picture: {e}"))?;
+    Ok(full)
 }
 
 /// Headers hold plain letters only, so the page sends names as %xx.
@@ -225,6 +265,27 @@ mod tests {
         for bad in ["exe", "ps1", "", "../x", "html"] {
             assert!(export(&f, bad, b"x").is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_look_goes_where_only_the_session_reads_it() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("art")).unwrap();
+        for f in ["art/wren.character.json", "notes.md"] {
+            std::fs::write(d.path().join(f), "{}").unwrap();
+        }
+        let png = b"\x89PNG one";
+        let at = look(d.path(), "art/wren.character.json", png).unwrap();
+        assert!(at.ends_with(".agentrs/looks/wren.png"), "{}", at.display());
+        // The path a session's own tool wrote to is a whole one.
+        let whole = d.path().join("art/wren.character.json");
+        look(d.path(), &whole.to_string_lossy(), b"\x89PNG two").unwrap();
+        assert_eq!(std::fs::read(&at).unwrap(), b"\x89PNG two");
+        assert_eq!(std::fs::read_to_string(at.with_file_name(".gitignore")).unwrap(), "*\n");
+        assert_eq!(std::fs::read_dir(at.parent().unwrap()).unwrap().count(), 2);
+        assert!(look(d.path(), "notes.md", png).is_err());
+        assert!(look(d.path(), "art/wren.character.json", b"<html>").is_err());
+        assert!(look(d.path(), "../wren.character.json", png).is_err());
     }
 
     #[test]

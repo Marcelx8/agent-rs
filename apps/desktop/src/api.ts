@@ -939,6 +939,8 @@ export const api = {
   /** Puts a file made from this one beside it. */
   studioExport: (from: { taskId: string | null; path: string }, ending: "wav" | "mid" | "glb" | "png" | "json", bytes: Uint8Array<ArrayBuffer>) =>
     invoke<Creation>("studio_export", bytes, { headers: { "x-path": encodeURIComponent(from.path), "x-task": encodeURIComponent(from.taskId ?? ""), "x-ending": ending } }),
+  /** Puts a picture of a character or a scene where the session that made it can read it. */
+  studioLook: (taskId: string, path: string, bytes: Uint8Array<ArrayBuffer>) => invoke<void>("studio_look", bytes, { headers: { "x-path": encodeURIComponent(path), "x-task": encodeURIComponent(taskId) } }),
   /** One file with everything the page loads inside, beside it. */
   studioOffline: (taskId: string | null, path: string) => invoke<Packed>("studio_offline", { taskId, path }),
   comfyStatus: () => invoke<ComfyInfo>("comfy_status"),

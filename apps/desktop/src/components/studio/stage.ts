@@ -86,7 +86,8 @@ function factsOf(root: THREE.Object3D, clips: THREE.AnimationClip[], size: THREE
   root.traverse((o) => {
     if ((o as THREE.Bone).isBone) f.bones++;
     const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
+    // An ink line is the same mesh once more.
+    if (!mesh.isMesh || mesh.userData.line) return;
     f.meshes++;
     f.triangles += trianglesOf(mesh.geometry) * ((mesh as THREE.InstancedMesh).count ?? 1);
     f.vertices += mesh.geometry.attributes.position?.count ?? 0;
@@ -105,6 +106,9 @@ function factsOf(root: THREE.Object3D, clips: THREE.AnimationClip[], size: THREE
   f.textures = textures.size;
   return f;
 }
+
+/** A maker that knows how large its model is says so; asking every point of a skinned one takes a while. */
+const boxOf = (o: THREE.Object3D) => (o.userData.box as THREE.Box3 | undefined)?.clone() ?? new THREE.Box3().setFromObject(o, true);
 
 export type Look = { wire: boolean; grid: boolean; spin: boolean; light: number };
 
@@ -260,6 +264,11 @@ export class Stage {
     this.lit = l;
     placeLight(this.key, l, this.mid, this.radius);
     this.scene.environmentIntensity = l.fill;
+    // Drawn characters bring a shader of their own, which takes the light all around as a number.
+    this.root?.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh) for (const m of materialsOf(mesh)) if ((m as THREE.ShaderMaterial).uniforms?.fill) (m as THREE.ShaderMaterial).uniforms.fill.value = l.fill;
+    });
     this.key.castShadow = true;
     const c = this.key.shadow.camera;
     const r = this.radius * 1.6;
@@ -288,7 +297,7 @@ export class Stage {
     this.clips = clips;
     this.mixer = clips.length ? new THREE.AnimationMixer(root) : null;
     this.action = null;
-    const box = new THREE.Box3().setFromObject(root, true);
+    const box = boxOf(root);
     if (box.isEmpty()) throw new Error("There's nothing to see in this model: it has no shapes.");
     const size = box.getSize(new THREE.Vector3());
     this.radius = Math.max(1e-6, size.length() / 2);
@@ -314,7 +323,7 @@ export class Stage {
   fit = () => {
     const target = this.picked ?? this.root;
     if (!target) return;
-    const sphere = new THREE.Box3().setFromObject(target, true).getBoundingSphere(new THREE.Sphere());
+    const sphere = boxOf(target).getBoundingSphere(new THREE.Sphere());
     const half = (this.camera.fov * Math.PI) / 360;
     const far = sphere.radius / Math.sin(Math.min(half, Math.atan(Math.tan(half) * this.camera.aspect)));
     const way = this.camera.position.clone().sub(this.controls.target);
@@ -325,10 +334,20 @@ export class Stage {
     this.draw();
   };
 
+  /** Straight in front of one place, close enough that a ball of this size fills the view. */
+  near(at: [number, number, number], size: number) {
+    const half = (this.camera.fov * Math.PI) / 360;
+    const far = size / Math.sin(Math.min(half, Math.atan(Math.tan(half) * this.camera.aspect)));
+    this.controls.target.set(...at);
+    this.camera.position.set(at[0] + far * 0.18, at[1] + far * 0.04, at[2] + far);
+    this.controls.update();
+    this.draw();
+  }
+
   /** Looks straight at one side. */
-  face(way: "front" | "side" | "top") {
+  face(way: "front" | "side" | "top" | "back") {
     const d = this.camera.position.distanceTo(this.controls.target);
-    const v = { front: [0, 0, 1], side: [1, 0, 0], top: [0, 1, 0.0001] }[way];
+    const v = { front: [0, 0, 1], side: [1, 0, 0], top: [0, 1, 0.0001], back: [0, 0, -1] }[way];
     this.camera.position.copy(this.controls.target).addScaledVector(new THREE.Vector3(v[0], v[1], v[2]), d);
     this.controls.update();
     this.draw();
@@ -364,13 +383,21 @@ export class Stage {
     this.draw();
   }
 
-  /** The part under a point of the stage, now marked. */
-  pickAt(x: number, y: number): Part | null {
+  private hit(x: number, y: number) {
     const r = this.renderer.domElement.getBoundingClientRect();
     const ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), this.camera);
-    const hit = this.root && ray.intersectObject(this.root, true).find((h) => (h.object as THREE.Mesh).isMesh && shown(h.object));
+    return (this.root && ray.intersectObject(this.root, true).find((h) => (h.object as THREE.Mesh).isMesh && shown(h.object))) || null;
+  }
+  /** The part under a point of the stage, now marked. */
+  pickAt(x: number, y: number): Part | null {
+    const hit = this.hit(x, y);
     return this.pick(hit ? (hit.object as THREE.Mesh) : null, hit ? hit.face?.materialIndex : 0);
+  }
+  /** Only what it is, without a mark: what its maker wrote on it, or its name. */
+  under(x: number, y: number): { name: string; from?: string } | null {
+    const o = this.hit(x, y)?.object;
+    return o ? { name: o.name.replace(/ line$/, ""), from: o.userData.from as string | undefined } : null;
   }
   pick(mesh: THREE.Mesh | null, material = 0): Part | null {
     if (this.box) (this.scene.remove(this.box), this.box.dispose(), (this.box = null));

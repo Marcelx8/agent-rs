@@ -19,6 +19,13 @@ function geometryOf(s: Solid, soft: boolean): THREE.BufferGeometry {
   g.setIndex(new THREE.BufferAttribute(s.p.length > 65535 * 3 ? s.i : new Uint16Array(s.i), 1));
   return g;
 }
+/** The ink line for other programs: the same shape a little bigger and inside out, so only its edge shows. */
+function shellOf(s: Solid, wide: number): THREE.BufferGeometry {
+  const n = s.soft ?? s.n;
+  const i = s.i.slice();
+  for (let t = 0; t < i.length; t += 3) [i[t + 1], i[t + 2]] = [i[t + 2], i[t + 1]];
+  return geometryOf({ p: s.p.map((x, k) => x + n[k] * wide), n: s.n.map((x) => -x), i, b: s.b, w: s.w }, false);
+}
 function pictureOf(s: Picture, name: string): THREE.DataTexture {
   const t = new THREE.DataTexture(s.data, s.wide, s.tall, THREE.RGBAFormat);
   t.name = name;
@@ -68,6 +75,7 @@ export function assemble(c: Character, shape: Shape, { look = "toon", lines = lo
     }
     const m = new THREE.SkinnedMesh(g, look === "toon" ? toon(d.kind, color, map, painted, c.light.fill) : plain(d.kind, color, map, painted, name));
     m.name = name;
+    m.userData.from = d.color;
     m.bind(skeleton, new THREE.Matrix4());
     m.frustumCulled = false;
     m.castShadow = d.kind !== "eyes";
@@ -78,14 +86,24 @@ export function assemble(c: Character, shape: Shape, { look = "toon", lines = lo
     }
     root.add(m);
     if (lines && d.line) {
-      const o = new THREE.SkinnedMesh(g, inkOf(d.kind, d.map === "face" ? colourFor(c, "skin") : color, painted));
+      const ink = inkOf(d.kind, d.map === "face" ? colourFor(c, "skin") : color, painted);
+      const o = look === "toon" ? new THREE.SkinnedMesh(g, ink) : new THREE.SkinnedMesh(shellOf(d.solid, c.tall * 0.0016), new THREE.MeshBasicMaterial({ name: `${name} line`, color: ink.uniforms.paint.value }));
       o.name = `${name} line`;
+      o.userData = { line: true, from: d.color };
       o.bind(skeleton, new THREE.Matrix4());
       o.frustumCulled = false;
       root.add(o);
     }
   }
-  if (c.extras.length) extras(c, shape, root, bones, look, lines);
+  // Its size as it stands, so a view doesn't have to ask every point.
+  const box = new THREE.Box3();
+  const at = new THREE.Vector3();
+  for (const { solid: { p } } of shape.drawn) for (let v = 0; v < p.length; v += 3) box.expandByPoint(at.set(p[v], p[v + 1], p[v + 2]));
+  if (c.extras.length) {
+    extras(c, shape, root, bones, look, lines);
+    for (const b of bones) for (const o of b.children) if (!(o as THREE.Bone).isBone) box.expandByObject(o);
+  }
+  root.userData.box = box;
 
   const clips = shape.moves.map((b) => {
     const tracks: THREE.KeyframeTrack[] = [new THREE.VectorKeyframeTrack(`${bones[0].uuid}.position`, b.times, b.hips)];
@@ -127,6 +145,7 @@ function extras(c: Character, shape: Shape, root: THREE.Group, bones: THREE.Bone
     if (lines) {
       const o = new THREE.Mesh(m.geometry, inkOf("cloth", color, was.vertexColors));
       o.name = `${m.name} line`;
+      o.userData.line = true;
       m.add(o);
     }
   }

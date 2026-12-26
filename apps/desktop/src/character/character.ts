@@ -112,8 +112,8 @@ export const BODY: Record<keyof Body, Range> = {
 export const EYES: Record<keyof Face["eyes"], Range> = {
   wide: [1, 0.6, 1.4, "Eye width"], tall: [1, 0.4, 1.5, "Eye height"], tilt: [4, -20, 25, "Eye tilt"], gap: [1, 0.7, 1.4, "Eye gap"], lid: [0, 0, 1, "Lids"], lash: [1, 0, 2, "Lashes"],
 };
-export const BROWS: Record<keyof Face["brows"], Range> = { thick: [1, 0, 3, "Brows"], tilt: [0, -25, 25, "Brow tilt"], high: [0, -1, 1, "Brow height"] };
-export const FACE = { wide: [1, 0.4, 2, "Mouth width"], blush: [0.35, 0, 1, "Blush"], chin: [1, 0.7, 1.4, "Chin"] } satisfies Record<string, Range>;
+export const BROWS: Record<keyof Face["brows"], Range> = { thick: [1, 0, 3, "Brows"], tilt: [0, -25, 25, "Brow tilt"], high: [0, -1, 1, "Brow lift"] };
+export const FACE = { wide: [1, 0.4, 2, "Mouth"], blush: [0.35, 0, 1, "Blush"], chin: [1, 0.7, 1.4, "Chin"] } satisfies Record<string, Range>;
 export const HAIR = { long: [1.6, 0.3, 5, "Length"], sides: [0.7, 0, 4, "Side locks"], part: [18, -80, 80, "Parting"], full: [1, 0.6, 1.8, "Volume"], messy: [0.3, 0, 1, "Messy"], shine: [0.7, 0, 1, "Shine"] } satisfies Record<string, Range>;
 const LOCK = { long: [0.8, 0.05, 5, "Length"], wide: [0.14, 0.02, 0.6, "Width"], out: [0, -0.5, 1, "Stands off"], curl: [0, -2, 2, "Curl"], lean: [0, -90, 90, "Lean"] } satisfies Record<string, Range>;
 /** The usual light: from the front left, so a face has a lit side and a shaded one. */

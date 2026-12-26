@@ -38,6 +38,7 @@ impl Picked {
 pub enum Kind {
     Beat,
     Scene,
+    Character,
     Flow,
     Page,
     Model,
@@ -56,6 +57,7 @@ impl Kind {
         match self {
             Kind::Beat => "a beat",
             Kind::Scene => "a 3D scene",
+            Kind::Character => "a 3D character",
             Kind::Flow => "a workflow",
             Kind::Page => "a page",
             Kind::Model => "a 3D model",
@@ -77,6 +79,7 @@ pub fn kind_of(p: &Path) -> Kind {
     for (end, kind) in [
         (".beat.json", Kind::Beat),
         (".scene.json", Kind::Scene),
+        (".character.json", Kind::Character),
         (".comfy.json", Kind::Flow),
     ] {
         if name.ends_with(end) {

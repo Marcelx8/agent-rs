@@ -1,16 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Box, Camera, Download, Eye, EyeOff, Grid3x3, ImageDown, Maximize, Pause, PenLine, Play, RotateCw, Trash2, Triangle, X } from "lucide-react";
 import { api, type Opened } from "../../api";
 import { offer } from "../../controls";
 import { buildScene, toGlb, type Kept } from "../../scene/build";
 import { hearScene, SAYS } from "../../scene/say";
-import { colourOf, dropPart, FINISHES, LIGHTS, paint, readScene, recolour, sourceOf, withPart, writeScene, type Finish, type Light, type Scene } from "../../scene/scene";
+import { colourOf, dropPart, FINISHES, paint, readScene, recolour, sourceOf, withPart, writeScene, type Finish, type Scene } from "../../scene/scene";
 import { openFile } from "../../state";
 import { clock, count, partNote, pictureNote, type ModelFacts } from "../../studio";
 import { Button, IconButton, Segments } from "../ui";
 import { useDraft } from "./draft";
+import { Lighting } from "./Lighting";
 import { Bar, css, Facts, Gap, Menu, Tool, useStudio, whereIs } from "./parts";
-import { Changes, Dial, Problems, Swatch } from "./pieces";
+import { Changes, Chip, Dial, Problems, Swatch } from "./pieces";
 import { Stage, type Look } from "./stage";
 
 const read = (text: string) => {
@@ -118,8 +119,6 @@ export function SceneView({ opened, version }: { opened: Opened; version: number
   const name = scene?.name ?? opened.name;
   useEffect(() => offer({ what: `${name}, a 3D scene`, says: SAYS, hear: (t) => heard.current(t), owner: { taskId: opened.taskId, path: opened.path } }), [name, opened.taskId, opened.path]);
 
-  const light = (l: Partial<Light>, key: string) => change((s) => ({ ...s, light: { ...s.light, ...l } }), key);
-  const on = scene && Object.keys(LIGHTS).find((k) => JSON.stringify(LIGHTS[k]) === JSON.stringify(scene.light));
   const long = scene?.moves.find((m) => m.name === move)?.long ?? 0;
   const used = useMemo(() => {
     const n = new Map<string, number>();
@@ -208,25 +207,7 @@ export function SceneView({ opened, version }: { opened: Opened; version: number
                     ))}
                   </ul>
                 ) : pane === "light" ? (
-                  <div className="space-y-3">
-                    <div className="flex flex-wrap gap-1.5">
-                      {Object.keys(LIGHTS).map((k) => (
-                        <Chip key={k} on={on === k} onClick={() => change((s) => ({ ...s, light: LIGHTS[k] }))}>
-                          {k}
-                        </Chip>
-                      ))}
-                    </div>
-                    <div className="grid grid-cols-2 @3xl:grid-cols-1 gap-x-5 gap-y-1.5">
-                      <Dial label="Strength" value={scene.light.strength} min={0} max={6} step={0.05} show={(v) => v.toFixed(1)} onChange={(v) => light({ strength: v }, "strength")} />
-                      <Dial label="All around" value={scene.light.fill} min={0} max={2} step={0.02} show={(v) => v.toFixed(1)} onChange={(v) => light({ fill: v }, "fill")} />
-                      <Dial label="From" value={scene.light.from} min={-180} max={180} step={1} show={(v) => `${Math.round(v)}°`} onChange={(v) => light({ from: v }, "from")} />
-                      <Dial label="Height" value={scene.light.high} min={0} max={90} step={1} show={(v) => `${Math.round(v)}°`} onChange={(v) => light({ high: v }, "high")} />
-                      <div className="flex items-center gap-2.5 h-8">
-                        <Swatch label="Colour of the light" value={scene.light.color} onChange={(v) => light({ color: v }, "light color")} />
-                        <span className="text-[13px]">Colour of the light</span>
-                      </div>
-                    </div>
-                  </div>
+                  <Lighting light={scene.light} change={(l, key) => change((s) => ({ ...s, light: { ...s.light, ...l } }), key)} />
                 ) : part ? (
                   <div className="space-y-2.5">
                     <div className="flex items-center gap-1">
@@ -301,14 +282,6 @@ const markOf = (s: Scene, name: string) => {
   const p = s.parts.find((x) => x.name === name);
   return p?.mirror ? `${name} left` : p?.around ? `${name} 1` : name;
 };
-
-function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <button type="button" aria-pressed={on} onClick={onClick} className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12.5px] ${on ? "border-accent text-accent-ink bg-accent/10" : "border-line text-muted hover:text-text hover:border-muted"}`}>
-      {children}
-    </button>
-  );
-}
 
 /** Size, place and turn, counted from how the part was when you picked it. */
 function PartDials({ part, radius, change }: { part: Scene["parts"][number]; radius: number; change: (p: Partial<Scene["parts"][number]>, key: string) => void }) {

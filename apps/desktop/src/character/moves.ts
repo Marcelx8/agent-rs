@@ -295,7 +295,7 @@ const SWING: Record<Swing, [number, number, number, number, number]> = {
   cloth: [16, 0.6, 0.25, 26, 0.9],
   tail: [12, 0.5, 0.7, 26, 1.3],
 };
-interface Link { bone: number; on: number; rest: V; long: number; tip: V; speed: V; swing: Swing; keep: [a: number, b: number, off: number][]; loose: number }
+interface Link { bone: number; on: number; rest: V; long: number; tip: V; speed: V; swing: Swing; keep: [a: number, b: number, off: number, half: number][]; loose: number }
 
 class Springs {
   private links: Link[] = [];
@@ -312,7 +312,11 @@ class Springs {
       for (let i = 0; i < n; i++) {
         const [a, b] = [new V(...f.joints[c.first + i].at), i < n - 1 ? new V(...f.joints[c.first + i + 1].at) : new V(...c.points[n])];
         const rest = b.clone().sub(a);
-        const keep = lines.map(([u, v], k): [number, number, number] => [u, v, Math.min(reach(b, p(u), p(v)) * 0.98, (k >= 6 ? 0.13 : k % 3 === 2 ? 0.05 : 0.15) * f.unit)]).filter((_, k) => c.swing !== "cloth" || k % 3 !== 2 || k >= 6);
+        const keep = lines.map(([u, v], k): Link["keep"][number] => {
+          // Never further off than it hangs by itself.
+          const off = (at: V) => Math.min(reach(at, p(u), p(v)) * 0.98, (k >= 6 ? 0.13 : k % 3 === 2 ? 0.05 : 0.15) * f.unit);
+          return [u, v, off(b), Math.min(off(b) * 0.94, off(a.clone().lerp(b, 0.55)))];
+        }).filter((_, k) => c.swing !== "cloth" || k % 3 !== 2 || k >= 6);
         this.links.push({ bone: c.first + i, on: i ? c.first + i - 1 : c.on, rest, long: rest.length(), tip: new V(), speed: new V(), swing: c.swing, keep, loose: n > 1 ? i / (n - 1) : 1 });
       }
     }
@@ -343,11 +347,11 @@ class Springs {
         l.speed.addScaledVector(acc, dt);
         const was = l.tip.clone();
         l.tip.addScaledVector(l.speed, dt);
-        for (const [a, b, off] of l.keep) {
+        for (const [a, b, off, mid] of l.keep) {
           // Halfway along counts as well, so a knee can't come through between two joints.
           const half = from.clone().lerp(l.tip, 0.55);
           const had = half.clone();
-          push(half, p.at[a], p.at[b], off * 0.94);
+          push(half, p.at[a], p.at[b], mid);
           l.tip.addScaledVector(half.sub(had), 1.5);
           push(l.tip, p.at[a], p.at[b], off);
         }

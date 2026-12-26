@@ -1,5 +1,6 @@
 // Small controls the Studio's makers share: a slider on one line, a colour, and a list of mistakes.
 import { Check, Redo2, RotateCcw, TriangleAlert, Undo2 } from "lucide-react";
+import type { ReactNode } from "react";
 import { Button } from "../ui";
 import type { Draft } from "./draft";
 import { Tool } from "./parts";
@@ -26,6 +27,15 @@ export function Changes({ draft }: { draft: Draft }) {
         {saved === "saving" ? "Saving…" : saved === "failed" ? "Not saved" : changed ? "Saved in the file" : done ? "As it was" : "Saves as you go"}
       </span>
     </>
+  );
+}
+
+/** A small choice that stays pressed. */
+export function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" aria-pressed={on} onClick={onClick} className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12.5px] ${on ? "border-accent text-accent-ink bg-accent/10" : "border-line text-muted hover:text-text hover:border-muted"}`}>
+      {children}
+    </button>
   );
 }
 

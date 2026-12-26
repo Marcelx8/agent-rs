@@ -1,6 +1,6 @@
 import { useLayoutEffect, useSyncExternalStore } from "react";
 import { parseReply } from "./session";
-import { nameOf, shownAt, type Shown } from "./studio";
+import { fileOf, nameOf, shownAt, type Shown } from "./studio";
 import { createSaver, type SaveStatus } from "./settingsSaver";
 import {
   api,
@@ -412,6 +412,21 @@ async function showNew(taskId: string, lines: string[]) {
   if (state.selected !== taskId || (open && (full || now?.takes || now?.tab === "changes"))) return;
   openShown(taskId, what);
 }
+/** A character or a scene a session is writing, by the call that writes it. Once it's in, the session gets a picture of it. */
+const writing = new Map<string, string>();
+function watchMade(taskId: string, entry: LogEntry) {
+  if (entry.kind !== "assistant" && entry.kind !== "tool_result") return;
+  const blocks = entry.message?.content;
+  if (!Array.isArray(blocks)) return;
+  for (const b of blocks as { type: string; id: string; name: string; input: unknown; tool_use_id: string; is_error?: boolean }[]) {
+    const path = b.type === "tool_use" ? fileOf(b.name, b.input) : null;
+    if (path && /\.(character|scene)\.json$/i.test(path)) writing.set(b.id, path);
+    const wrote = b.type === "tool_result" && writing.get(b.tool_use_id);
+    if (!wrote) continue;
+    writing.delete(b.tool_use_id);
+    if (!b.is_error) void import("./looks").then((m) => m.look(taskId, wrote));
+  }
+}
 /** A diagram, chart, table or mock from a reply, over the whole window. */
 export const openSnippet = (snippet: Snippet) => openStudio({ tab: "files", snippet }, { full: true });
 export function closeStudio() {
@@ -589,6 +604,7 @@ async function start() {
       }
       // A local turn just ended, well or badly: llama-server may have come or
       // gone, so bring the connections icon up to date.
+      watchMade(taskId, entry);
       if (entry.kind === "assistant" && !entry.parent && !entry.error) {
         const said = ((entry.message?.content ?? []) as { type: string; text?: string }[]).filter((b) => b.type === "text").at(-1)?.text;
         const show = said ? parseReply(said).show : [];
