@@ -18,6 +18,8 @@ See [docs/PLAN.md](docs/PLAN.md) for the design and milestones, and [CLAUDE.md](
 - **Models:** pick one per task when you create it, change it later from the task header (it applies from the next start and the conversation carries on), and set a default per agent in Agents.
 - **Three panels:** sessions on the left (each with its own colour), the conversation in the middle, details on the right (to-dos, files changed, tools used, and for the main session the sessions it started). Both sides resize and collapse (Ctrl+B, Ctrl+I).
 - **Close and reopen any time:** the session list, every conversation and the open session come back, and each Claude session resumes its saved conversation. If the app closed mid-reply, **Carry on** finishes it.
+- **The Studio (Ctrl+O):** see and hear what a session made beside the chat: pages, 3D, video, sound, pictures, tables, documents, code changes and dev servers. Click or draw on what should change and it goes in your message.
+- **Methods:** run an idea through a way of working (spec first, three takes, red team and more) with real sessions, your yes and independent checks. Write your own.
 - **Rich replies:** tables, Mermaid diagrams and charts render in the conversation; mocks a session writes open in a preview window or your browser.
 - **Local models:** point agent-rs at a running `llama-server` to use your own models, or turn on "Run everything locally" (off by default).
 - **Guide:** the book icon at the bottom of the sidebar, also in `docs/GUIDE.md`.

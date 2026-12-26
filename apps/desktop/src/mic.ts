@@ -1,6 +1,8 @@
 // Recording from the mic for Whisper: 16 kHz mono 16-bit WAV, made here so
 // nothing but the finished recording leaves the page, and only to the backend.
 
+import { APP } from "./name";
+
 export interface Recording {
   /** Stop and get the WAV. */
   finish(): Promise<Uint8Array>;
@@ -21,7 +23,7 @@ export async function record(onLevel: (level: number) => void, onLimit: () => vo
     });
   } catch (e) {
     const name = (e as DOMException)?.name;
-    if (name === "NotAllowedError") throw new Error("The mic is blocked for agent-rs. Allow it in your system's privacy settings, then try again.");
+    if (name === "NotAllowedError") throw new Error(`The mic is blocked for ${APP}. Allow it in your system's privacy settings, then try again.`);
     if (name === "NotFoundError") throw new Error("No mic was found.");
     throw new Error(`The mic couldn't start: ${String(e)}`);
   }

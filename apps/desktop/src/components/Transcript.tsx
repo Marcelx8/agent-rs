@@ -20,19 +20,25 @@ import {
   Unplug,
   Wifi,
   Zap,
+  Route,
 } from "lucide-react";
 import { api, type Ask, type LogEntry, type Task } from "../api";
 import { AGENT_INFO } from "../agents";
 import { money, took, toolSummary, toolTitle } from "../format";
-import { BOOTED_AT, refreshConnections, requestSignIn, saveSettings, selectTask, showPreview, timed, useApp, useNow, useRenderTimer } from "../state";
-import { canPreview, isRich, parseReply, REACTIONS, scVar } from "../session";
+import { BOOTED_AT, refreshConnections, requestSignIn, changeSettings, jumped, selectTask, openFile, timed, useApp, useNow, useRenderTimer } from "../state";
+import { ShownCards } from "./studio/Shown";
+import { fileOf, isCreation, nameOf } from "../studio";
+import { isRich, parseReply, REACTIONS, scVar } from "../session";
 import { serviceFor, ServiceIcon } from "../services";
 import { AskCard } from "./AskCard";
-import { Md } from "./Rich";
+import { CodeBlock, Md } from "./Rich";
+import { splitCode } from "../compose";
 import { StreamMd } from "./StreamMd";
 import { VoiceButtons } from "./VoiceButtons";
-import { play } from "../voice";
+import { isFollowing, play } from "../voice";
+import { follows, restAt, scrolled, type Hold } from "../scroll";
 import { Button } from "./ui";
+import { PieceGuard } from "./Crash";
 
 type Block = Record<string, any>;
 type Result = { text: string; isError: boolean };
@@ -132,6 +138,12 @@ function analyse(entries: LogEntry[]) {
 }
 
 /** Flatten the log into drawable items, top level only (subagents nest under their call). */
+/** Is there anything to show once the lines meant for the app are out? */
+function hasWords(text: string) {
+  const r = parseReply(text);
+  return !!(r.body || r.learn || r.show.length);
+}
+
 function itemize(entries: LogEntry[]): Item[] {
   const out: Item[] = [];
   // A failed resume says it once, on its own card: drop the start, stderr and exit lines before it.
@@ -153,7 +165,7 @@ function itemize(entries: LogEntry[]): Item[] {
       // An API error comes back as an assistant line; the result row or a card says it once.
       if (e.error) return;
       ((e.message?.content ?? []) as Block[]).forEach((b, j) => {
-        if (b.type === "text" && b.text?.trim() && (parseReply(b.text).body || parseReply(b.text).learn)) {
+        if (b.type === "text" && b.text?.trim() && hasWords(b.text)) {
           out.push({ key: `${i}.${j}`, type: "text", text: b.text, head, i });
           head = false;
         } else if (b.type === "thinking" && b.thinking) out.push({ key: `${i}.${j}`, type: "thinking", text: b.thinking, i });
@@ -245,21 +257,83 @@ export function Transcript({
     [task.id, a, pendingIds, pending],
   );
 
-  const end = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
-  // New items jump into view; text that is still arriving is followed smoothly below.
-  const isStreaming = !!streaming;
+  // The view moves when you send and when the answer is done, not while it's
+  // being written (see scroll.ts). A card that needs you still comes into view.
+  const hold = useRef<Hold>("end");
+  const lastReply = useRef<HTMLDivElement>(null);
+  const easing = useRef(0);
+  const lastSet = useRef(0);
+  const boxOf = (b: HTMLElement) => ({ top: b.scrollTop, full: b.scrollHeight, view: b.clientHeight });
+  const settle = (jump = false) => {
+    const target = (b: HTMLElement) => {
+      const el = lastReply.current;
+      const reply = el ? el.getBoundingClientRect().top - b.getBoundingClientRect().top + b.scrollTop : null;
+      return restAt(hold.current, boxOf(b), reply);
+    };
+    const put = (b: HTMLElement, top: number) => {
+      b.scrollTop = top;
+      lastSet.current = b.scrollTop;
+    };
+    const box = scroller.current;
+    if (!box) return;
+    if (jump || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      cancelAnimationFrame(easing.current);
+      easing.current = 0;
+      put(box, target(box));
+      return;
+    }
+    if (easing.current) return;
+    const step = () => {
+      const b = scroller.current;
+      easing.current = 0;
+      if (!b || hold.current === "free") return;
+      const gap = target(b) - b.scrollTop;
+      if (Math.abs(gap) < 1) return;
+      const was = b.scrollTop;
+      const far = Math.abs(gap) - 600;
+      put(b, was + Math.sign(gap) * (far > 0 ? far : Math.max(1, Math.abs(gap) * 0.3)));
+      // Stuck short of it (a rounded position): that's as close as it gets.
+      if (b.scrollTop !== was) easing.current = requestAnimationFrame(step);
+    };
+    easing.current = requestAnimationFrame(step);
+  };
+
+  // Another session, or its history arriving: start at the bottom.
+  const loaded = entries.length > 0;
+  useLayoutEffect(() => {
+    hold.current = "end";
+    settle(true);
+  }, [task.id, loaded]);
+  // You sent something: show it, wherever you were.
+  const sentAt = useMemo(() => [...entries].reverse().find((e) => e.kind === "prompt" && !e.from)?.ts, [entries]);
   useEffect(() => {
-    if (stick.current && !easing.current) end.current?.scrollIntoView({ block: "end" });
-  }, [entries.length, isStreaming, pending.length]);
-  // Replies that grow after they arrive (diagrams, charts, code) keep the view at the bottom.
+    hold.current = "end";
+    settle();
+  }, [sentAt]);
+  // A card is waiting for your answer.
+  useEffect(() => {
+    if (pending.length && hold.current !== "free") {
+      hold.current = "end";
+      settle();
+    }
+  }, [pending.length]);
+  // The turn is done: show its answer.
+  const wasRunning = useRef(active);
+  useEffect(() => {
+    if (wasRunning.current && !active && hold.current !== "free") {
+      hold.current = "reply";
+      settle();
+    }
+    wasRunning.current = active;
+  }, [active]);
+  // Content that grows after it arrives (diagrams, charts, code) keeps its place.
   const content = useRef<HTMLDivElement>(null);
+  const moves = useRef({ active, waiting: false });
   useEffect(() => {
     const el = content.current;
-    const box = scroller.current;
-    if (!el || !box) return;
+    if (!el) return;
     const ro = new ResizeObserver(() => {
-      if (stick.current && heightBefore.current == null) follow();
+      if (heightBefore.current == null && follows(moves.current.active, moves.current.waiting, hold.current)) settle();
     });
     ro.observe(el);
     return () => {
@@ -268,37 +342,6 @@ export function Transcript({
       easing.current = 0;
     };
   }, [task.id]);
-
-  // While a reply is being written, the view glides after it rather than jumping
-  // a line at a time. Scrolling up yourself stops the follow at once.
-  const easing = useRef(0);
-  const lastSet = useRef(0);
-  const follow = () => {
-    const box = scroller.current;
-    if (!box) return;
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      box.scrollTop = box.scrollHeight;
-      lastSet.current = box.scrollTop;
-      return;
-    }
-    if (easing.current) return;
-    const step = () => {
-      const b = scroller.current;
-      if (!b || !stick.current) {
-        easing.current = 0;
-        return;
-      }
-      const gap = b.scrollHeight - b.clientHeight - b.scrollTop;
-      if (gap < 1) {
-        easing.current = 0;
-        return;
-      }
-      b.scrollTop += gap > 600 ? gap - 600 : Math.max(1, gap * 0.3);
-      lastSet.current = b.scrollTop;
-      easing.current = requestAnimationFrame(step);
-    };
-    easing.current = requestAnimationFrame(step);
-  };
 
   // Loading earlier items keeps what you were reading where it was.
   const scroller = useRef<HTMLDivElement>(null);
@@ -309,9 +352,35 @@ export function Transcript({
   };
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && heightBefore.current != null) el.scrollTop += el.scrollHeight - heightBefore.current;
+    if (el && heightBefore.current != null) {
+      el.scrollTop += el.scrollHeight - heightBefore.current;
+      lastSet.current = el.scrollTop;
+    }
     heightBefore.current = null;
   }, [shown]);
+
+  // Opened at something that was said (from Ctrl+K): draw back to it, show it, light it up.
+  const jump = useApp((s) => (s.jump?.taskId === task.id ? s.jump : null));
+  useLayoutEffect(() => {
+    if (!jump || !loaded) return;
+    const at = items.findIndex((it) => (it.type === "text" || it.type === "entry") && entries[it.i].ts === jump.ts);
+    if (at < 0) return jumped();
+    const need = items.length - at + 8;
+    if (need > shown) return setShown(need);
+    const box = scroller.current;
+    const el = box?.querySelector<HTMLElement>(`[data-ts="${jump.ts}"]`);
+    if (box && el) {
+      cancelAnimationFrame(easing.current);
+      easing.current = 0;
+      hold.current = "free";
+      box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 72;
+      lastSet.current = box.scrollTop;
+      el.classList.remove("found");
+      void el.offsetWidth;
+      el.classList.add("found");
+    }
+    jumped();
+  }, [jump, loaded, items, shown]);
 
   const hidden = Math.max(0, items.length - shown);
   const visible = hidden ? items.slice(hidden) : items;
@@ -328,6 +397,9 @@ export function Transcript({
   const settledAt = (i: number) => !active || i < a.settledBefore || i < a.sessionFrom;
   // Reactions sit under the newest reply; older replies show them on hover.
   const lastTextKey = [...items].reverse().find((it) => it.type === "text")?.key;
+  // The answer to your last message, if it has one.
+  const lastTurn = items.slice(items.map((it) => it.type === "entry" && it.e.kind === "prompt").lastIndexOf(true) + 1);
+  const answerKey = [...lastTurn].reverse().find((it) => it.type === "text")?.key;
   // Read aloud: when a turn ends while you're watching, its last reply is read.
   const autoRead = useApp((s) => !!s.settings?.voice?.autoRead);
   const openedAt = useRef(Date.now());
@@ -338,7 +410,7 @@ export function Transcript({
     wasActive.current = active;
     // A reply is on its way and will be read: load Kokoro now, not after it.
     if (started && autoRead) void api.voiceWarm("kokoro").catch(() => {});
-    if (!ended || !autoRead) return;
+    if (!ended || !autoRead || isFollowing(task.id)) return;
     const last = [...items].reverse().find((it) => it.type === "text");
     if (last?.type !== "text") return;
     const ts = entries[last.i]?.ts;
@@ -352,24 +424,20 @@ export function Transcript({
     active && !streaming && pending.length === 0 && lastItem?.type === "entry" && (lastItem.e.kind === "prompt" || lastItem.e.kind === "update")
       ? lastItem.e.ts
       : null;
+  moves.current = { active, waiting: waitingSince != null };
 
   return (
     <div
       ref={scroller}
       onScroll={(e) => {
         const el = e.currentTarget;
-        const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
-        // At the very bottom stays stuck, even when the page moved the view itself
-        // (a reply being swapped for its final version shortens the page for a moment).
-        // During our own glide, only a move back up is yours.
-        if (gap < 2) stick.current = true;
-        else if (easing.current) stick.current = el.scrollTop >= lastSet.current - 2;
-        else stick.current = gap < 80;
+        hold.current = scrolled(hold.current, boxOf(el), lastSet.current);
+        lastSet.current = el.scrollTop;
         if (el.scrollTop < 300 && hidden > 0 && heightBefore.current == null) showEarlier();
       }}
       className="flex-1 min-h-0 overflow-y-auto"
     >
-      <div ref={content} className="max-w-[880px] mx-auto px-6 py-5 space-y-2.5">
+      <div ref={content} className="max-w-[880px] mx-auto px-6 pt-5 pb-[calc(var(--composer-h,140px)+12px)] space-y-2.5">
         {hidden > 0 && (
           <div className="text-center">
             <Button small tone="quiet" onClick={showEarlier}>
@@ -387,19 +455,26 @@ export function Transcript({
             if (e.kind === "crash" || e.kind === "net_error")
               return <TroubleCard key={it.key} taskId={task.id} e={e} open={it.i === lastProblem && !active} retry={e.retry ?? lastPrompt} />;
             if (e.kind === "system" && e.subtype === "compacting" && compactingDone.has(it.i)) return null;
-            return <EntryRow key={it.key} e={e} ctx={ctx} current={it.i >= a.sessionFrom} quiet={quietResults.has(it.i)} />;
+            return (
+              <PieceGuard key={it.key} what="this message" resetKey={e}>
+                <div data-ts={e.kind === "prompt" ? e.ts : undefined} className="empty:hidden">
+                  <EntryRow e={e} ctx={ctx} current={it.i >= a.sessionFrom} quiet={quietResults.has(it.i)} />
+                </div>
+              </PieceGuard>
+            );
           }
           if (it.type === "text")
             return (
-              <Reply
-                key={it.key}
-                task={task}
-                text={it.text}
-                head={it.head}
-                target={entries[it.i].ts}
-                reacts={a.userReacts.get(entries[it.i].ts)}
-                showBar={!active && it.key === lastTextKey}
-              />
+              <div key={it.key} ref={it.key === answerKey ? lastReply : undefined} data-ts={entries[it.i].ts} className="empty:hidden">
+                <Reply
+                  task={task}
+                  text={it.text}
+                  head={it.head}
+                  target={entries[it.i].ts}
+                  reacts={a.userReacts.get(entries[it.i].ts)}
+                  showBar={!active && it.key === lastTextKey}
+                />
+              </div>
             );
           if (it.type === "thinking") return <Thinking key={it.key} text={it.text} />;
           return <ToolItem key={it.key} b={it.b} ctx={ctx} settled={settledAt(it.i)} />;
@@ -411,7 +486,6 @@ export function Transcript({
           active && !streaming && pending.length === 0 && <Working task={task} />
         )}
         {!active && !streaming && <Restored task={task} entries={entries} hasProblem={lastProblem >= 0} />}
-        <div ref={end} />
       </div>
     </div>
   );
@@ -437,8 +511,8 @@ const Reply = memo(function Reply({
   reacts?: string[];
   showBar?: boolean;
 }) {
-  const { body, learn } = parseReply(text, streaming);
-  if (!body && !learn) return null;
+  const { body, learn, show } = parseReply(text, streaming);
+  if (!body && !learn && !show.length) return null;
   const wide = isRich(body);
   return (
     <div className="row group/reply flex flex-col items-start" style={scVar(task)}>
@@ -459,6 +533,7 @@ const Reply = memo(function Reply({
           )}
         </div>
       )}
+      {!!show.length && !streaming && <ShownCards taskId={task.id} lines={show} />}
       {learn && !streaming && <KeepChip text={learn} />}
       {target != null && !streaming && body && (
         <div className="flex flex-wrap items-center">
@@ -508,7 +583,7 @@ function ReactionBar({ taskId, target, chosen, always }: { taskId: string; targe
           </button>
         );
       })}
-      {error && <span className="ml-2 text-[12px] text-err">{error}</span>}
+      {error && <span className="ml-2 text-[12px] text-err-ink">{error}</span>}
     </div>
   );
 }
@@ -530,7 +605,7 @@ function KeepChip({ text }: { text: string }) {
           <Button
             small
             tone="quiet"
-            onClick={() => void saveSettings({ ...settings, learned: [...(settings.learned ?? []), { text, at: Date.now() }] })}
+            onClick={() => changeSettings({ learned: [...(settings.learned ?? []), { text, at: Date.now() }] })}
           >
             Keep
           </Button>
@@ -550,11 +625,29 @@ function KeepChip({ text }: { text: string }) {
   );
 }
 
-function UserBubble({ text, react }: { text: string; react?: string }) {
+function UserBubble({ text, images, react }: { text: string; images?: string[]; react?: string }) {
+  const pieces = useMemo(() => splitCode(text), [text]);
   return (
     <div className="row flex justify-end">
-      <div className="relative max-w-[80%] rounded-2xl rounded-br-md bg-raised border border-line px-4 py-2.5 whitespace-pre-wrap">
-        {text}
+      <div className="relative max-w-[80%] min-w-0 rounded-2xl rounded-br-md bg-raised border border-line px-4 py-2.5 whitespace-pre-wrap prose-claude">
+        {images && images.length > 0 && (
+          <div className={`flex flex-wrap gap-2 justify-end ${text ? "mb-2" : ""}`}>
+            {images.map((src, i) => (
+              <img key={i} src={src} alt={`Pasted image ${i + 1}`} className="h-24 max-w-[180px] object-cover rounded-md border border-line bg-base" />
+            ))}
+          </div>
+        )}
+        {pieces.map((p, i) =>
+          p.type === "text" ? (
+            p.text
+          ) : p.type === "code" ? (
+            <code key={i}>{p.text}</code>
+          ) : (
+            <div key={i} className="whitespace-normal my-1 text-left [&_pre]:whitespace-pre">
+              <CodeBlock lang={p.lang} code={p.code} />
+            </div>
+          ),
+        )}
         {react && (
           <span
             className="absolute -bottom-2.5 left-3 rounded-full border border-line bg-panel px-1.5 text-[13px] leading-5"
@@ -589,6 +682,21 @@ function BriefBubble({ text }: { text: string }) {
         Brief from the main session
       </p>
       <div className="bubble rounded-2xl rounded-tl-md px-4 py-2.5 max-w-[88%] whitespace-pre-wrap">{text}</div>
+    </div>
+  );
+}
+
+/** What a method told this session: one line, with the whole brief a click away. */
+function StageBrief({ text, stage }: { text: string; stage?: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="row flex flex-col items-start" style={{ ["--sc" as string]: "var(--c-accent)" }}>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex items-center gap-1.5 text-[12.5px] text-accent ml-1 hover:underline underline-offset-2">
+        <Route className="size-3.5" />
+        {stage ? `Stage: ${stage}` : "From the method"}
+        <ChevronRight className={`size-3.5 transition-transform ${open ? "rotate-90" : ""}`} />
+      </button>
+      {open && <div className="bubble rounded-2xl rounded-tl-md px-4 py-2.5 mt-1.5 max-w-[88%] whitespace-pre-wrap text-[13.5px]">{text}</div>}
     </div>
   );
 }
@@ -648,7 +756,7 @@ function Thinking({ text }: { text: string }) {
 const EntryRow = memo(function EntryRow({ e, ctx, current, quiet }: { e: LogEntry; ctx: Ctx; current: boolean; quiet: boolean }) {
   switch (e.kind) {
     case "prompt":
-      return e.from === "main" ? <BriefBubble text={e.text} /> : <UserBubble text={e.text} react={ctx.aiReacts.get(e.ts)} />;
+      return e.from === "method" ? <StageBrief text={e.text} stage={e.stage} /> : e.from === "main" ? <BriefBubble text={e.text} /> : <UserBubble text={e.text} images={e.images} react={ctx.aiReacts.get(e.ts)} />;
     case "reaction":
       return e.sent ? <ReactionSent emoji={e.emoji} /> : null;
     case "update":
@@ -752,7 +860,7 @@ function Divider({ icon, text }: { icon: ReactNode; text: string }) {
 
 function SystemLine({ text, tone, icon }: { text: string; tone?: "err"; icon?: ReactNode }) {
   return (
-    <p className={`row flex items-start gap-1.5 text-[12.5px] pl-1 [&_svg]:size-3.5 [&_svg]:mt-0.5 [&_svg]:shrink-0 ${tone === "err" ? "text-err" : "text-muted"}`}>
+    <p className={`row flex items-start gap-1.5 text-[12.5px] pl-1 [&_svg]:size-3.5 [&_svg]:mt-0.5 [&_svg]:shrink-0 ${tone === "err" ? "text-err-ink" : "text-muted"}`}>
       {icon}
       {text}
     </p>
@@ -808,8 +916,8 @@ const ToolRow = memo(function ToolRow({
   const summary = toolSummary(name, input);
   const service = serviceFor(name, input);
   const background = (name === "Bash" || name === "PowerShell") && input?.run_in_background;
-  const file = (name === "Write" || name === "Edit" || name === "MultiEdit") && typeof input?.file_path === "string" ? (input.file_path as string) : null;
-  const preview = file && canPreview(file) && taskId;
+  const file = fileOf(name, input);
+  const preview = file && isCreation(file) && taskId;
   return (
     <div className={`row rounded-xl border ${flagged ? "border-wait/50" : "border-line"} ${compact ? "" : "bg-panel"}`}>
       <div className="flex items-center gap-2 pl-2 pr-2.5 py-1.5">
@@ -825,16 +933,16 @@ const ToolRow = memo(function ToolRow({
           </span>
         )}
         {flagged && <span className="text-[11.5px] text-wait flex-none">For review</span>}
-        {result?.isError && <span className="text-[11.5px] text-err flex-none">Failed</span>}
+        {result?.isError && <span className="text-[11.5px] text-err-ink flex-none">Failed</span>}
         {!result && !settled && <span className="text-[11.5px] text-muted flex-none animate-pulse">Running</span>}
         {preview && (
           <button
             type="button"
-            onClick={() => showPreview({ title: file.replace(/^.*[\\/]/, ""), taskId, path: file })}
+            onClick={() => openFile({ taskId, path: file, name: nameOf(file) })}
             className="inline-flex items-center gap-1 text-[12px] text-accent hover:underline flex-none [&_svg]:size-3.5"
           >
             <Eye />
-            Preview
+            Open
           </button>
         )}
       </div>
@@ -842,7 +950,7 @@ const ToolRow = memo(function ToolRow({
         <div className="border-t border-line px-3 py-2 space-y-2">
           <pre className="font-mono text-[12px] whitespace-pre-wrap break-all max-h-56 overflow-auto">{JSON.stringify(input, null, 2)}</pre>
           {result && (
-            <pre className={`font-mono text-[12px] whitespace-pre-wrap break-all max-h-72 overflow-auto ${result.isError ? "text-err" : "text-muted"}`}>
+            <pre className={`font-mono text-[12px] whitespace-pre-wrap break-all max-h-72 overflow-auto ${result.isError ? "text-err-ink" : "text-muted"}`}>
               {result.text.slice(0, 20000) || "(no output)"}
             </pre>
           )}
@@ -880,7 +988,7 @@ function SubagentCard({ b, ctx, result, settled }: { b: Block; ctx: Ctx; result?
   return (
     <div className="row rounded-xl border border-line bg-panel">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="w-full flex items-start gap-2.5 px-2.5 py-2 text-left">
-        <span className="relative grid place-items-center size-[26px] shrink-0 rounded-[8px] bg-accent/14 text-accent">
+        <span className="relative grid place-items-center size-[26px] shrink-0 rounded-[8px] bg-accent/14 text-accent-ink">
           <Bot className="size-[15px]" />
           {running && (
             <span className="absolute -right-1 -bottom-1 rounded-full ring-2 ring-panel leading-none">
@@ -893,7 +1001,7 @@ function SubagentCard({ b, ctx, result, settled }: { b: Block; ctx: Ctx; result?
             <span className="font-medium text-[13px] shrink-0">{kind}</span>
             <span className="text-[13px] truncate">{b.input?.description}</span>
           </span>
-          <span className={`block text-[12px] truncate ${result?.isError ? "text-err" : "text-muted"}`}>
+          <span className={`block text-[12px] truncate ${result?.isError ? "text-err-ink" : "text-muted"}`}>
             {state}
             {tools ? `, ${tools} step${tools === 1 ? "" : "s"}` : ""}
             {running && last ? `. Now: ${toolTitle(last.name)} ${toolSummary(last.name, last.input)}` : ""}
@@ -996,7 +1104,7 @@ function AuthErrorCard({ taskId, text, open, retry }: { taskId: string; text: st
   return (
     <div className="row rounded-xl border border-err/40 bg-err-wash px-3.5 py-3">
       <p className="flex items-center gap-2 font-medium">
-        <KeyRound className="size-4 text-err" />
+        <KeyRound className="size-4 text-err-ink" />
         Claude didn't accept your login
       </p>
       <p className="text-[13px] text-muted mt-1">
@@ -1074,7 +1182,7 @@ function SendAgain({ taskId, text, primary, label = "Send again" }: { taskId: st
         <RotateCcw />
         {label}
       </Button>
-      {err && <span className="text-err text-[12.5px] self-center">{err}</span>}
+      {err && <span className="text-err-ink text-[12.5px] self-center">{err}</span>}
     </>
   );
 }
@@ -1192,8 +1300,8 @@ function ResultRow({ r: raw, quiet }: { r: any; quiet?: boolean }) {
   ].filter(Boolean);
   return (
     <>
-      {r.is_error && r.result && !quiet && <p className="row text-err text-[13px] whitespace-pre-wrap">{r.result}</p>}
-      <div className={`row flex items-center gap-3 text-[12px] py-0.5 ${r.is_error ? "text-err" : "text-muted"}`}>
+      {r.is_error && r.result && !quiet && <p className="row text-err-ink text-[13px] whitespace-pre-wrap">{r.result}</p>}
+      <div className={`row flex items-center gap-3 text-[12px] py-0.5 ${r.is_error ? "text-err-ink" : "text-muted"}`}>
         <span className="h-px flex-1 bg-line" />
         <ListChecks className="size-3.5 opacity-70" />
         <span>{parts.join(", ")}</span>

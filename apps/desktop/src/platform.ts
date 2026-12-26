@@ -16,3 +16,8 @@ export const shortcut = (key: string) => (isMac ? `⌘${key}` : `Ctrl+${key}`);
  * so Ctrl keeps its usual text-editing meaning (Ctrl+B, Ctrl+N and so on).
  */
 export const hasMod = (e: { ctrlKey: boolean; metaKey: boolean }) => (isMac ? e.metaKey : e.ctrlKey || e.metaKey);
+
+/** True in the Windows app, where window capture, OCR and voice commands work. */
+export const isWindows = /Win/.test(
+  (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || navigator.userAgent,
+);

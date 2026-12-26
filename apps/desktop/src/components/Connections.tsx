@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Cpu, Globe, Network, RefreshCw, Wifi, WifiOff } from "lucide-react";
-import { CLI_AGENTS, api } from "../api";
+import { CLI_AGENTS } from "../api";
 import { AGENT_INFO, statusLine } from "../agents";
-import { refreshAgents, refreshConnections, setSettings, useApp } from "../state";
+import { refreshAgents, refreshConnections, changeSettings, useApp } from "../state";
 import { ago } from "../format";
 import { AgentMark } from "./AgentMark";
 import { Button, IconButton } from "./ui";
+import { APP } from "../name";
 
 type Health = "good" | "partial" | "down" | "unknown";
 
@@ -90,12 +91,7 @@ function ConnectionsPanel({ health, onAgents, onSettings }: { health: Health; on
   const checkingAgents = useApp((s) => s.checkingAgents);
   const claudeOut = agents.claude && agents.claude.state !== "signed_in";
 
-  const useLocalOnly = async () => {
-    if (!settings) return;
-    const next = { ...settings, localOnly: true };
-    await api.saveSettings(next);
-    setSettings(next);
-  };
+  const useLocalOnly = () => changeSettings({ localOnly: true });
 
   return (
     <div
@@ -130,7 +126,7 @@ function ConnectionsPanel({ health, onAgents, onSettings }: { health: Health; on
                 <span className="flex-1 truncate" title={h.host}>
                   {h.name}
                 </span>
-                <span className={`text-[12px] ${h.ok ? "text-muted" : "text-err"}`} title={h.error ?? undefined}>
+                <span className={`text-[12px] ${h.ok ? "text-muted" : "text-err-ink"}`} title={h.error ?? undefined}>
                   {h.ok ? `${h.ms} ms` : h.error ?? "No answer"}
                 </span>
               </li>
@@ -145,7 +141,7 @@ function ConnectionsPanel({ health, onAgents, onSettings }: { health: Health; on
           {CLI_AGENTS.map((a) => {
             const s = agents[a];
             const tone =
-              s?.state === "signed_in" ? "text-run" : s?.state === "missing" || s?.state === "rejected" ? "text-err" : "text-muted";
+              s?.state === "signed_in" ? "text-run" : s?.state === "missing" || s?.state === "rejected" ? "text-err-ink" : "text-muted";
             return (
               <li key={a} className="flex items-center gap-2">
                 <AgentMark agent={a} size={20} off={s?.state !== "signed_in"} />
@@ -194,8 +190,8 @@ function ConnectionsPanel({ health, onAgents, onSettings }: { health: Health; on
       </Section>
 
       <Section icon={<Network />} title="Main session's tools" last>
-        <p className={c?.toolsServer ? "text-muted" : "text-err"}>
-          {c ? (c.toolsServer ? `Listening on ${c.toolsServer}, for this computer only` : "Didn't start. Restart agent-rs.") : "Checking"}
+        <p className={c?.toolsServer ? "text-muted" : "text-err-ink"}>
+          {c ? (c.toolsServer ? `Listening on ${c.toolsServer}, for this computer only` : `Didn't start. Restart ${APP}.`) : "Checking"}
         </p>
       </Section>
     </div>

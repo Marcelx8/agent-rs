@@ -18,3 +18,11 @@ clap = { version = "4", features = ["derive"] }
 thiserror = "2"
 tokio = { version = "1" }
 
+# sherpa-rs-sys links the debug C runtime (msvcrtd) on Windows when its build
+# script is built with debug assertions. Everything else, Rust and whisper.cpp
+# included, uses the release one, and with both in one program a file opened by
+# one is read by the other: loading Whisper turbo stopped a debug build with
+# "Debug Assertion Failed: _osfile(fh) & FOPEN".
+[profile.dev.package.sherpa-rs-sys]
+debug-assertions = false
+

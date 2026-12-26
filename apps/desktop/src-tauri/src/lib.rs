@@ -1,17 +1,55 @@
 //! agent-rs desktop: several coding-agent tasks side by side (Claude Code,
 //! Codex, Gemini CLI), each in its own folder, with Claude's permission asks
 //! answered in one place.
+// The list of tools for the main session is one long json!, which nests deep.
+#![recursion_limit = "256"]
+// `as_chunks` says the same but needs a newer Rust than the build asks for.
+#![allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
 
+/// What the app is called where people see it (src/name.ts).
+pub(crate) const APP: &str = env!("APP_NAME");
+
+mod apps;
+mod capture;
+mod changes;
 mod chat;
+mod checklist;
 mod claude;
+mod collections;
+mod card_use;
+mod comfy;
+mod comfy_home;
+mod companion;
 mod conn;
+mod copies;
+mod correct;
+mod design;
+mod fit;
+mod flow;
+mod gpu_whisper;
+mod graph;
+mod habits;
+mod hands;
+mod heat;
+mod instant;
+mod listen;
 mod local;
+mod make;
 mod mcp;
+mod methods;
+mod offline;
+mod planner;
 mod preview;
 mod pty;
+mod router;
+mod sites;
+mod skills;
+mod studio;
 mod style;
+mod teach;
 mod voice;
 mod voice_engine;
+mod wake_spot;
 
 use agent_cc::{Agent, AgentStatus, Backend, Mode, ModelOption, ProgramPaths};
 use agent_core::{Gate, Level};
@@ -47,6 +85,8 @@ pub struct Core {
     /// Held while a Claude process is started, so two callers (opening a
     /// session and sending to it at once) can't start two for one session.
     pub spawning: Mutex<()>,
+    /// Methods being played, by run id.
+    pub runs: Mutex<methods::Runs>,
 }
 
 /// Runtime state of a task, sent to the UI as `task-live`.
@@ -213,20 +253,34 @@ fn archive_task(
     task_id: String,
     archived: bool,
 ) -> Result<(), String> {
+    archive(&app, &core, &task_id, archived)?;
     if archived {
-        stop_everything_for(&core, &task_id);
-        core.set_live(&app, &task_id, |l| {
+        methods::turn_ended(&app, &core, &task_id, Err("The session was archived."));
+    }
+    Ok(())
+}
+
+pub(crate) fn archive(
+    app: &AppHandle,
+    core: &Arc<Core>,
+    task_id: &str,
+    archived: bool,
+) -> Result<(), String> {
+    if archived {
+        stop_everything_for(core, task_id);
+        core.set_live(app, task_id, |l| {
             l.state = "stopped".into();
             l.pending.clear();
         });
     }
-    core.update_task(&app, &task_id, false, |t| t.archived = archived);
+    core.update_task(app, task_id, false, |t| t.archived = archived);
     Ok(())
 }
 
 #[tauri::command]
 fn delete_task(app: AppHandle, core: CoreState<'_>, task_id: String) -> Result<(), String> {
     stop_everything_for(&core, &task_id);
+    methods::turn_ended(&app, &core, &task_id, Err("The session was deleted."));
     core.store
         .lock()
         .unwrap()
@@ -237,7 +291,7 @@ fn delete_task(app: AppHandle, core: CoreState<'_>, task_id: String) -> Result<(
     Ok(())
 }
 
-fn stop_everything_for(core: &Core, task_id: &str) {
+pub(crate) fn stop_everything_for(core: &Core, task_id: &str) {
     local::interrupt(core, task_id);
     if let Some(run) = core.chats.lock().unwrap().remove(task_id) {
         let s = run.session.clone();
@@ -253,7 +307,33 @@ fn task_history(core: CoreState<'_>, task_id: String) -> Result<Vec<Value>, Stri
     core.store
         .lock()
         .unwrap()
-        .read_events(&task_id, 3000)
+        .read_events(&task_id, agent_store::SHOWN_EVENTS)
+        .map_err(|e| e.to_string())
+}
+
+/// What was said in your sessions, newest used first, that holds these words.
+/// Archived ones count too: that's often where the old decision is. It reads
+/// files for up to a second and a half, so not on the main thread.
+pub(crate) fn find_said(
+    core: &Core,
+    query: &str,
+    each: usize,
+    most: usize,
+) -> Vec<agent_store::Said> {
+    let (dir, tasks) = {
+        let s = core.store.lock().unwrap();
+        (s.dir().to_path_buf(), s.tasks())
+    };
+    let ids: Vec<String> = tasks.into_iter().map(|t| t.id).collect();
+    let time = std::time::Duration::from_millis(1500);
+    agent_store::search_said(&dir, &ids, query, each, most, time)
+}
+
+#[tauri::command]
+async fn search_said(core: CoreState<'_>, query: String) -> Result<Vec<agent_store::Said>, String> {
+    let core = core.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || find_said(&core, &query, 3, 12))
+        .await
         .map_err(|e| e.to_string())
 }
 
@@ -396,7 +476,7 @@ fn open_preview(
         return Err("Nothing to open.".into());
     };
     app.opener()
-        .open_path(file.to_string_lossy(), None::<&str>)
+        .open_path(plain_path(&file), None::<&str>)
         .map_err(|e| format!("Couldn't open the browser: {e}"))
 }
 
@@ -404,6 +484,15 @@ fn is_previewable(p: &std::path::Path) -> bool {
     p.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "html" | "htm" | "svg"))
+}
+
+/// A real path without Windows' `\\\\?\\` in front, which other programs trip over.
+pub(crate) fn plain_path(p: &std::path::Path) -> String {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
 }
 
 fn fxhash(s: &str) -> u64 {
@@ -423,6 +512,8 @@ fn save_settings(app: AppHandle, core: CoreState<'_>, settings: Settings) -> Res
     agent_cc::env::set_login_only(settings.use_login_only);
     let before = style::prompt(&core.settings());
     let after = style::prompt(&settings);
+    let key = |s: &Settings| (s.voice.commands, s.voice.hotkey.clone());
+    let new_key = key(&settings) != key(&core.settings());
     core.store
         .lock()
         .unwrap()
@@ -432,6 +523,10 @@ fn save_settings(app: AppHandle, core: CoreState<'_>, settings: Settings) -> Res
         // Sessions read the style when they start: restart the idle ones so
         // the next message uses it, on the same conversation.
         chat::restart_idle(&app, &core);
+    }
+    if new_key {
+        // The page asks again with set_voice_hotkey to show any problem.
+        let _ = listen::register_hotkey(&app);
     }
     Ok(())
 }
@@ -616,6 +711,9 @@ fn nav_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                 // frames too. Each preview page is handed out once, to its
                 // frame, so the window itself can't be sent to one.
                 || (!cfg!(windows) && url.scheme() == preview::SCHEME)
+                // The same for a dev server in the Studio's Site tab. The app
+                // answers no commands from any page but its own.
+                || (!cfg!(windows) && is_local_site(url))
                 || (cfg!(debug_assertions)
                     && url.host_str() == Some("localhost")
                     && url.port() == Some(1430));
@@ -625,6 +723,13 @@ fn nav_guard<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             own
         })
         .build()
+}
+
+/// A web server on this computer, other than the app's own.
+fn is_local_site(url: &tauri::Url) -> bool {
+    url.scheme() == "http"
+        && matches!(url.host_str(), Some("localhost") | Some("127.0.0.1"))
+        && url.port().is_some()
 }
 
 /// When this process started, for the start-up timings below.
@@ -725,11 +830,24 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(nav_guard())
+        .plugin(listen::plugin())
         .manage(preview::Previews::default())
-        .register_uri_scheme_protocol(preview::SCHEME, |ctx, req| {
-            ctx.app_handle().state::<preview::Previews>().serve(&req)
+        .manage(listen::Listener::default())
+        .manage(companion::Hits::default())
+        .manage(studio::Picked::default())
+        .manage(comfy::Comfy::default())
+        .manage(design::Showing::default())
+        // Off the window's own thread: a big model or video would freeze it.
+        .register_asynchronous_uri_scheme_protocol(preview::SCHEME, |ctx, req, answer| {
+            let app = ctx.app_handle().clone();
+            std::thread::spawn(move || {
+                answer.respond(app.state::<preview::Previews>().serve(&req));
+            });
         })
         .setup(|app| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.set_title(APP);
+            }
             #[cfg(not(windows))]
             {
                 // HTTPS, used only to download the voice models, runs on ring.
@@ -749,6 +867,7 @@ pub fn run() {
                     None
                 }
             };
+            let runs = methods::load_runs(store.dir());
             app.manage(Arc::new(Core {
                 store: Mutex::new(store),
                 chats: Mutex::new(HashMap::new()),
@@ -758,17 +877,61 @@ pub fn run() {
                 mcp: Mutex::new(mcp),
                 locals: Mutex::new(HashMap::new()),
                 spawning: Mutex::new(()),
+                runs: Mutex::new(runs),
             }));
             if settings.check_login_on_start && !settings.local_only {
                 // Use the saved /login once, so a stale token shows up as
                 // "Sign in again" before the first task fails on it.
                 claude::recheck(app.handle());
             }
+            if let Err(e) = listen::register_hotkey(app.handle()) {
+                eprintln!("{e}");
+            }
             eprintln!("agent-rs desktop, build {BUILD}");
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             perf_mark,
+            studio::studio_open,
+            studio::studio_done,
+            studio::studio_stat,
+            studio::studio_list,
+            studio::studio_pick,
+            studio::studio_outside,
+            make::studio_save,
+            make::studio_export,
+            offline::studio_offline,
+            comfy::comfy_status,
+            comfy::comfy_look,
+            comfy::comfy_fit,
+            comfy::comfy_run,
+            comfy::comfy_stop,
+            comfy::comfy_runs,
+            comfy::comfy_lora,
+            comfy::comfy_new,
+            comfy::comfy_bring,
+            comfy::comfy_open,
+            comfy::comfy_start,
+            comfy::comfy_quit,
+            comfy::comfy_folder,
+            collections::collections,
+            collections::collection_put,
+            collections::collection_take,
+            collections::collection_name,
+            changes::changes_list,
+            changes::changes_diff,
+            sites::sites,
+            design::design_read,
+            design::design_page,
+            design::design_font,
+            design::design_keep,
+            design::design_kept,
+            design::design_open,
+            design::design_forget,
+            design::design_follow,
+            design::design_following,
+            design::design_export,
+            design::design_report,
             app_info,
             list_tasks,
             live_states,
@@ -780,6 +943,7 @@ pub fn run() {
             archive_task,
             delete_task,
             task_history,
+            search_said,
             get_settings,
             save_settings,
             set_task_model,
@@ -806,6 +970,29 @@ pub fn run() {
             claude::claude_login_info,
             claude::task_commands,
             mcp::open_main_session,
+            methods::methods_list,
+            methods::method_save,
+            methods::method_delete,
+            methods::method_export,
+            habits::habit_now,
+            habits::habit_settle,
+            habits::habits_forget,
+            skills::skills_list,
+            skills::skill_save,
+            skills::skill_remove,
+            methods::runs_list,
+            methods::run_start,
+            methods::run_approve,
+            methods::run_change,
+            methods::run_skip,
+            methods::run_limit,
+            methods::run_retry,
+            methods::run_stop,
+            methods::run_delete,
+            methods::own::run_bring,
+            methods::own::run_sort_out,
+            methods::own::run_copies_size,
+            methods::own::run_clear_copies,
             local::local_info,
             voice::voice_status,
             voice::tts_speak,
@@ -815,6 +1002,40 @@ pub fn run() {
             voice::voice_cancel_download,
             voice::voice_remove,
             voice::voice_warm,
+            capture::list_windows,
+            hands::screen_look,
+            hands::screen_act,
+            hands::screen_answer,
+            hands::screen_routines,
+            hands::screen_forget_routine,
+            hands::screen_replay,
+            planner::screen_plan,
+            planner::screen_plan_warm,
+            hands::screen_resume,
+            correct::screen_correct,
+            correct::screen_hold,
+            instant::screen_instant,
+            capture::capture_window,
+            capture::studio_shot,
+            capture::read_image_text,
+            listen::listen_start,
+            listen::listen_feed,
+            listen::listen_finish,
+            listen::listen_cancel,
+            listen::listen_join,
+            apps::open_app,
+            mcp::open_quick_session,
+            listen::set_voice_hotkey,
+            companion::companion_show,
+            companion::companion_hide,
+            companion::companion_drag,
+            companion::companion_hits,
+            companion::companion_report,
+            router::route_command,
+            router::remember_heard_app,
+            router::forget_heard_apps,
+            router::heard_apps,
+            router::forget_heard_app,
             conn::connections,
             pty::pty_open,
             pty::pty_write,

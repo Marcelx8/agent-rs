@@ -79,6 +79,31 @@ pub struct Task {
     /// The task that started this one (the main session), if any.
     #[serde(default)]
     pub parent: Option<String>,
+    /// The method run this session works for, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    /// Starts without the tools that change files.
+    #[serde(default)]
+    pub reads_only: bool,
+    /// Groups of tools it starts without: "commands", "web", "helpers".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub off: Vec<String>,
+    /// Commands it runs without asking, by how they start. Never one that
+    /// can't be undone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow: Vec<String>,
+    /// Skills it may use without asking.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
+    /// How hard the model thinks (`--effort`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// What its process may use before Claude Code stops it, in dollars.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_usd: Option<f64>,
+    /// The running total the CLI gave last, to work out what a turn added.
+    #[serde(default)]
+    pub cost_seen: f64,
     /// Index into the app's session colours.
     #[serde(default)]
     pub color: Option<u8>,
@@ -166,6 +191,10 @@ pub struct Settings {
     pub default_level: Level,
     #[serde(default = "default_theme")]
     pub theme: String,
+    /// The colour theme, a name from the app's `themes.ts`. A name the app
+    /// doesn't know looks like the default.
+    #[serde(default = "default_palette")]
+    pub palette: String,
     /// Claude Code uses only the saved /login: CLAUDE_CODE_OAUTH_TOKEN and
     /// ANTHROPIC_API_KEY are not passed on to the sessions.
     #[serde(default = "yes")]
@@ -176,6 +205,12 @@ pub struct Settings {
     /// llama.cpp's `llama-server` address.
     #[serde(default = "default_local_url")]
     pub local_url: String,
+    /// Where ComfyUI answers on this computer.
+    #[serde(default = "default_comfy_url")]
+    pub comfy_url: String,
+    /// The folder ComfyUI is in. Empty: only talk to it.
+    #[serde(default)]
+    pub comfy_folder: String,
     /// Run every session on llama.cpp, without Claude, Codex or Gemini.
     #[serde(default)]
     pub local_only: bool,
@@ -192,12 +227,91 @@ pub struct Settings {
     /// The AI says so when an idea looks like a mistake, before doing it.
     #[serde(default = "yes")]
     pub pushback: bool,
+    /// Open what a session just made (its `show:` lines) beside the chat.
+    #[serde(default = "yes")]
+    pub studio_auto: bool,
+    /// Tell Claude sessions about the Studio's beat and 3D scene files, so
+    /// "make me a beat" gives one that can be played and edited.
+    #[serde(default = "yes")]
+    pub studio_skills: bool,
+    /// Point out a request that needs a loop, work that could be a skill and
+    /// a cheaper way to make something. Noticed on this computer.
+    #[serde(default = "yes")]
+    pub notices: bool,
     /// Preferences the user chose to keep, shown and editable in Settings.
     #[serde(default)]
     pub learned: Vec<Learned>,
     /// Reading replies aloud (Kokoro) and typing what you say (Whisper).
     #[serde(default)]
     pub voice: VoiceSettings,
+    /// Pasted and captured pictures: how they're shrunk and what goes with them.
+    #[serde(default)]
+    pub images: ImageSettings,
+    /// Let the main session read the screen (read only): the window's
+    /// buttons, fields and text through Windows' accessibility tree. Off by
+    /// default; the "what's on screen" voice command and the debug panel
+    /// work either way, because you start those yourself.
+    #[serde(default)]
+    pub screen_reading: bool,
+    /// Lets the main session press, toggle and scroll in windows too
+    /// (act_on_screen). Off by default, and it needs screen_reading. Every
+    /// click still asks the user first.
+    #[serde(default)]
+    pub screen_actions: bool,
+    /// Remember screen steps the main session finished for a request, so the
+    /// same words said again by voice run them here, without a model call.
+    /// Each run still asks the user first.
+    #[serde(default = "yes")]
+    pub screen_routines: bool,
+    /// Send spoken screen tasks ("turn on Bluetooth", "reply thanks to Mom
+    /// on WhatsApp") to the hands planner, a warm Haiku session that writes
+    /// one step per line. Needs screen_reading and screen_actions. Each task
+    /// asks once first; typing and risky steps ask again.
+    #[serde(default = "yes")]
+    pub screen_planner: bool,
+    /// Which screen actions show the user a card first.
+    #[serde(default)]
+    pub screen_ask: ScreenAsk,
+}
+
+/// When a screen action asks the user before it happens.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScreenAsk {
+    /// Before every click and all typing.
+    #[default]
+    Every,
+    /// Only before what sends, deletes, pays, overwrites or can't be checked.
+    Risky,
+}
+
+/// How pictures are prepared before they go to a session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ImageSettings {
+    /// The longest side a picture is sent at, in pixels. Bigger ones are
+    /// scaled down (the original can still be sent, per picture).
+    pub max_side: u32,
+    /// Read the text in a picture on this computer (Windows' own OCR, and the
+    /// window's own text for a captured window) and send it along.
+    pub read_text: bool,
+    /// Send only the text, not the picture, when the picture is mostly text
+    /// and the text was read cleanly.
+    pub text_when_enough: bool,
+    /// Draw numbered marks on a captured window's buttons and fields, with a
+    /// key, so a reply can say "press 4".
+    pub marks: bool,
+}
+
+impl Default for ImageSettings {
+    fn default() -> Self {
+        ImageSettings {
+            max_side: 1280,
+            read_text: true,
+            text_when_enough: false,
+            marks: false,
+        }
+    }
 }
 
 /// One voice in the blend, with its share.
@@ -232,7 +346,40 @@ pub struct VoiceSettings {
     pub whisper_url: String,
     /// A language code such as "en", or "auto".
     pub whisper_language: String,
+    /// The English speech model: "base" (the first download, fastest),
+    /// "best" (the most accurate one downloaded), "small" (more accurate,
+    /// about three times slower) or "distil-small" (nearly as accurate,
+    /// quicker), or "turbo" (large-v3-turbo on an NVIDIA graphics card).
+    pub whisper_size: String,
+    /// Voice commands: hold the hotkey anywhere, speak, let go.
+    pub commands: bool,
+    /// The push-to-talk key, as Tauri writes shortcuts ("Ctrl+Alt+V").
+    pub hotkey: String,
+    /// Clean background noise out of the mic before anything listens to it.
+    pub denoise: bool,
+    /// How sure the speech detector must be that it's a voice, 0.3 to 0.9.
+    pub vad_threshold: f32,
+    /// Speech shorter than this is ignored as a noise, in ms.
+    pub min_speech_ms: u32,
+    /// Read the reply to a spoken request aloud as it arrives.
+    pub speak_replies: bool,
+    /// The model quick questions go to ("haiku").
+    pub quick_model: String,
+    /// Companion mode: "wake" answers only after the wake words, "open"
+    /// treats everything said as meant for it.
+    pub companion_listen: String,
+    /// What wakes the companion ("Hey Claude").
+    pub wake_word: String,
+    /// What Whisper typed when the user taught it the wake words in their
+    /// own voice ("take load"), lower case. They wake it too.
+    pub wake_heard: Vec<String>,
+    /// The wake words `wake_heard` was taught for; other wake words don't use them.
+    pub wake_heard_for: String,
 }
+
+/// The push-to-talk key out of the box. Ctrl+Alt+Space was the first
+/// default, but the Claude desktop app holds it on Windows.
+pub const DEFAULT_HOTKEY: &str = "Ctrl+Alt+V";
 
 impl Default for VoiceSettings {
     fn default() -> Self {
@@ -248,6 +395,18 @@ impl Default for VoiceSettings {
             auto_read: false,
             whisper_url: "http://127.0.0.1:8081".into(),
             whisper_language: "en".into(),
+            whisper_size: "base".into(),
+            commands: true,
+            hotkey: DEFAULT_HOTKEY.into(),
+            denoise: true,
+            vad_threshold: 0.6,
+            min_speech_ms: 300,
+            speak_replies: true,
+            quick_model: "haiku".into(),
+            companion_listen: "wake".into(),
+            wake_word: "Hey Claude".into(),
+            wake_heard: Vec::new(),
+            wake_heard_for: String::new(),
         }
     }
 }
@@ -263,6 +422,10 @@ pub struct Learned {
 
 fn default_reply_style() -> String {
     "balanced".into()
+}
+
+pub fn default_comfy_url() -> String {
+    "http://127.0.0.1:8188".into()
 }
 
 pub fn default_local_url() -> String {
@@ -284,6 +447,10 @@ fn default_theme() -> String {
     "system".into()
 }
 
+fn default_palette() -> String {
+    "switchboard".into()
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
@@ -294,16 +461,28 @@ impl Default for Settings {
             default_model: None,
             default_level: Level::Ask,
             theme: default_theme(),
+            palette: default_palette(),
             use_login_only: true,
             check_login_on_start: true,
             local_url: default_local_url(),
+            comfy_url: default_comfy_url(),
+            comfy_folder: String::new(),
             local_only: false,
             send_with_enter: true,
             reply_style: default_reply_style(),
             react_instead_of_repeating: true,
             pushback: true,
+            studio_auto: true,
+            studio_skills: true,
+            notices: true,
             learned: Vec::new(),
             voice: VoiceSettings::default(),
+            images: ImageSettings::default(),
+            screen_reading: false,
+            screen_actions: false,
+            screen_routines: true,
+            screen_planner: true,
+            screen_ask: ScreenAsk::default(),
         }
     }
 }
@@ -319,6 +498,11 @@ impl Settings {
         }
         self.paths = ClaudePaths::default();
         self.default_model = None;
+        // The first default key clashed with the Claude app; a key picked
+        // on purpose stays.
+        if self.voice.hotkey == "Ctrl+Alt+Space" {
+            self.voice.hotkey = DEFAULT_HOTKEY.into();
+        }
         self
     }
 
@@ -339,10 +523,53 @@ fn least_used(tasks: &[Task]) -> u8 {
     (0..COLORS).min_by_key(|c| n[*c as usize]).unwrap_or(0)
 }
 
+/// Screen steps remembered for a request, run again when the same words
+/// are said by voice. Controls are found by role and name, never by number.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Routine {
+    /// The request, as the router compares it (lower case, no punctuation).
+    pub said: String,
+    /// The app whose window the steps run in, e.g. "Settings".
+    pub app: String,
+    pub steps: Vec<RoutineStep>,
+    /// When it was remembered, in milliseconds since 1970.
+    pub made: u64,
+    /// How often it ran to the end since.
+    #[serde(default)]
+    pub runs: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineStep {
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direction: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keys: Option<String>,
+    /// For a toggle: "on" or "off", what it was turned to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+}
+
+/// Routines kept at most; the oldest goes first.
+pub const MAX_ROUTINES: usize = 50;
+
 pub struct Store {
     dir: PathBuf,
     tasks: Vec<Task>,
     settings: Settings,
+    /// Names Whisper heard for apps, and the app each turned out to be
+    /// ("water" -> "WhatsApp"), learnt when the user says yes to "Open
+    /// WhatsApp?".
+    heard: std::collections::BTreeMap<String, String>,
+    /// Remembered screen steps, oldest first.
+    routines: Vec<Routine>,
     /// Files that couldn't be read on open and were set aside, so the app can
     /// say so instead of refusing to start.
     recovered: Vec<String>,
@@ -412,10 +639,14 @@ impl Store {
         let settings: Settings =
             read_json_or_set_aside::<Settings>(&dir.join("settings.json"), &mut recovered)?
                 .migrate();
+        let heard = read_json_or_set_aside(&dir.join("heard-names.json"), &mut recovered)?;
+        let routines = read_json_or_set_aside(&dir.join("screen-routines.json"), &mut recovered)?;
         Ok(Store {
             dir,
             tasks,
             settings,
+            heard,
+            routines,
             recovered,
         })
     }
@@ -447,6 +678,94 @@ impl Store {
             &serde_json::to_vec_pretty(&s)?,
         )?;
         self.settings = s.migrate();
+        Ok(())
+    }
+
+    /// Names Whisper heard for apps, and the app each one was.
+    pub fn heard_names(&self) -> &std::collections::BTreeMap<String, String> {
+        &self.heard
+    }
+
+    /// Remember that `heard` meant the app called `app`. Kept to the last
+    /// hundred or so, since a bad one only costs a question.
+    pub fn remember_heard(&mut self, heard: &str, app: &str) -> Result<()> {
+        let heard = heard.trim().to_lowercase();
+        if heard.is_empty() || heard.len() > 60 || app.trim().is_empty() {
+            return Ok(());
+        }
+        if self.heard.len() >= 100 && !self.heard.contains_key(&heard) {
+            if let Some(k) = self.heard.keys().next().cloned() {
+                self.heard.remove(&k);
+            }
+        }
+        self.heard.insert(heard, app.trim().to_string());
+        write_atomic(
+            &self.dir.join("heard-names.json"),
+            &serde_json::to_vec_pretty(&self.heard)?,
+        )?;
+        Ok(())
+    }
+
+    /// Forget one learnt name.
+    pub fn forget_heard_one(&mut self, heard: &str) -> Result<()> {
+        if self.heard.remove(&heard.trim().to_lowercase()).is_some() {
+            write_atomic(
+                &self.dir.join("heard-names.json"),
+                &serde_json::to_vec_pretty(&self.heard)?,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Forget every learnt name.
+    pub fn forget_heard(&mut self) -> Result<()> {
+        self.heard.clear();
+        write_atomic(&self.dir.join("heard-names.json"), b"{}")?;
+        Ok(())
+    }
+
+    /// Remembered screen steps, oldest first.
+    pub fn routines(&self) -> &[Routine] {
+        &self.routines
+    }
+
+    fn save_routines(&self) -> Result<()> {
+        write_atomic(
+            &self.dir.join("screen-routines.json"),
+            &serde_json::to_vec_pretty(&self.routines)?,
+        )?;
+        Ok(())
+    }
+
+    /// Keep a routine, in place of one for the same words.
+    pub fn remember_routine(&mut self, r: Routine) -> Result<()> {
+        if r.said.trim().is_empty() || r.steps.is_empty() {
+            return Ok(());
+        }
+        self.routines.retain(|o| o.said != r.said);
+        while self.routines.len() >= MAX_ROUTINES {
+            self.routines.remove(0);
+        }
+        self.routines.push(r);
+        self.save_routines()
+    }
+
+    /// Count a run that went to the end.
+    pub fn routine_ran(&mut self, said: &str) -> Result<()> {
+        if let Some(r) = self.routines.iter_mut().find(|r| r.said == said) {
+            r.runs = r.runs.saturating_add(1);
+            self.save_routines()?;
+        }
+        Ok(())
+    }
+
+    /// Forget one routine.
+    pub fn forget_routine(&mut self, said: &str) -> Result<()> {
+        let before = self.routines.len();
+        self.routines.retain(|r| r.said != said);
+        if self.routines.len() != before {
+            self.save_routines()?;
+        }
         Ok(())
     }
 
@@ -517,6 +836,14 @@ impl Store {
             last_result: None,
             role: None,
             parent: new.parent,
+            run: None,
+            reads_only: false,
+            off: Vec::new(),
+            allow: Vec::new(),
+            skills: Vec::new(),
+            effort: None,
+            budget_usd: None,
+            cost_seen: 0.0,
             color: Some(least_used(&self.tasks)),
             draft: String::new(),
             created_at: now,
@@ -552,12 +879,7 @@ impl Store {
     }
 
     fn log_path(&self, id: &str) -> PathBuf {
-        // Task ids are generated by us; still, never let one leave the logs folder.
-        let safe: String = id
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-            .collect();
-        self.dir.join("logs").join(format!("{safe}.jsonl"))
+        log_path(&self.dir, id)
     }
 
     pub fn append_event(&self, id: &str, event: &Value) -> Result<()> {
@@ -594,6 +916,147 @@ impl Store {
         out.reverse();
         Ok(out)
     }
+}
+
+fn log_path(dir: &Path, id: &str) -> PathBuf {
+    // Task ids are generated by us; still, never let one leave the logs folder.
+    let safe: String = id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect();
+    dir.join("logs").join(format!("{safe}.jsonl"))
+}
+
+/// How many events a session shows when it's opened. Searching looks no
+/// further back, so a match can always be shown in place.
+pub const SHOWN_EVENTS: usize = 3000;
+
+/// Something said in a session that holds the words looked for.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Said {
+    pub task: String,
+    pub ts: i64,
+    /// Said by you (or on your behalf), not by the agent.
+    pub you: bool,
+    /// The piece of it around the first match, on one line.
+    pub text: String,
+}
+
+/// Look for `query` in what was said in these sessions: your messages and
+/// the replies, never tool output. Every word has to be in the same message.
+/// Sessions are searched in the order given and `each` newest matches are
+/// kept from one, `most` in all. It stops after `time`, with what it has.
+/// Reads files only, so no lock needs to be held.
+pub fn search_said(
+    dir: &Path,
+    ids: &[String],
+    query: &str,
+    each: usize,
+    most: usize,
+    time: std::time::Duration,
+) -> Vec<Said> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let mut out = Vec::new();
+    if words.is_empty() {
+        return out;
+    }
+    let until = std::time::Instant::now() + time;
+    for id in ids {
+        if out.len() >= most || std::time::Instant::now() > until {
+            break;
+        }
+        let Ok(mut f) = File::open(log_path(dir, id)) else {
+            continue;
+        };
+        let Ok(lines) = tail_lines(&mut f, SHOWN_EVENTS) else {
+            continue;
+        };
+        let mut here = 0;
+        for line in lines.iter().take(SHOWN_EVENTS) {
+            // Most lines are tool results: only read the ones that can count.
+            let has = |k: &[u8]| line.windows(k.len()).any(|w| w == k);
+            if !has(br#""kind":"prompt""#) && !has(br#""kind":"assistant""#) {
+                continue;
+            }
+            let Ok(e) = serde_json::from_slice::<Value>(line) else {
+                continue;
+            };
+            let you = e["kind"] == "prompt";
+            // What a subagent said isn't drawn as a message of its own.
+            if !you && (e["kind"] != "assistant" || e["parent"].is_string()) {
+                continue;
+            }
+            let text = if you {
+                e["text"].as_str().unwrap_or_default().to_string()
+            } else {
+                let blocks = e["message"]["content"].as_array();
+                let texts = blocks
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|b| b["text"].as_str());
+                // The emoji line is for the app, it isn't something said.
+                let lines = texts
+                    .flat_map(str::lines)
+                    .filter(|l| !l.starts_with("react:"));
+                lines.collect::<Vec<_>>().join("\n")
+            };
+            let Some(text) = around(&text, &words) else {
+                continue;
+            };
+            out.push(Said {
+                task: id.clone(),
+                ts: e["ts"].as_i64().unwrap_or_default(),
+                you,
+                text,
+            });
+            here += 1;
+            if here >= each || out.len() >= most {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// The part of `text` around the first of `words`, when it holds them all.
+fn around(text: &str, words: &[String]) -> Option<String> {
+    // Counted in characters: lower case can be longer in bytes than the original.
+    // Bold and code marks go: this is shown as plain text.
+    let plain = text.replace("**", "").replace('`', "");
+    let flat: Vec<char> = plain
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .collect();
+    let low: String = flat
+        .iter()
+        .map(|c| c.to_lowercase().next().unwrap_or(*c))
+        .collect();
+    if !words.iter().all(|w| low.contains(w.as_str())) {
+        return None;
+    }
+    let at = words
+        .iter()
+        .filter_map(|w| low.find(w.as_str()))
+        .min()
+        .map(|b| low[..b].chars().count())?;
+    let mut from = at.saturating_sub(32);
+    // Start at a word, not in the middle of one.
+    while from > 0 && from < at && flat[from - 1] != ' ' {
+        from += 1;
+    }
+    let to = (from + 160).min(flat.len());
+    let mut out = String::new();
+    if from > 0 {
+        out.push('…');
+    }
+    out.extend(&flat[from..to]);
+    if to < flat.len() {
+        out.push('…');
+    }
+    Some(out)
 }
 
 /// Up to `limit` + a few non-empty lines from the end of a file, newest
@@ -713,7 +1176,7 @@ pub fn redact_str(s: &str) -> Option<String> {
                         .map(|j| 9 + j + 5)
                         .unwrap_or(after.len());
                     out.push_str(&rest[..i]);
-                    out.push_str("[private key hidden by agent-rs]");
+                    out.push_str("[private key hidden]");
                     rest = &after[close..];
                     changed = true;
                     continue 'scan;
@@ -812,7 +1275,7 @@ mod tests {
         let pem = "a\n-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----\nb";
         assert_eq!(
             super::redact_str(pem).unwrap(),
-            "a\n[private key hidden by agent-rs]\nb"
+            "a\n[private key hidden]\nb"
         );
         assert_eq!(
             super::redact_str("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig").unwrap(),
@@ -895,6 +1358,23 @@ mod tests {
     }
 
     #[test]
+    fn clashing_first_hotkey_moves_to_the_new_default() {
+        for (saved, now) in [
+            ("Ctrl+Alt+Space", DEFAULT_HOTKEY),
+            ("Ctrl+Shift+F9", "Ctrl+Shift+F9"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(
+                dir.path().join("settings.json"),
+                format!(r#"{{"voice":{{"hotkey":"{saved}"}}}}"#),
+            )
+            .unwrap();
+            let s = Store::open(dir.path()).unwrap();
+            assert_eq!(s.settings().voice.hotkey, now);
+        }
+    }
+
+    #[test]
     fn old_files_still_load() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -940,15 +1420,115 @@ mod tests {
     }
 
     #[test]
+    fn heard_names_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path()).unwrap();
+        s.remember_heard(" Water ", "WhatsApp").unwrap();
+        let s = Store::open(dir.path()).unwrap();
+        assert_eq!(
+            s.heard_names().get("water").map(String::as_str),
+            Some("WhatsApp")
+        );
+    }
+
+    #[test]
+    fn routines_are_kept_replaced_and_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(dir.path()).unwrap();
+        let r = |said: &str, name: &str| Routine {
+            said: said.into(),
+            app: "Settings".into(),
+            steps: vec![RoutineStep {
+                action: "toggle".into(),
+                role: Some("toggle".into()),
+                name: Some(name.into()),
+                direction: None,
+                keys: None,
+                to: Some("off".into()),
+            }],
+            made: 1,
+            runs: 0,
+        };
+        s.remember_routine(r("turn bluetooth off", "Bluetooth"))
+            .unwrap();
+        s.remember_routine(r("turn bluetooth off", "Bluetooth 2"))
+            .unwrap();
+        s.routine_ran("turn bluetooth off").unwrap();
+        let mut s = Store::open(dir.path()).unwrap();
+        assert_eq!(s.routines().len(), 1);
+        assert_eq!(
+            s.routines()[0].steps[0].name.as_deref(),
+            Some("Bluetooth 2")
+        );
+        assert_eq!(s.routines()[0].runs, 1);
+        for i in 0..MAX_ROUTINES + 3 {
+            s.remember_routine(r(&format!("r{i}"), "x")).unwrap();
+        }
+        assert_eq!(s.routines().len(), MAX_ROUTINES);
+        assert_eq!(s.routines()[0].said, "r3");
+        s.forget_routine("r3").unwrap();
+        assert_eq!(s.routines()[0].said, "r4");
+        assert!(s.settings().screen_routines);
+    }
+
+    #[test]
     fn settings_round_trip_with_defaults() {
         let dir = tempfile::tempdir().unwrap();
         let mut s = Store::open(dir.path()).unwrap();
         assert_eq!(s.settings().default_level, Level::Ask);
         let mut set = s.settings().clone();
+        assert_eq!(set.screen_ask, ScreenAsk::Every);
+        set.screen_ask = ScreenAsk::Risky;
         set.default_backend = Backend::Wsl {
             distro: Some("Ubuntu".into()),
         };
         s.set_settings(set.clone()).unwrap();
         assert_eq!(Store::open(dir.path()).unwrap().settings(), &set);
+    }
+
+    #[test]
+    fn finds_what_was_said() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Store::open(d.path()).unwrap();
+        let long = "word ".repeat(40);
+        for (id, e) in [
+            (
+                "a",
+                serde_json::json!({"kind":"prompt","text":"Let's settle the Pricing page","ts":1}),
+            ),
+            (
+                "a",
+                serde_json::json!({"kind":"assistant","message":{"content":[{"type":"text","text":format!("react: 👍\n{long}We picked three **tiers** for the `pricing`.\n\nÉclair is the top one.")}]},"ts":2}),
+            ),
+            (
+                "a",
+                serde_json::json!({"kind":"tool_result","text":"pricing.ts: pricing","ts":3}),
+            ),
+            (
+                "a",
+                serde_json::json!({"kind":"assistant","parent":"t1","message":{"content":[{"type":"text","text":"pricing, said a subagent"}]},"ts":4}),
+            ),
+            (
+                "b",
+                serde_json::json!({"kind":"prompt","text":"The pricing again","ts":5}),
+            ),
+        ] {
+            s.append_event(id, &e).unwrap();
+        }
+        let ids = ["b".to_string(), "a".into(), "gone".into()];
+        let t = std::time::Duration::from_secs(5);
+        let find = |q: &str, each, most| search_said(d.path(), &ids, q, each, most, t);
+        let all = find("PRICING", 5, 9);
+        assert_eq!(all.iter().map(|h| h.ts).collect::<Vec<_>>(), [5, 2, 1]);
+        assert!(all[0].you && !all[1].you);
+        assert!(
+            all[1].text.starts_with("…") && all[1].text.contains("tiers for the pricing. Éclair")
+        );
+        assert_eq!(find("tiers éclair", 5, 9).len(), 1);
+        assert_eq!(find("tiers donut", 5, 9).len(), 0);
+        assert_eq!(find("react", 5, 9).len(), 0);
+        assert_eq!(find("pricing", 1, 9).len(), 2);
+        assert_eq!(find("pricing", 5, 1).len(), 1);
+        assert!(find("  ", 5, 9).is_empty());
     }
 }

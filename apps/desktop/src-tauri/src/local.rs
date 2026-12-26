@@ -139,13 +139,13 @@ impl JsonValue for reqwest::Response {
     }
 }
 
-const SESSION_PROMPT: &str = "You are a local model running in agent-rs, a desktop app where the user runs several AI sessions side by side. You have no tools and can't read or change files; answer from what you're given. Be direct and concise. The session's folder is: ";
+const SESSION_PROMPT: &str = concat!("You are a local model running in ", env!("APP_NAME"), ", a desktop app where the user runs several AI sessions side by side. You have no tools and can't read or change files; answer from what you're given. Be direct and concise. The session's folder is: ");
 
-const MAIN_PROMPT: &str = r#"You are the main session in agent-rs, running on the user's local model through llama.cpp. You talk with the user and hand focused work to other sessions.
+const MAIN_PROMPT: &str = concat!(r#"You are the main session in "#, env!("APP_NAME"), r#", running on the user's local model through llama.cpp. You talk with the user and hand focused work to other sessions.
 
 - Use the tools: list_sessions, start_session, send_to_session, read_session, stop_session. Sessions you start also run on the local model: they can't read or change files, so give them self-contained text tasks (drafting, summarising, planning, answering) and include everything they need in the brief.
 - Messages that begin with [agent-rs] come from the app: a session you started finished a turn. Tell the user what matters in a line or two.
-- Keep replies short."#;
+- Keep replies short."#);
 
 /// Send `text` to a local session. Records `entry` and runs a turn, or
 /// queues the turn after the one that's running.
@@ -288,6 +288,13 @@ fn openai_tools() -> Value {
             .as_array()
             .into_iter()
             .flatten()
+            // Methods run on Claude sessions, so a local model isn't offered them.
+            .filter(|t| {
+                !matches!(
+                    t["name"].as_str(),
+                    Some("list_methods" | "run_method" | "run_status" | "save_method")
+                )
+            })
             .map(|t| {
                 json!({
                     "type": "function",
@@ -416,7 +423,8 @@ async fn complete(
         return Err(format!("llama-server answered {code}: {msg}"));
     }
     let mut resp = resp;
-    let mut buf = String::new();
+    // Bytes, not text: a chunk can end in the middle of a letter like "ë".
+    let mut buf: Vec<u8> = Vec::new();
     let mut reply = Reply {
         text: String::new(),
         calls: Vec::new(),
@@ -467,9 +475,10 @@ async fn complete(
         if cancel.load(Ordering::SeqCst) {
             break;
         }
-        buf.push_str(&String::from_utf8_lossy(&chunk));
-        while let Some(i) = buf.find('\n') {
-            let line: String = buf.drain(..=i).collect();
+        buf.extend_from_slice(&chunk);
+        while let Some(i) = buf.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = buf.drain(..=i).collect();
+            let line = String::from_utf8_lossy(&line);
             let Some(data) = line.trim().strip_prefix("data:") else {
                 continue;
             };
@@ -656,6 +665,7 @@ async fn turn(
     // Idle before telling the main session, so a reply to the report runs.
     core.set_live(app, task_id, |l| l.state = "idle".into());
     crate::mcp::report_to_main(app, core, task_id, &r);
+    crate::methods::finished(app, core, task_id, &r, 0.0);
     Ok(())
 }
 

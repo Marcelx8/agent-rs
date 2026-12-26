@@ -69,6 +69,13 @@ pub struct VoiceStatus {
     pub whisper: ServerState,
     /// The built-in models, downloaded or not.
     pub models: Vec<ModelState>,
+    /// The folder they're kept in, the same for every build.
+    pub folder: String,
+    /// Whether this build has Whisper turbo (whisper.cpp) in it.
+    pub turbo_built: bool,
+    /// What Settings says about turbo here: no NVIDIA driver, or no card
+    /// support in this build. None when it can run.
+    pub turbo_note: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -83,6 +90,12 @@ pub struct ModelState {
     pub loaded: bool,
     /// The one the current settings use.
     pub in_use: bool,
+    /// Installed, but a newer download is available.
+    pub outdated: bool,
+    /// Why it needs a download, or that a better one is waiting.
+    pub note: Option<String>,
+    /// This build can download it (its fingerprint is recorded).
+    pub available: bool,
 }
 
 async fn kokoro_state(url: &str) -> (ServerState, Vec<String>) {
@@ -173,9 +186,10 @@ pub async fn voice_status(
     engine: EngineState<'_>,
 ) -> Result<VoiceStatus, String> {
     let v = core.settings().voice;
-    let whisper_model = voice_engine::whisper_for(&v.whisper_language);
+    let whisper_model = voice_engine::whisper_for(&voice_engine::speech(&v));
     let models = voice_engine::MODELS
         .iter()
+        .filter(|m| m.runs_here())
         .map(|m| ModelState {
             id: m.id.into(),
             title: m.title.into(),
@@ -187,9 +201,25 @@ pub async fn voice_status(
             } else {
                 engine.whisper_loaded(m)
             },
-            in_use: m.id == voice_engine::KOKORO.id || m.id == whisper_model.id,
+            in_use: m.id == voice_engine::KOKORO.id
+                || m.id == whisper_model.id
+                || (m.id == voice_engine::KWS_EN.id && v.companion_listen != "open"),
+            outdated: engine.outdated(m),
+            note: engine.note(m),
+            available: m.available(),
         })
         .collect();
+    let folder = engine.folder().display().to_string();
+    let turbo_built = crate::gpu_whisper::BUILT;
+    let turbo_note = if !turbo_built {
+        None
+    } else if !crate::gpu_whisper::GPU {
+        Some("This build runs turbo on the processor, which takes several seconds a phrase.".into())
+    } else if !voice_engine::nvidia_card() {
+        Some("No NVIDIA driver was found, so the base model is used instead.".into())
+    } else {
+        None
+    };
     if builtin(&v) {
         let state = |m: &voice_engine::Model| ServerState {
             running: engine.installed(m),
@@ -202,6 +232,9 @@ pub async fn voice_status(
             voices: voice_engine::english_voices(),
             whisper: state(whisper_model),
             models,
+            folder,
+            turbo_built,
+            turbo_note,
         });
     }
     let ((kokoro, voices), whisper) =
@@ -212,6 +245,9 @@ pub async fn voice_status(
         voices,
         whisper,
         models,
+        folder,
+        turbo_built,
+        turbo_note,
     })
 }
 
@@ -219,7 +255,7 @@ pub async fn voice_status(
 #[tauri::command]
 pub fn voice_download(app: AppHandle, engine: EngineState<'_>, id: String) -> Result<(), String> {
     let m = voice_engine::model(&id).ok_or("There's no such voice model.")?;
-    if engine.installed(m) || engine.downloading(m) {
+    if (engine.installed(m) && !engine.outdated(m)) || engine.downloading(m) {
         return Ok(());
     }
     let engine = engine.inner().clone();
@@ -256,10 +292,10 @@ pub async fn voice_warm(
     let engine = engine.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _ = match which.as_str() {
-            "whisper" => engine.warm_whisper(
-                voice_engine::whisper_for(&v.whisper_language),
-                &v.whisper_language,
-            ),
+            "whisper" => {
+                let speech = voice_engine::speech(&v);
+                engine.warm_whisper(voice_engine::whisper_for(&speech), &speech)
+            }
             _ => engine.warm_kokoro(&parts(&v)),
         };
     })
@@ -686,7 +722,7 @@ pub async fn stt_transcribe(
         let engine = engine.inner().clone();
         let wav = wav.to_vec();
         let text = tauri::async_runtime::spawn_blocking(move || {
-            engine.transcribe(&wav, &v.whisper_language)
+            engine.transcribe(&wav, &voice_engine::speech(&v))
         })
         .await
         .map_err(|e| e.to_string())??;
@@ -753,7 +789,7 @@ fn transcript(v: &Value) -> String {
     tidy(v["text"].as_str().unwrap_or_default())
 }
 
-fn tidy(text: &str) -> String {
+pub(crate) fn tidy(text: &str) -> String {
     let mut out = String::new();
     let mut depth = 0;
     for c in text.chars() {

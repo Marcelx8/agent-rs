@@ -72,22 +72,57 @@ pub fn ensure_session(
         agent_cc::launch::build(&spec, settings.paths(task.agent)).map_err(|e| e.to_string())?;
     // Claude Code takes the app's style (reply length, reactions, pushback,
     // kept preferences) as an addition to its system prompt.
-    let style = crate::style::prompt(&settings);
+    let mut style = crate::style::prompt(&settings);
+    // A design system the user chose for this folder.
+    if let Some(d) = crate::design::prompt(core, &task.cwd) {
+        style = format!("{style}\n{d}");
+    }
     if task.role.as_deref() == Some("main") {
         let (args, env) = crate::mcp::main_args(app, core, &style)?;
         launch.args.extend(args);
         launch.env.extend(env);
+    } else if task.role.as_deref() == Some("quick") && task.agent == Agent::Claude {
+        // The companion's quick questions: no tools and no MCP servers, so it
+        // starts fast, can't touch anything, and never stops to ask.
+        launch.args.extend([
+            "--tools".to_string(),
+            String::new(),
+            "--strict-mcp-config".to_string(),
+            "--append-system-prompt".to_string(),
+            format!("{style}\n\n{}", crate::mcp::QUICK_PROMPT),
+        ]);
     } else if task.agent == Agent::Claude {
+        launch.args.extend(stage_args(&task));
         launch
             .args
             .extend(["--append-system-prompt".to_string(), style]);
+    }
+    if task.agent == Agent::Claude && task.role.as_deref() != Some("quick") && settings.studio_skills
+    {
+        let data = core.store.lock().unwrap().dir().to_path_buf();
+        launch
+            .args
+            .extend(crate::teach::args(&data, &task.backend));
     }
     core.set_live(app, task_id, |l| {
         l.state = "starting".into();
         l.error = None;
         l.auth_error = false;
     });
-    let (session, events) = ChatSession::spawn(&launch).map_err(|e| e.to_string())?;
+    // Starting a process needs the runtime, and a plain command calls this from
+    // the window's own thread, which isn't in it.
+    let runtime = tauri::async_runtime::handle();
+    let _inside = runtime.inner().enter();
+    let (session, events) = ChatSession::spawn(&launch).map_err(|e| {
+        // Never left on "starting": the next message can try again, and the
+        // session says why this one didn't open.
+        let why = e.to_string();
+        core.set_live(app, task_id, |l| {
+            l.state = "stopped".into();
+            l.error = Some(why.clone());
+        });
+        why
+    })?;
     let generation = GENERATION.fetch_add(1, Ordering::Relaxed);
     core.chats.lock().unwrap().insert(
         task_id.to_string(),
@@ -107,6 +142,63 @@ pub fn ensure_session(
     let id = task_id.to_string();
     tauri::async_runtime::spawn(pump(app2, id, generation, events));
     Ok(session)
+}
+
+/// What a stage of a method sets for its session. Tools that are off aren't
+/// only asked to be left alone: Claude Code doesn't have them.
+fn stage_args(task: &agent_store::Task) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut off = Vec::new();
+    if task.reads_only {
+        off.push("Edit,MultiEdit,Write,NotebookEdit");
+    }
+    for o in &task.off {
+        match o.as_str() {
+            "commands" => off.push("Bash,PowerShell,KillShell"),
+            "web" => off.push("WebFetch,WebSearch"),
+            "helpers" => off.push("Agent,Task"),
+            _ => {}
+        }
+    }
+    if !off.is_empty() {
+        args.extend(["--disallowedTools".to_string(), off.join(",")]);
+    }
+    if let Some(e) = &task.effort {
+        args.extend(["--effort".to_string(), e.clone()]);
+    }
+    if let Some(b) = task.budget_usd {
+        args.extend(["--max-budget-usd".to_string(), format!("{b:.4}")]);
+    }
+    args
+}
+
+/// What one turn used. Claude Code gives the session's running total, which
+/// starts again from zero when an older version picks a conversation back up.
+fn turn_cost(seen: f64, total: f64) -> f64 {
+    if total >= seen {
+        total - seen
+    } else {
+        total
+    }
+}
+
+/// Does a stage let this command run without asking? Only a single plain
+/// command that starts with one of its words, never something joined on.
+fn allowed_start(tool: &str, input: &Value, allow: &[String]) -> bool {
+    if tool != "Bash" && tool != "PowerShell" {
+        return false;
+    }
+    let Some(cmd) = input["command"].as_str().map(str::trim) else {
+        return false;
+    };
+    if cmd.contains(|c: char| ";&|<>`$(){}\n\r".contains(c)) {
+        return false;
+    }
+    let words: Vec<&str> = cmd.split_whitespace().collect();
+    allow.iter().any(|a| {
+        let start: Vec<&str> = a.split_whitespace().collect();
+        !start.is_empty() && words.starts_with(&start)
+    })
 }
 
 /// Turn session events into log entries, auto-answers and UI updates.
@@ -215,8 +307,13 @@ async fn pump(
                         json!({ "kind": "net_error", "text": text, "retry": last_prompt(&core, &task_id) }),
                     );
                 }
+                let mut spent = 0.0;
                 core.update_task(&app, &task_id, true, |t| {
-                    t.total_cost_usd += r.total_cost_usd.unwrap_or(0.0);
+                    if let Some(total) = r.total_cost_usd.filter(|c| *c > 0.0) {
+                        spent = turn_cost(t.cost_seen, total);
+                        t.cost_seen = total;
+                        t.total_cost_usd += spent;
+                    }
                     if let Some(text) = &r.result {
                         t.last_result = Some(crate::style::clean(text).chars().take(280).collect());
                     }
@@ -232,6 +329,10 @@ async fn pump(
                     Some(if r.is_error { "error" } else { "idle" }),
                 );
                 crate::mcp::report_to_main(&app, &core, &task_id, &r);
+                crate::methods::finished(&app, &core, &task_id, &r, spent);
+                if !r.is_error {
+                    crate::habits::finished(&app, &core, &task_id);
+                }
                 // A finished turn is easy to miss from another window.
                 if let Some(w) = app.get_webview_window("main") {
                     if !w.is_focused().unwrap_or(true) {
@@ -287,11 +388,14 @@ async fn pump(
                         _ => (false, false),
                     }
                 };
-                core.record(
-                    &app,
-                    &task_id,
-                    json!({ "kind": "session_end", "code": code }),
-                );
+                // A process that was already replaced ends quietly: the session goes on.
+                if mine {
+                    core.record(
+                        &app,
+                        &task_id,
+                        json!({ "kind": "session_end", "code": code }),
+                    );
+                }
                 if mine && user_stop {
                     // End session: a stop the person asked for, not a crash.
                     core.record(
@@ -304,6 +408,12 @@ async fn pump(
                         l.pending.clear();
                         l.error = None;
                     });
+                    crate::methods::turn_ended(
+                        &app,
+                        &core,
+                        &task_id,
+                        Err("You ended the session."),
+                    );
                     break;
                 }
                 let resume_failed = mine && resuming && !got_init && code != Some(0);
@@ -329,6 +439,12 @@ async fn pump(
                         l.pending.clear();
                         l.error = None;
                     });
+                    crate::methods::turn_ended(
+                        &app,
+                        &core,
+                        &task_id,
+                        Err("The session couldn't be opened again."),
+                    );
                     break;
                 }
                 if mine && mid_turn {
@@ -367,6 +483,12 @@ async fn pump(
                             )
                         });
                     });
+                    crate::methods::turn_ended(
+                        &app,
+                        &core,
+                        &task_id,
+                        Err("Claude Code stopped before it finished."),
+                    );
                 }
                 break;
             }
@@ -444,6 +566,16 @@ pub fn describe_tool(name: &str, input: &Value) -> String {
         "mcp__agentrs__send_to_session" => "Messaging a session".into(),
         "mcp__agentrs__read_session" => "Reading a session".into(),
         "mcp__agentrs__list_sessions" => "Checking on sessions".into(),
+        "mcp__agentrs__stop_session" => "Interrupting a session".into(),
+        "mcp__agentrs__local_model_status" => "Checking the local model".into(),
+        "mcp__agentrs__look_at_screen" => "Looking at your screen".into(),
+        "mcp__agentrs__comfy_status" => "Checking ComfyUI".into(),
+        "mcp__agentrs__comfy_run" => "Starting ComfyUI".into(),
+        "mcp__agentrs__list_methods" => "Looking at your methods".into(),
+        "mcp__agentrs__run_method" => "Starting a method".into(),
+        "mcp__agentrs__run_status" => "Checking on a run".into(),
+        "mcp__agentrs__save_method" => "Saving a method".into(),
+        "mcp__agentrs__act_on_screen" => "Working on your screen".to_string(),
         n if n.starts_with("mcp__") => {
             let mut parts = n.splitn(3, "__").skip(1);
             let server = parts.next().unwrap_or("a tool");
@@ -499,6 +631,7 @@ fn on_permission(app: &AppHandle, core: &Arc<Core>, task_id: &str, req: Permissi
     let Ok(task) = core.task(task_id) else { return };
     let (risk, v) = verdict(&req.tool_name, &req.input, task.floor, task.level);
     let key = always_key(&req.tool_name, risk);
+    let by_stage = v == Verdict::Ask && allowed_start(&req.tool_name, &req.input, &task.allow);
     let standing = v == Verdict::Ask && task.always_allow.contains(&key);
     let session = core
         .chats
@@ -508,7 +641,7 @@ fn on_permission(app: &AppHandle, core: &Arc<Core>, task_id: &str, req: Permissi
         .map(|r| r.session.clone());
     let Some(session) = session else { return };
 
-    if !v.needs_person() || standing {
+    if !v.needs_person() || standing || by_stage {
         let _ = session.allow(&req.request_id, req.input.clone());
         core.record(
             app,
@@ -519,7 +652,13 @@ fn on_permission(app: &AppHandle, core: &Arc<Core>, task_id: &str, req: Permissi
                 "input": req.input,
                 "risk": risk,
                 "flagged": v == Verdict::AllowAndFlag,
-                "why": if standing { "always allowed in this task" } else { "trust level" },
+                "why": if standing {
+                    "always allowed in this task"
+                } else if by_stage {
+                    "allowed by this stage of the method"
+                } else {
+                    "trust level"
+                },
             }),
         );
         return;
@@ -553,6 +692,45 @@ fn on_permission(app: &AppHandle, core: &Arc<Core>, task_id: &str, req: Permissi
 mod tests {
     use super::always_key;
     use agent_core::Risk;
+
+    #[test]
+    fn a_turn_costs_what_the_running_total_grew() {
+        use super::turn_cost;
+        assert!((turn_cost(0.0, 0.10) - 0.10).abs() < 1e-9);
+        assert!((turn_cost(0.10, 0.25) - 0.15).abs() < 1e-9);
+        // Picked up by a version that starts counting from zero.
+        assert!((turn_cost(0.25, 0.05) - 0.05).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_stage_allows_only_plain_commands_it_names() {
+        use super::allowed_start;
+        use serde_json::json;
+        let allow = vec!["npm test".to_string(), "cargo".to_string()];
+        let ok = |c: &str| allowed_start("Bash", &json!({ "command": c }), &allow);
+        assert!(ok("npm test"));
+        assert!(ok("npm  test -- --watch"));
+        assert!(ok("cargo build"));
+        for no in [
+            "npm testing",
+            "npm install",
+            "cargo test && git push",
+            "cargo test; rm x",
+            "cargo test | sh",
+            "cargo run > out.txt",
+            "cargo run $(cat x)",
+            "cargo test\nrm x",
+            "FOO=1 cargo test",
+            "",
+        ] {
+            assert!(!ok(no), "{no}");
+        }
+        assert!(!allowed_start(
+            "Write",
+            &json!({ "command": "cargo" }),
+            &allow
+        ));
+    }
 
     #[test]
     fn tool_calls_read_as_plain_activity() {
@@ -589,32 +767,83 @@ pub async fn send_message(
     core: CoreState<'_>,
     task_id: String,
     text: String,
+    images: Option<Vec<PastedImage>>,
 ) -> Result<(), String> {
     // Async so it runs on the tokio runtime the session's tasks need.
     let text = text.trim().to_string();
-    if text.is_empty() {
+    let images = images.unwrap_or_default();
+    if text.is_empty() && images.is_empty() {
         return Err("Type a message first.".into());
     }
     let core = core.inner().clone();
+    if core.task(&task_id)?.role.as_deref() == Some("main") {
+        // The user is talking to the main session again: an Esc-twice stop
+        // of screen actions ends here.
+        crate::hands::resume();
+    }
+    if !images.is_empty() && core.task(&task_id)?.agent != Agent::Claude {
+        return Err("Only Claude sessions take pasted images.".into());
+    }
+    let blocks = images
+        .iter()
+        .map(PastedImage::block)
+        .collect::<Result<Vec<_>, _>>()?;
+    // The log keeps the small preview only; the full image goes to Claude.
+    let thumbs: Vec<&str> = images.iter().map(|i| i.thumb.as_str()).collect();
     // A 🙏 since the last message rides along with this one.
-    let sent = match thanks_waiting(&core, &task_id) {
-        Some(ts) => {
-            core.record(
-                &app,
-                &task_id,
-                json!({ "kind": "reaction_sent", "target": ts }),
-            );
-            format!("{}\n\n{text}", crate::style::THANKS)
-        }
+    let thanks = thanks_waiting(&core, &task_id);
+    let sent = match thanks {
+        Some(_) => format!("{}\n\n{text}", crate::style::THANKS),
         None => text.clone(),
     };
-    send_text(
-        &app,
-        &core,
-        &task_id,
-        &sent,
-        json!({ "kind": "prompt", "text": text, "sent": (sent != text).then_some(&sent) }),
-    )
+    let mut entry =
+        json!({ "kind": "prompt", "text": text, "sent": (sent != text).then_some(&sent) });
+    if !thumbs.is_empty() {
+        entry["images"] = json!(thumbs);
+    }
+    crate::methods::before_talk(&app, &core, &task_id);
+    send_content(&app, &core, &task_id, &sent, &blocks, entry)?;
+    crate::methods::talked_to(&app, &core, &task_id);
+    if let Some(ts) = thanks {
+        core.record(
+            &app,
+            &task_id,
+            json!({ "kind": "reaction_sent", "target": ts }),
+        );
+    }
+    Ok(())
+}
+
+/// An image pasted into the message box.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PastedImage {
+    /// image/png, image/jpeg, image/gif or image/webp.
+    media_type: String,
+    /// The image, base64.
+    data: String,
+    /// A small data: URL preview for the transcript.
+    thumb: String,
+}
+
+/// The Messages API caps a base64 image at 5 MB.
+const MAX_IMAGE_B64: usize = 5 * 1024 * 1024;
+
+impl PastedImage {
+    fn block(&self) -> Result<Value, String> {
+        if !["image/png", "image/jpeg", "image/gif", "image/webp"]
+            .contains(&self.media_type.as_str())
+        {
+            return Err(format!("Claude can't read {} images.", self.media_type));
+        }
+        if self.data.len() > MAX_IMAGE_B64 {
+            return Err("That image is too big to send (over 5 MB).".into());
+        }
+        Ok(json!({
+            "type": "image",
+            "source": { "type": "base64", "media_type": self.media_type, "data": self.data }
+        }))
+    }
 }
 
 /// The reply a 🙏 went on, if it hasn't gone to the session yet.
@@ -673,12 +902,26 @@ pub fn send_text(
     text: &str,
     entry: Value,
 ) -> Result<(), String> {
+    send_content(app, core, task_id, text, &[], entry)
+}
+
+/// [`send_text`] with image blocks before the text (Claude sessions only).
+pub fn send_content(
+    app: &AppHandle,
+    core: &Arc<Core>,
+    task_id: &str,
+    text: &str,
+    images: &[Value],
+    entry: Value,
+) -> Result<(), String> {
     if core.task(task_id)?.agent == Agent::Local {
         return crate::local::send(app, core, task_id, entry);
     }
     let session = ensure_session(app, core, task_id)?;
     core.record(app, task_id, entry);
-    session.send_prompt(text).map_err(|e| e.to_string())?;
+    session
+        .send_prompt_with_images(text, images)
+        .map_err(|e| e.to_string())?;
     core.update_task(app, task_id, true, |_| {});
     core.set_live(app, task_id, |l| l.auth_error = false);
     refresh_live(app, core, task_id, Some("running"));
@@ -876,20 +1119,25 @@ pub fn respond_permission(
 
 #[tauri::command]
 pub fn interrupt_task(app: AppHandle, core: CoreState<'_>, task_id: String) -> Result<(), String> {
-    if crate::local::interrupt(&core, &task_id) {
+    interrupt(&app, &core, &task_id)
+}
+
+/// Stop the turn a session is on.
+pub fn interrupt(app: &AppHandle, core: &Core, task_id: &str) -> Result<(), String> {
+    if crate::local::interrupt(core, task_id) {
         return Ok(());
     }
     let session = core
         .chats
         .lock()
         .unwrap()
-        .get(&task_id)
+        .get(task_id)
         .map(|r| r.session.clone());
     if let Some(s) = session {
         s.interrupt().map_err(|e| e.to_string())?;
         core.record(
-            &app,
-            &task_id,
+            app,
+            task_id,
             json!({ "kind": "notice", "text": "Interrupted." }),
         );
     }

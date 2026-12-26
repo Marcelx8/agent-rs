@@ -11,8 +11,10 @@
 //! - With `--mcp-config`, a prompt `delegate: <folder> | <brief>` calls the
 //!   config's first server's `start_session` tool, like the main session.
 //!   `delegate-local: <folder> | <brief>` does the same with agent "local".
-//! - `demo: work|stream|subagent|todos|plan|compact|background|rich|mock|learn|big` plays back what
+//! - `demo: work|stream|subagent|todos|plan|compact|background|rich|mock|show|learn|big` plays back what
 //!   Claude Code emits for that feature, to try the app's rendering.
+//! - A stage whose brief holds `write: <file> | <text>` lines writes those files,
+//!   and a session asked to join two versions of a file keeps both sides.
 //! - `--resume gone...` fails the way a missing conversation does.
 
 use serde_json::{json, Value};
@@ -146,6 +148,12 @@ fn main() {
         .position(|a| a == "--append-system-prompt")
         .and_then(|i| args.get(i + 1))
         .is_some_and(|p| p.contains("react: "));
+    let budget: Option<f64> = args
+        .iter()
+        .position(|a| a == "--max-budget-usd")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|b| b.parse().ok());
+    let mut spent = 0.0;
     let session_id = args
         .iter()
         .position(|a| a == "--resume" || a == "--session-id")
@@ -192,7 +200,17 @@ fn main() {
                 );
             }
             Some("user") => {
-                let text = v["message"]["content"].as_str().unwrap_or("").to_string();
+                // A prompt is a string, or blocks when images are pasted in.
+                let content = &v["message"]["content"];
+                let text = match content.as_array() {
+                    Some(blocks) => {
+                        let images = blocks.iter().filter(|b| b["type"] == "image").count();
+                        let words: Vec<&str> =
+                            blocks.iter().filter_map(|b| b["text"].as_str()).collect();
+                        format!("[{images} image(s)] {}", words.join("\n"))
+                    }
+                    None => content.as_str().unwrap_or("").to_string(),
+                };
                 if !started {
                     started = true;
                     out(
@@ -261,6 +279,40 @@ fn main() {
                     );
                     out(
                         json!({"type":"result","subtype":"success","is_error":false,"result":reply,"session_id":session_id,"total_cost_usd":0.0123,"duration_ms":4200,"num_turns":3}),
+                    );
+                    continue;
+                }
+                if text.contains("\nThese files clash:\n") {
+                    let reply = join_both(&text, &cwd);
+                    out(
+                        json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":reply}]},"session_id":session_id,"parent_tool_use_id":null}),
+                    );
+                    out(
+                        json!({"type":"result","subtype":"success","is_error":false,"result":reply,"session_id":session_id,"total_cost_usd":0.004,"duration_ms":900,"num_turns":2}),
+                    );
+                    continue;
+                }
+                if text.contains("\nHow this works:\n- Do this stage only") {
+                    let reply = on_a_path(&text, stage(&text, &cwd));
+                    // Long enough to see it working.
+                    std::thread::sleep(std::time::Duration::from_millis(
+                        std::env::var("FAKE_STAGE_MS")
+                            .ok()
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(1500),
+                    ));
+                    out(
+                        json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":reply}]},"session_id":session_id,"parent_tool_use_id":null}),
+                    );
+                    // The real one reports what the process used so far, not
+                    // what this turn did, and stops itself at its budget.
+                    spent += std::env::var("FAKE_STAGE_USD")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0.004);
+                    let over = budget.is_some_and(|b| spent >= b);
+                    out(
+                        json!({"type":"result","subtype":if over { "error_max_budget_usd" } else { "success" },"is_error":over,"result":if over { "" } else { &reply },"session_id":session_id,"total_cost_usd":spent,"duration_ms":1500,"num_turns":2}),
                     );
                     continue;
                 }
@@ -355,6 +407,137 @@ fn main() {
             _ => {}
         }
     }
+}
+
+/// Where a stage has to choose: the path the idea names, else the first.
+fn on_a_path(brief: &str, reply: String) -> String {
+    let Some((before, list)) = brief.split_once("in a few words. The paths:\n") else {
+        return reply;
+    };
+    if reply.contains("NEEDS:") || reply.contains("VERDICT: fix") {
+        return reply;
+    }
+    let idea = before
+        .split_once("What the user wants:\n")
+        .map_or("", |(_, i)| i)
+        .split("\n\nYour job:")
+        .next()
+        .unwrap_or("")
+        .to_lowercase();
+    let ways: Vec<(&str, &str)> = list
+        .lines()
+        .map_while(|l| l.strip_prefix("  - "))
+        .filter_map(|l| l.split_once(": "))
+        .collect();
+    let Some((name, when)) = ways
+        .iter()
+        .find(|(n, _)| idea.contains(&n.to_lowercase()))
+        .or(ways.first())
+    else {
+        return reply;
+    };
+    let path = format!("PATH: {name}, because {when}");
+    match reply.split_once("VERDICT:") {
+        Some((said, v)) => format!("{said}{path}\nVERDICT:{v}"),
+        None => format!("{reply}\n\n{path}"),
+    }
+}
+
+/// Keep both sides of every clash.
+fn join_both(text: &str, cwd: &str) -> String {
+    for file in text.lines().filter_map(|l| l.strip_prefix("- ")) {
+        let path = std::path::Path::new(cwd).join(file);
+        if let Ok(both) = std::fs::read_to_string(&path) {
+            let kept: Vec<&str> = both
+                .lines()
+                .filter(|l| {
+                    !["<<<<<<<", "=======", ">>>>>>>"]
+                        .iter()
+                        .any(|m| l.starts_with(m))
+                })
+                .collect();
+            let _ = std::fs::write(&path, kept.join("\n") + "\n");
+        }
+    }
+    "Both changes are in: the project's line first, then mine.".into()
+}
+
+/// Play one stage of a method. A check sends the first round back and passes
+/// the second; an idea with "ask me" in it stops with a question once.
+fn stage(brief: &str, cwd: &str) -> String {
+    let once = |name: &str| {
+        let f = std::path::Path::new(cwd).join(format!(".fake-{name}"));
+        !f.exists() && std::fs::write(f, "").is_ok()
+    };
+    for (file, text) in brief
+        .lines()
+        .filter_map(|l| l.strip_prefix("write: ")?.split_once(" | "))
+    {
+        let path = std::path::Path::new(cwd).join(file);
+        let _ = path.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(path, format!("{text}\n"));
+    }
+    if brief.contains("sent it back") {
+        return "1. Added a 2 px focus ring to every button.\n2. The title wraps under 420 px now."
+            .into();
+    }
+    if brief.contains("VERDICT:") {
+        if once("checked") {
+            return "I went through it point by point.\n\n1. The button has no focus ring, so you can't see where the keyboard is.\n2. On a 380 px screen the title runs into the menu.\n\nVERDICT: fix".into();
+        }
+        return "Both points are fixed, and nothing else broke. I opened it at 380, 768 and 1280 px and used it with the keyboard alone.\n\nVERDICT: pass".into();
+    }
+    if brief.contains("ask me") && once("asked") {
+        return "I read the folder. There are two price lists and they don't agree.\n\nNEEDS: Which price list is right, prices.csv or the one on the page?".into();
+    }
+    if let Some(l) = ["a", "b", "c", "d"]
+        .iter()
+        .find(|l| brief.contains(&format!("takes/{l}/")))
+    {
+        let (name, bg, ink, line) = match *l {
+            "a" => (
+                "Quiet",
+                "#f4f6f3",
+                "#22302a",
+                "One photo, one sentence, one button.",
+            ),
+            "b" => (
+                "Loud",
+                "#e4572e",
+                "#fff7f0",
+                "Big type, one colour, no photo.",
+            ),
+            _ => (
+                "Detailed",
+                "#101a2c",
+                "#dfe8f7",
+                "Every number up front, for people who compare.",
+            ),
+        };
+        let dir = std::path::Path::new(cwd).join("takes").join(l);
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(
+            dir.join("index.html"),
+            format!("<!doctype html><title>{name}</title><body style='margin:0;min-height:100vh;display:grid;place-content:center;gap:12px;padding:40px;background:{bg};color:{ink};font:18px system-ui'><h1 style='font-size:56px;margin:0'>{name}</h1><p>{line}</p></body>"),
+        );
+        return format!(
+            "**{name}.** {line}\n\nThe page is in `takes/{l}/index.html`. It works from 380 px up."
+        );
+    }
+    let name = brief
+        .lines()
+        .find_map(|l| l.split_once("This is stage ").map(|(_, r)| r))
+        .or_else(|| {
+            brief
+                .lines()
+                .find_map(|l| l.strip_prefix("The user is happy for this to go on. Next stage "))
+        })
+        .and_then(|r| {
+            r.split_once(['.', ':', ','])
+                .map(|(_, n)| n.trim_matches([' ', '.']))
+        })
+        .unwrap_or("This stage");
+    format!("**{name}** is done.\n\n- It covers the goal in one sentence and four things it must do.\n- The riskiest part is the phone layout, so that comes first.\n- One open question: should prices show with or without VAT? I'd show them with.\n\nThe write-up is in `docs/specs/idea.md`.")
 }
 
 /// Play back what Claude Code emits for one feature. Returns the closing reply.
@@ -495,6 +678,7 @@ fn demo(which: &str, sid: &str, cwd: &str) -> String {
             result(None, "toolu_w_1", "File created successfully.");
             "I made a mock of the sign-in screen in mock.html.".into()
         }
+        "show" => "Two directions for the hero, and the donut to go with them.\n\nshow: site/index.html\nshow: assets/hero.png\nshow: models/donut.glb".into(),
         "learn" => "Switched the scripts to pnpm.\n\nlearn: Use pnpm, not npm".into(),
         "stream" => {
             // A long reply sent in small bursts, like a fast model.
@@ -521,7 +705,7 @@ fn demo(which: &str, sid: &str, cwd: &str) -> String {
             "That was a lot of files. The context is filling up.".into()
         }
         _ => format!(
-            "No demo called {which}. Try work, stream, subagent, todos, plan, compact, background, rich, mock, learn or big."
+            "No demo called {which}. Try work, stream, subagent, todos, plan, compact, background, rich, mock, show, learn or big."
         ),
     }
 }

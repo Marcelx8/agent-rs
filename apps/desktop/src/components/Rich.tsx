@@ -2,8 +2,10 @@ import { createContext, memo, useContext, useEffect, useState, type ReactNode } 
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, Copy, Eye, Maximize2 } from "lucide-react";
-import { getState, showPreview } from "../state";
-import { Chart, parseChart } from "./Chart";
+import { openSnippet } from "../state";
+import { parseChart } from "../chartSpec";
+import { Chart } from "./Chart";
+import { PieceGuard } from "./Crash";
 
 /** Markdown from a session, with diagrams, charts, previews and roomy tables. */
 export const Md = memo(function Md({ text }: { text: string }) {
@@ -42,7 +44,11 @@ function codeOf(children: ReactNode): { lang: string; code: string } {
 const COMPONENTS: Components = {
   pre({ children }) {
     const { lang, code } = codeOf(children);
-    if (lang === "mermaid" || lang === "chart") return <Drawing lang={lang} code={code} />;
+    if (lang === "mermaid" || lang === "chart") return (
+        <PieceGuard what="this drawing" resetKey={code}>
+          <Drawing lang={lang} code={code} />
+        </PieceGuard>
+      );
     return <CodeBlock lang={lang} code={code} />;
   },
   table({ children }) {
@@ -51,7 +57,7 @@ const COMPONENTS: Components = {
         <div className="overflow-x-auto">
           <table>{children}</table>
         </div>
-        <ExpandButton onClick={(e) => showPreview({ title: "Table", markdown: tableMarkdown(e.currentTarget) })} />
+        <ExpandButton onClick={(e) => openSnippet({ title: "Table", markdown: tableMarkdown(e.currentTarget) })} />
       </div>
     );
   },
@@ -74,7 +80,7 @@ function Drawing({ lang, code }: { lang: string; code: string }) {
         {lang === "mermaid" ? "Drawing the diagram…" : "Drawing the chart…"}
       </div>
     );
-  if (lang === "mermaid") return <Wide title="Diagram" expand={() => showPreview({ title: "Diagram", mermaid: code })}><Diagram code={code} /></Wide>;
+  if (lang === "mermaid") return <Wide title="Diagram" expand={() => openSnippet({ title: "Diagram", mermaid: code })}><Diagram code={code} /></Wide>;
   return <ChartBlock code={code} />;
 }
 
@@ -116,12 +122,12 @@ function ChartBlock({ code }: { code: string }) {
   if (typeof spec === "string")
     return (
       <>
-        <p className="text-[12.5px] text-err">{spec}</p>
+        <p className="text-[12.5px] text-err-ink">{spec}</p>
         <CodeBlock lang="json" code={code} />
       </>
     );
   return (
-    <Wide title={spec.title ?? "Chart"} expand={() => showPreview({ title: spec.title ?? "Chart", chart: code })}>
+    <Wide title={spec.title ?? "Chart"} expand={() => openSnippet({ title: spec.title ?? "Chart", chart: code })}>
       <Chart spec={spec} />
     </Wide>
   );
@@ -129,7 +135,7 @@ function ChartBlock({ code }: { code: string }) {
 
 const PREVIEW_LANGS = new Set(["html", "svg", "xml"]);
 
-function CodeBlock({ lang, code }: { lang: string; code: string }) {
+export function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [copied, setCopied] = useState(false);
   const previewable = PREVIEW_LANGS.has(lang) && /<(html|body|div|svg|section|main|!doctype)/i.test(code);
   return (
@@ -155,7 +161,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
       {previewable && (
         <button
           type="button"
-          onClick={() => showPreview({ title: lang === "svg" ? "SVG preview" : "Mock preview", html: code, taskId: getState().selected ?? undefined })}
+          onClick={() => openSnippet({ title: lang === "svg" ? "SVG preview" : "Mock preview", html: code })}
           className="mt-[-0.3em] mb-2 inline-flex items-center gap-1 text-[12.5px] text-accent hover:underline [&_svg]:size-3.5"
         >
           <Eye />
@@ -199,8 +205,14 @@ function themeVars() {
   };
 }
 
+/** Light or dark, and which colours: a drawing made for one doesn't fit another. */
+function themeNow() {
+  const { theme, palette } = document.documentElement.dataset;
+  return `${theme ?? "dark"} ${palette ?? ""}`;
+}
+
 async function renderMermaid(code: string): Promise<string> {
-  const theme = document.documentElement.dataset.theme ?? "dark";
+  const theme = themeNow();
   const key = `${theme}\n${code}`;
   const hit = cache.get(key);
   if (hit) return hit;
@@ -217,10 +229,10 @@ async function renderMermaid(code: string): Promise<string> {
 }
 
 function useTheme() {
-  const [theme, setTheme] = useState(() => document.documentElement.dataset.theme);
+  const [theme, setTheme] = useState(themeNow);
   useEffect(() => {
-    const o = new MutationObserver(() => setTheme(document.documentElement.dataset.theme));
-    o.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    const o = new MutationObserver(() => setTheme(themeNow()));
+    o.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-palette"] });
     return () => o.disconnect();
   }, []);
   return theme;
@@ -243,7 +255,7 @@ export function Diagram({ code, fit = true }: { code: string; fit?: boolean }) {
   if (error)
     return (
       <div>
-        <p className="text-[12.5px] text-err mb-1">This diagram has a mistake, so here is its source. {error}</p>
+        <p className="text-[12.5px] text-err-ink mb-1">This diagram has a mistake, so here is its source. {error}</p>
         <pre className="!m-0">
           <code>{code}</code>
         </pre>

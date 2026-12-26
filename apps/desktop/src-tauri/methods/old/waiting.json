@@ -1,0 +1,118 @@
+{
+  "id": "waiting",
+  "name": "A bag page",
+  "idea": "A page for a bag",
+  "folder": "/tmp",
+  "method": {
+    "id": "spec-first",
+    "name": "Spec first",
+    "line": "Agree what you're making in writing, then build it and check it against that.",
+    "about": "The idea becomes a short written spec that you approve. Everything after it is judged against the spec instead of against a chat you half remember, and the check is done by a session that didn't write the code.",
+    "when": "A feature with more than one reasonable reading, or anything you'd be annoyed to redo.",
+    "avoid": "One-line fixes, or when you're still finding out what you want. Use Quick prototype for that.",
+    "from": "Spec-driven development, as in GitHub's Spec Kit and OpenSpec",
+    "goodFor": [
+      "build",
+      "agents"
+    ],
+    "stages": [
+      {
+        "id": "spec",
+        "name": "Spec",
+        "why": "Mistakes are cheapest to fix while they're still sentences.",
+        "brief": "Write a short spec for what the user wants. Read the folder first so it fits what's already there. Save it as docs/specs/ followed by a short name and .md (or beside the specs this project already has). Cover: the goal in one sentence, who it's for, what it must do as numbered, checkable statements, what it won't do, and open questions with the answer you'd pick. Keep it under a page. Don't write any code yet. In your reply, give the file's path, the numbered statements and the open questions.",
+        "session": "fresh",
+        "angles": [],
+        "gate": "you",
+        "backTo": null,
+        "rounds": 0,
+        "readsOnly": false,
+        "newEachRound": false,
+        "model": null
+      },
+      {
+        "id": "plan",
+        "name": "Plan",
+        "why": "Shows the size and order of the work before any of it is done.",
+        "brief": "Turn the approved spec into a plan: small steps in order, each with the files it touches and how you'll know it works. Add it to the end of the spec file. Point out the riskiest step. Don't write any code yet.",
+        "session": "previous",
+        "angles": [],
+        "gate": "you",
+        "backTo": null,
+        "rounds": 0,
+        "readsOnly": false,
+        "newEachRound": false,
+        "model": null
+      },
+      {
+        "id": "build",
+        "name": "Build",
+        "why": "A new session works from the spec alone, so gaps in the spec show up now instead of later.",
+        "brief": "Build what the approved spec and plan describe, one step at a time. After each step run the checks the plan names and tick the step off in the spec file. If the spec turns out to be wrong, say so in your reply instead of quietly doing something else.",
+        "session": "fresh",
+        "angles": [],
+        "gate": "none",
+        "backTo": null,
+        "rounds": 0,
+        "readsOnly": false,
+        "newEachRound": false,
+        "model": null
+      },
+      {
+        "id": "check",
+        "name": "Check",
+        "why": "Whoever wrote the code reads it as they meant it. Fresh eyes read what's there.",
+        "brief": "Check the work against the spec. Take each numbered statement in turn and look at the code or run it: met, not met or can't tell, with the evidence. Run the project's own tests. Judge only what the spec asks for, not taste.",
+        "session": "fresh",
+        "angles": [],
+        "gate": "check",
+        "backTo": "build",
+        "rounds": 3,
+        "readsOnly": true,
+        "newEachRound": false,
+        "model": null
+      }
+    ],
+    "source": "builtin"
+  },
+  "state": "waiting",
+  "why": "gate",
+  "steps": [
+    {
+      "stage": 0,
+      "round": 1,
+      "copies": [
+        {
+          "task": "t0-1-0",
+          "state": "done",
+          "angle": null,
+          "output": "The spec"
+        }
+      ],
+      "passed": null,
+      "picked": null,
+      "note": "Keep it small",
+      "at": 0
+    },
+    {
+      "stage": 1,
+      "round": 1,
+      "copies": [
+        {
+          "task": "t0-1-0",
+          "state": "done",
+          "angle": null,
+          "output": "The plan"
+        }
+      ],
+      "passed": null,
+      "picked": null,
+      "note": null,
+      "at": 0
+    }
+  ],
+  "fixing": null,
+  "main": null,
+  "created": 0,
+  "updated": 0
+}

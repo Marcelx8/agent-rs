@@ -8,7 +8,7 @@ import {
   Folder,
   MoreHorizontal,
   Network,
-  PanelRight,
+  PanelRight, Shapes,
   Pencil,
   RotateCcw,
   ShieldCheck,
@@ -16,16 +16,19 @@ import {
 } from "lucide-react";
 import { api, type Level, type Task } from "../api";
 import { AGENT_INFO } from "../agents";
-import { toggleContext, useApp } from "../state";
+import { closeStudio, openStudio, toggleContext, useApp } from "../state";
 import { localModelName } from "../session";
 import { scVar } from "../session";
-import { backendLabel, LEVELS, money, shortPath } from "../format";
+import { backendLabel, LEVELS, money } from "../format";
 import { AgentMark } from "./AgentMark";
 import { Composer } from "./Composer";
 import { ModelPicker } from "./ModelPicker";
+import { Place } from "./Place";
+import { RunStrip } from "./RunViews";
 import { Transcript } from "./Transcript";
 import { Button, IconButton, inputClass, Lamp } from "./ui";
 import { shortcut } from "../platform";
+import { APP } from "../name";
 
 // The terminal (and xterm) loads only when a terminal session opens.
 const TerminalPane = lazy(() => import("./TerminalPane").then((m) => ({ default: m.TerminalPane })));
@@ -42,14 +45,15 @@ export function TaskView({ task, themeKey }: { task: Task; themeKey: string }) {
   return (
     <section className="flex-1 min-w-0 flex flex-col">
       <Header task={task} state={state} error={live?.error ?? null} />
+      {task.run && <RunStrip task={task} />}
       {task.mode === "terminal" ? (
         <Suspense fallback={<div className="flex-1" />}>
           <TerminalPane key={task.id} task={task} running={state === "running"} themeKey={themeKey} />
         </Suspense>
       ) : (
-        <>
+        <div className="relative flex-1 min-h-0 flex flex-col">
           {entries.length === 0 && !streaming ? (
-            <div className="flex-1 grid place-items-center text-center px-8">
+            <div className="flex-1 grid place-items-center text-center px-8 pb-[var(--composer-h,140px)]">
               <div className="max-w-[420px] flex flex-col items-center">
                 <AgentMark agent={task.agent} size={40} />
                 {task.role === "main" ? (
@@ -75,7 +79,7 @@ export function TaskView({ task, themeKey }: { task: Task; themeKey: string }) {
             <Transcript task={task} entries={entries} streaming={streaming} pending={pending} active={state === "running" || state === "waiting" || state === "starting"} />
           )}
           {!task.archived && <Composer taskId={task.id} state={state} />}
-        </>
+        </div>
       )}
     </section>
   );
@@ -99,7 +103,7 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
 
   const remove = async () => {
     setMenu(false);
-    if (window.confirm(`Delete "${task.name}" and its log from agent-rs? ${AGENT_INFO[task.agent].label}'s own copy of the conversation stays on disk.`)) {
+    if (window.confirm(`Delete "${task.name}" and its log from ${APP}? ${AGENT_INFO[task.agent].label}'s own copy of the conversation stays on disk.`)) {
       await api.deleteTask(task.id);
     }
   };
@@ -107,7 +111,7 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
   const running = state === "running" || state === "starting" || state === "waiting";
 
   return (
-    <header className="border-b border-line bg-panel px-5 py-2.5 relative" style={scVar(task)}>
+    <header className="@container shrink-0 z-20 border-b border-line bg-panel px-5 py-2.5 relative" style={scVar(task)}>
       <span className="swatch absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-r-full" aria-hidden />
       <div className="flex items-center gap-3 min-h-8">
         <span className="relative shrink-0">
@@ -116,7 +120,7 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
             <Lamp state={state} />
           </span>
         </span>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-[110px] flex-1">
           {editing ? (
             <input
               autoFocus
@@ -150,10 +154,15 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
             ) : (
               <span className="inline-flex items-center gap-1 min-w-0" title={task.cwd}>
                 <Folder />
-                <span className="truncate">{shortPath(task.cwd)}</span>
+                <Place task={task} />
               </span>
             )}
-            <span className="shrink-0">{AGENT_INFO[task.agent].label}{task.backend.kind === "wsl" ? ` in ${backendLabel(task)}` : ""}</span>
+            <span className="shrink-0 @max-[820px]:hidden">{AGENT_INFO[task.agent].label}{task.backend.kind === "wsl" ? ` in ${backendLabel(task)}` : ""}</span>
+            {task.readsOnly && (
+              <span className="shrink-0" title="A checking session: it has no tools that change files.">
+                Reads only
+              </span>
+            )}
             {money(task.totalCostUsd) && <span className="shrink-0">{money(task.totalCostUsd)} so far</span>}
           </p>
         </div>
@@ -166,7 +175,7 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
               aria-label="Trust level"
               value={task.level}
               onChange={(e) => api.setLevel(task.id, e.target.value as Level)}
-              className="h-7 rounded-md border border-line bg-base pl-7 pr-2 text-[13px]"
+              className="h-7 rounded-md border border-line bg-base pl-7 pr-2 text-[13px] @max-[600px]:w-7 @max-[600px]:pr-0"
             >
               {LEVELS.map((l) => (
                 <option key={l.value} value={l.value}>
@@ -176,12 +185,19 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
             </select>
           </label>
         )}
-        {task.mode === "terminal" && state === "running" && (
-          <Button small tone="quiet" onClick={() => api.ptyKill(task.id)}>
+        {task.mode === "chat" && !task.archived && state !== "stopped" && (
+          <Button small tone="quiet" aria-label="End session" onClick={() => api.stop(task.id)} title="End session: stops the Claude Code process. Sending again resumes the conversation.">
             <CircleStop />
-            Close terminal
+            <span className="whitespace-nowrap @max-[680px]:hidden">End session</span>
           </Button>
         )}
+        {task.mode === "terminal" && state === "running" && (
+          <Button small tone="quiet" aria-label="Close terminal" title="Close terminal" onClick={() => api.ptyKill(task.id)}>
+            <CircleStop />
+            <span className="whitespace-nowrap @max-[680px]:hidden">Close terminal</span>
+          </Button>
+        )}
+        <StudioToggle />
         <ContextToggle />
         <div className="relative">
           <IconButton label="More" onClick={() => setMenu((m) => !m)} aria-expanded={menu}>
@@ -209,13 +225,22 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
           )}
         </div>
       </div>
-      {error && state === "error" && <p className="text-err text-[13px] mt-1.5 pl-[42px]">{error}</p>}
+      {error && state === "error" && <p className="text-err-ink text-[13px] mt-1.5 pl-[42px]">{error}</p>}
     </header>
   );
 }
 
+function StudioToggle() {
+  const open = useApp((s) => s.studio.open);
+  return (
+    <IconButton label={`${open ? "Close" : "Open"} the Studio (${shortcut("O")})`} onClick={() => (open ? closeStudio() : openStudio())} aria-pressed={open}>
+      <Shapes />
+    </IconButton>
+  );
+}
+
 function ContextToggle() {
-  const open = useApp((s) => s.contextOpen);
+  const open = useApp((s) => s.contextOpen && !s.studio.open);
   return (
     <IconButton label={`${open ? "Hide" : "Show"} the details panel (${shortcut("I")})`} onClick={() => toggleContext()} aria-pressed={open}>
       <PanelRight />
@@ -244,11 +269,12 @@ function ModelChip({ task, busy }: { task: Task; busy: boolean }) {
 
   // A local session uses whatever llama-server has loaded: name it.
   const loaded = useApp((s) => s.connections?.local?.models?.[0]);
+  const name = task.model ?? (task.agent === "local" && loaded ? localModelName(loaded) : "Default model");
   return (
     <div className="relative">
-      <Button small tone="quiet" onClick={() => setOpen((o) => !o)} aria-expanded={open} title="Model">
+      <Button small tone="quiet" onClick={() => setOpen((o) => !o)} aria-expanded={open} title={`Model: ${name}`} aria-label={`Model: ${name}`}>
         <Box />
-        <span className="max-w-[160px] truncate">{task.model ?? (task.agent === "local" && loaded ? localModelName(loaded) : "Default model")}</span>
+        <span className="max-w-[160px] @max-[640px]:hidden truncate">{name}</span>
         <ChevronDown className="!size-3 opacity-60" />
       </Button>
       {open && (
@@ -258,7 +284,7 @@ function ModelChip({ task, busy }: { task: Task; busy: boolean }) {
           <p className="text-[12px] text-muted">
             {busy ? "Stop the current turn first. " : ""}It applies from the next start; the conversation carries on.
           </p>
-          {error && <p className="text-[12px] text-err">{error}</p>}
+          {error && <p className="text-[12px] text-err-ink">{error}</p>}
           <div className="flex justify-end gap-2 pt-1">
             <Button small tone="quiet" onClick={() => setOpen(false)}>
               Cancel
@@ -300,7 +326,7 @@ function MenuItem({ children, onClick, danger, icon }: { children: ReactNode; on
       type="button"
       onClick={onClick}
       className={`flex items-center gap-2 w-full text-left px-3 py-1.5 text-[13px] hover:bg-raised [&_svg]:size-[14px] [&_svg]:shrink-0 ${
-        danger ? "text-err" : "[&_svg]:text-muted"
+        danger ? "text-err-ink" : "[&_svg]:text-muted"
       }`}
     >
       {icon}

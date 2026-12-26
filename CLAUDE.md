@@ -2,6 +2,8 @@
 
 Personal plan-first agent with trust gates, written in Rust. A single `agent` binary plans work with Claude, runs each step in a cold worker, and checks every tool call against a gate before it runs.
 
+The name people see or hear is `APP` in `apps/desktop/src/name.ts` and nowhere else: Rust reads it through `env!("APP_NAME")` / `crate::APP`, and docs/GUIDE.md writes `{app}`. The repository, crates, Tauri identifier, productName, exe, data folder, saved keys, the `agentrs` tools and the `[agent-rs]` marker stay as they are whatever the app is called, so sessions, settings and installs stay put.
+
 ## Read first
 
 - `docs/PLAN.md` is the source of truth: design, types, gate rules, milestones, verified API details. Don't change the design without asking.

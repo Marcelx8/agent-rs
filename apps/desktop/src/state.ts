@@ -1,4 +1,7 @@
 import { useLayoutEffect, useSyncExternalStore } from "react";
+import { parseReply } from "./session";
+import { nameOf, shownAt, type Shown } from "./studio";
+import { createSaver, type SaveStatus } from "./settingsSaver";
 import {
   api,
   on,
@@ -9,10 +12,13 @@ import {
   type Live,
   type LogEntry,
   type LoginCheck,
+  type Method,
   type ModelOption,
+  type ScreenLook,
   type Settings,
   type SlashCommand,
   type Task,
+  type Run,
 } from "./api";
 
 interface State {
@@ -23,7 +29,13 @@ interface State {
   /** Text being written right now, per task. */
   streaming: Record<string, string>;
   selected: string | null;
+  /** A message to scroll to, once its session is drawn. */
+  jump: { taskId: string; ts: number } | null;
   settings: Settings | null;
+  /** How the last change to the settings went. */
+  save: { status: SaveStatus; canUndo: boolean };
+  /** Why the voice command key doesn't work, when another app has it. */
+  keyError: string | null;
   /** Sign-in state per agent, for the default backend. */
   agents: Partial<Record<Agent, AgentStatus>>;
   checkingAgents: boolean;
@@ -37,18 +49,31 @@ interface State {
   signIn: Agent | null;
   /** The right-hand panel with the selected session's details. */
   contextOpen: boolean;
+  /** The window is too small for the details panel to sit beside the chat. */
+  narrow: boolean;
   /** The left-hand list of sessions; closed, it shrinks to a strip of icons. */
   railOpen: boolean;
   connections: Connections | null;
   checkingConnections: boolean;
-  /** A file or snippet shown in the preview window. */
-  preview: Preview | null;
+  /** The Studio beside the chat, and what each session last had open in it. */
+  studio: { open: boolean; full: boolean; at: Record<string, StudioAt> };
   /** What happened across all sessions, newest last. */
+  /** Methods at work, and the ones that finished. */
+  runs: Record<string, Run>;
+  /** The Methods window: which page is open, or null. */
+  methods: MethodsAt | null;
   feed: FeedItem[];
+  /** The screen-reading panel: open, with the latest look if there is one. */
+  screen: { open: boolean; look: ScreenLook | null };
   /** When the activity list was last opened. */
   feedSeen: number;
   ready: boolean;
 }
+
+export type MethodsAt =
+  | { page: "library" | "learn" | "runs" | "skills"; id?: string }
+  /** One that isn't saved, ready to start: `from` is the session whose message it came from. */
+  | { page: "try"; id?: undefined; method: Method; idea: string; folder: string; from: string };
 
 export type FeedKind = "started" | "finished" | "needs_you" | "error" | "ended" | "new";
 export interface FeedItem {
@@ -58,18 +83,49 @@ export interface FeedItem {
   text: string;
 }
 
-export interface Preview {
+/** A file on disk: in a session's folder, or one you picked (no session, its path is a number). */
+export interface StudioFile {
+  taskId: string | null;
+  path: string;
+  name: string;
+}
+/** Something from a reply that has no file: a mock, a diagram, a chart or a table. */
+export interface Snippet {
   title: string;
-  /** A file in the task's folder, read through the app. */
-  taskId?: string;
-  path?: string;
-  /** Or the markup itself, from a code block. */
   html?: string;
-  /** A diagram, chart or table from a reply, opened larger. */
   mermaid?: string;
   chart?: string;
   markdown?: string;
 }
+export type StudioTab = "files" | "changes" | "site" | "design";
+/** Something asked of the Design tab from outside it: by a reply, a voice command or the main session. */
+export interface DesignAsk {
+  /** The session whose folder it's about. */
+  taskId: string;
+  path?: string;
+  /** A page to fill in. The user presses Read. */
+  address?: string;
+  theme?: string;
+  change?: { name: string; value: string }[];
+  then?: "undo" | "redo" | "keep";
+}
+export interface StudioAt {
+  tab: StudioTab;
+  /** The button pressed above the list of files, "Pictures" for one. Kept while a file is open. */
+  filter?: string | null;
+  file?: StudioFile | null;
+  snippet?: Snippet | null;
+  /** The page of a dev server you're on. */
+  site?: string;
+  design?: DesignAsk | null;
+  /** The session whose design system is open, when it isn't this one: the main session can show any. */
+  designOf?: string;
+  /** A few versions of one thing, side by side. */
+  takes?: { title: string; files: StudioFile[] } | null;
+}
+
+/** Under this width the details panel would squeeze the chat. */
+const small = window.matchMedia("(max-width: 1080px)");
 
 let state: State = {
   tasks: {},
@@ -77,18 +133,25 @@ let state: State = {
   logs: {},
   streaming: {},
   selected: null,
+  jump: null,
   settings: null,
+  save: { status: { phase: "idle" }, canUndo: false },
+  keyError: null,
   agents: {},
   checkingAgents: false,
   models: {},
   claudeLogin: { check: null, checking: false },
   commands: {},
   signIn: null,
-  contextOpen: localStorage.getItem("agentrs.context") !== "closed",
+  contextOpen: !small.matches && localStorage.getItem("agentrs.context") !== "closed",
+  narrow: small.matches,
   railOpen: localStorage.getItem("agentrs.rail") !== "closed",
   connections: null,
   checkingConnections: false,
-  preview: null,
+  studio: { open: false, full: false, at: {} },
+  screen: { open: false, look: null },
+  runs: {},
+  methods: null,
   feed: loadFeed(),
   feedSeen: Number(localStorage.getItem("agentrs.feedSeen") ?? 0),
   ready: false,
@@ -206,6 +269,17 @@ export async function selectTask(id: string | null) {
   }
 }
 
+/** Open a session at something that was said in it. */
+export async function openAt(taskId: string, ts: number) {
+  set({ jump: { taskId, ts } });
+  await selectTask(taskId);
+}
+
+/** The message is on screen (or isn't there any more). */
+export function jumped() {
+  set({ jump: null });
+}
+
 /** Run once the browser has painted what was just rendered. */
 function afterPaint(fn: () => void) {
   requestAnimationFrame(() => setTimeout(fn, 0));
@@ -215,11 +289,31 @@ export function setSettings(settings: Settings) {
   set({ settings });
 }
 
-/** Save settings and show them. */
-export async function saveSettings(settings: Settings) {
-  await api.saveSettings(settings);
-  set({ settings });
-}
+const saver = createSaver<Settings>({
+  read: () => state.settings!,
+  show: setSettings,
+  write: api.saveSettings,
+  onStatus: (status, canUndo) => set({ save: { status, canUndo } }),
+  onSaved: (before, now) => {
+    if (!now.voice.commands) set({ keyError: null });
+    // The voice command key may be taken by another app: ask, so it can say so.
+    else if (before.voice.hotkey !== now.voice.hotkey || !before.voice.commands || state.keyError)
+      api.setVoiceHotkey().then(
+        () => set({ keyError: null }),
+        (e) => set({ keyError: String(e) }),
+      );
+  },
+});
+
+/** Change some settings: they show at once and are saved a moment later. */
+export const changeSettings = saver.change;
+/** Save what is waiting now. False when it couldn't be saved. */
+/** True while a slider is dragged: the drag is saved once, when it ends. */
+export const holdSettings = saver.hold;
+export const flushSettings = saver.flush;
+export const undoSettings = saver.undo;
+export const retrySettings = saver.retry;
+export const freshSettings = saver.fresh;
 
 const backendKey = (b: Backend) => (b.kind === "wsl" ? `wsl:${b.distro ?? ""}` : "native");
 
@@ -246,9 +340,33 @@ export async function loadModels(agent: Agent, backend: Backend): Promise<ModelO
 }
 
 export function toggleContext(open?: boolean) {
-  const next = open ?? !state.contextOpen;
-  localStorage.setItem("agentrs.context", next ? "open" : "closed");
+  // The Studio takes the panel's place while it's open.
+  const next = open ?? (state.studio.open || !state.contextOpen);
+  if (next && state.studio.open) closeStudio();
+  // In a small window it's a quick look, not a choice to remember.
+  if (!state.narrow) localStorage.setItem("agentrs.context", next ? "open" : "closed");
   set({ contextOpen: next });
+}
+
+small.addEventListener("change", () =>
+  set({ narrow: small.matches, contextOpen: !small.matches && localStorage.getItem("agentrs.context") !== "closed" }),
+);
+
+/** Open the screen-reading panel, with a look to show if there is one. */
+export function openMethods(at: MethodsAt = { page: "library" }) {
+  set({ methods: at });
+}
+
+export function closeMethods() {
+  set({ methods: null });
+}
+
+export function openScreen(look?: ScreenLook) {
+  set((s) => ({ screen: { open: true, look: look ?? s.screen.look } }));
+}
+
+export function closeScreen() {
+  set((s) => ({ screen: { ...s.screen, open: false } }));
 }
 
 export function toggleRail(open?: boolean) {
@@ -257,8 +375,50 @@ export function toggleRail(open?: boolean) {
   set({ railOpen: next });
 }
 
-export function showPreview(p: Preview | null) {
-  set({ preview: p });
+/** Open the Studio on something, for the session it belongs to or the one you're in. */
+export function openStudio(at?: Partial<StudioAt>, opts: { full?: boolean; taskId?: string } = {}) {
+  const id = opts.taskId ?? state.selected;
+  if (!id) return;
+  set((s) => {
+    const was = s.studio.at[id] ?? { tab: "files" as const };
+    // One thing at a time: a file, a snippet or a few takes.
+    const next = at && ("file" in at || "snippet" in at || "takes" in at) ? { file: null, snippet: null, takes: null } : at?.design ? { designOf: at.design.taskId } : {};
+    return { studio: { open: true, full: opts.full ?? s.studio.full, at: { ...s.studio.at, [id]: { ...was, ...next, ...at } } } };
+  });
+}
+export const openFile = (file: StudioFile, opts?: { full?: boolean; taskId?: string }) => openStudio({ tab: "files", file }, opts);
+/** Something a reply points at: a file of that session, or a page of a dev server. */
+export function openShown(taskId: string, what: Shown, opts?: { full?: boolean; taskId?: string }) {
+  if ("path" in what && isDesign(what.path)) return openStudio({ tab: "design", design: { taskId, path: what.path } }, { taskId, ...opts });
+  if ("site" in what) openStudio({ tab: "site", site: what.site }, { taskId, ...opts });
+  else openFile({ taskId, path: what.path, name: nameOf(what.path) }, { taskId, ...opts });
+}
+/** Files that say a design system rather than hold content. */
+const isDesign = (path: string) => /\.(?:tokens|resolver)\.json$|(?:^|[/\\])DESIGN\.md$/i.test(path);
+/** Puts what a session just made beside the chat, unless you're busy with something there. */
+async function showNew(taskId: string, lines: string[]) {
+  const what = lines.map(shownAt).find((x) => x);
+  if (!what || !state.settings?.studioAuto || small.matches) return;
+  if ("path" in what) {
+    try {
+      await api.studioStat(taskId, what.path);
+    } catch {
+      return; // it isn't there, or it's outside the folder
+    }
+  }
+  const { open, full, at } = state.studio;
+  const now = at[taskId];
+  // Mid-review, or choosing between takes: the card under the reply waits.
+  if (state.selected !== taskId || (open && (full || now?.takes || now?.tab === "changes"))) return;
+  openShown(taskId, what);
+}
+/** A diagram, chart, table or mock from a reply, over the whole window. */
+export const openSnippet = (snippet: Snippet) => openStudio({ tab: "files", snippet }, { full: true });
+export function closeStudio() {
+  set((s) => ({ studio: { ...s.studio, open: false, full: false } }));
+}
+export function studioFull(full: boolean) {
+  set((s) => ({ studio: { ...s.studio, full } }));
 }
 
 /** Check the network, providers and the local model. */
@@ -391,11 +551,29 @@ async function start() {
         pushFeed({ ts: Date.now(), taskId: t.id, kind: "new", text: "Started by the main session" });
       set((s) => ({ tasks: { ...s.tasks, [t.id]: t } }));
     }),
+    on<Run>("run-updated", (r) => set((s) => ({ runs: { ...s.runs, [r.id]: r } }))),
+    on<{ id: string }>("run-deleted", ({ id }) =>
+      set((s) => {
+        const runs = { ...s.runs };
+        delete runs[id];
+        return { runs };
+      }),
+    ),
     on<{ taskId: string }>("task-deleted", ({ taskId }) =>
       set((s) => {
-        const tasks = { ...s.tasks };
-        delete tasks[taskId];
-        return { tasks, selected: s.selected === taskId ? null : s.selected };
+        const drop = <T,>(of: Record<string, T>) => {
+          const left = { ...of };
+          delete left[taskId];
+          return left;
+        };
+        return {
+          tasks: drop(s.tasks),
+          live: drop(s.live),
+          logs: drop(s.logs),
+          streaming: drop(s.streaming),
+          commands: drop(s.commands),
+          selected: s.selected === taskId ? null : s.selected,
+        };
       }),
     ),
     on<Live>("task-live", (l) => {
@@ -411,6 +589,11 @@ async function start() {
       }
       // A local turn just ended, well or badly: llama-server may have come or
       // gone, so bring the connections icon up to date.
+      if (entry.kind === "assistant" && !entry.parent && !entry.error) {
+        const said = ((entry.message?.content ?? []) as { type: string; text?: string }[]).filter((b) => b.type === "text").at(-1)?.text;
+        const show = said ? parseReply(said).show : [];
+        if (show.length) void showNew(taskId, show);
+      }
       if (state.tasks[taskId]?.agent === "local" && (entry.kind === "result" || entry.tone === "err")) void refreshConnections();
       set((s) => {
         const done = entry.kind === "assistant" || entry.kind === "result" || entry.kind === "session_end";
@@ -456,23 +639,31 @@ async function start() {
         return { models };
       });
     }),
+    // The main session's show_file.
+    on<{ taskId: string; path?: string; site?: string; design?: Omit<DesignAsk, "taskId"> }>("studio-show", ({ taskId, path, site, design }) => {
+      const at = state.selected ?? taskId;
+      if (design) return openStudio({ tab: "design", design: { ...design, taskId } }, { taskId: at });
+      openShown(taskId, site ? { site } : { path: path ?? "" }, { taskId: at });
+    }),
     on<{ taskId: string; text: string }>("task-delta", ({ taskId, text }) => queueDelta(taskId, text)),
     on<{ taskId: string }>("task-delta-reset", ({ taskId }) => {
       pendingDeltas.delete(taskId);
       set((s) => ({ streaming: { ...s.streaming, [taskId]: "" } }));
     }),
   ]);
-  const [tasks, live, settings, login] = await Promise.all([
+  const [tasks, live, settings, login, runs] = await Promise.all([
     api.listTasks(),
     api.liveStates(),
     api.getSettings(),
     api.claudeLoginInfo(),
+    api.runsList(),
   ]);
   set({
     claudeLogin: { check: login.check, checking: login.checking },
     tasks: Object.fromEntries(tasks.map((t) => [t.id, t])),
     live: Object.fromEntries(live.map((l) => [l.taskId, l])),
     settings,
+    runs: Object.fromEntries(runs.map((r) => [r.id, r])),
     ready: true,
   });
   // Come back where you left off: the last session you had open, else the main session.

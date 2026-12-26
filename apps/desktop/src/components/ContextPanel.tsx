@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Bot, Check, Circle, CircleDot, Eye, FileText, Folder, Network, PanelRightClose } from "lucide-react";
+import { Bot, Check, Circle, CircleDot, Folder, Network, PanelRightClose } from "lucide-react";
 import { api, type LogEntry, type Task } from "../api";
 import { AGENT_INFO } from "../agents";
-import { selectTask, showPreview, toggleContext, timed, useApp, useNow, useRenderTimer } from "../state";
+import { selectTask, openFile, openStudio, toggleContext, timed, useApp, useNow, useRenderTimer } from "../state";
 import { BUSY, sessionLine } from "../status";
-import { canPreview, localModelName, PALETTE_SIZE, scVar } from "../session";
+import { fileOf, folderOf, kindOf, nameOf } from "../studio";
+import { localModelName, PALETTE_SIZE, scVar } from "../session";
 import { serviceFor, ServiceIcon, type Service } from "../services";
 import { shortPath, toolTitle } from "../format";
 import { Resizer, useStoredWidth } from "./Panels";
+import { KindIcon } from "./studio/parts";
+import { Place } from "./Place";
 import { Md } from "./Rich";
 import { IconButton, Lamp } from "./ui";
 import { shortcut } from "../platform";
@@ -32,10 +35,8 @@ function digest(entries: LogEntry[]) {
         subagents++;
         continue;
       }
-      const path = b.input?.file_path;
-      if ((b.name === "Write" || b.name === "Edit" || b.name === "MultiEdit") && typeof path === "string") {
-        files.set(path, (files.get(path) ?? 0) + 1);
-      }
+      const path = fileOf(b.name, b.input);
+      if (path) files.set(path, (files.get(path) ?? 0) + 1);
       const service = serviceFor(b.name, b.input);
       const key = service.label;
       const cur = services.get(key);
@@ -55,13 +56,19 @@ function digest(entries: LogEntry[]) {
 export function ContextPanel({ task }: { task: Task }) {
   useRenderTimer("details");
   const [width, setWidth, initial] = useStoredWidth("context", 300, 240, 520);
+  const over = useApp((s) => s.narrow);
   const entries = useApp((s) => s.logs[task.id]) ?? EMPTY;
   const d = useMemo(() => timed("digest", () => digest(entries)), [entries]);
 
   return (
     <>
-      <Resizer label="Resize the details panel" side="right" width={width} onWidth={setWidth} initial={initial} onCollapse={() => toggleContext(false)} />
-      <aside style={{ width }} className="shrink-0 flex flex-col bg-panel border-l border-line min-h-0" aria-label="Session details">
+      {!over && (
+        <Resizer label="Resize the details panel" side="right" width={width} onWidth={setWidth} initial={initial} onCollapse={() => toggleContext(false)} />
+      )}
+      {/* In a small window it lies over the chat instead of squeezing it. */}
+      <aside
+        style={{ width, boxShadow: over ? "var(--c-shadow)" : undefined }}
+        className={`flex flex-col bg-panel border-l border-line min-h-0 ${over ? "absolute right-0 inset-y-0 z-30" : "shrink-0"}`} aria-label="Session details">
         <div className="flex items-center gap-2 px-4 h-[53px] border-b border-line shrink-0">
           <p className="font-medium flex-1">Details</p>
           <IconButton label={`Hide the details panel (${shortcut("I")})`} onClick={() => toggleContext(false)}>
@@ -94,20 +101,24 @@ export function ContextPanel({ task }: { task: Task }) {
             <Section title="Files changed" aside={String(d.files.length)}>
               <ul className="space-y-0.5">
                 {d.files.slice(0, 30).map(([path, n]) => (
-                  <li key={path} className="group flex items-center gap-2 min-w-0 rounded-md px-1.5 py-1 -mx-1.5 hover:bg-raised">
-                    <FileText className="size-3.5 text-muted shrink-0" />
-                    <span className="truncate flex-1 font-mono text-[12px]" title={path}>
-                      {path.replace(/^.*[\\/]/, "")}
-                    </span>
-                    {n > 1 && <span className="text-[11.5px] text-muted">{n}×</span>}
-                    {canPreview(path) && (
-                      <IconButton label={`Preview ${path.replace(/^.*[\\/]/, "")}`} className="size-6" onClick={() => showPreview({ title: path.replace(/^.*[\\/]/, ""), taskId: task.id, path })}>
-                        <Eye />
-                      </IconButton>
-                    )}
+                  <li key={path}>
+                    <button
+                      type="button"
+                      title={`${path}. Opens in the Studio.`}
+                      onClick={() => openFile({ taskId: task.id, path, name: nameOf(path) })}
+                      className="group flex items-center gap-2 w-[calc(100%+12px)] min-w-0 rounded-md px-1.5 py-1 -mx-1.5 text-left hover:bg-raised"
+                    >
+                      <KindIcon kind={kindOf(path)} className="size-3.5 text-muted shrink-0" />
+                      <span className="truncate font-mono text-[12px]">{nameOf(path)}</span>
+                      <span className="truncate flex-1 text-[11.5px] text-muted">{shortPath(folderOf(path)).split(/[\\/]/).pop()}</span>
+                      {n > 1 && <span className="text-[11.5px] text-muted">{n}×</span>}
+                    </button>
                   </li>
                 ))}
               </ul>
+              <button type="button" className="mt-1.5 text-[12.5px] text-accent hover:underline" onClick={() => openStudio({ tab: "changes" })}>
+                Go through the changes
+              </button>
             </Section>
           )}
           {(d.services.length > 0 || d.subagents > 0) && (
@@ -115,7 +126,7 @@ export function ContextPanel({ task }: { task: Task }) {
               <div className="flex flex-wrap gap-1.5">
                 {d.subagents > 0 && (
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-line pl-1 pr-2.5 py-0.5">
-                    <span className="grid place-items-center size-[18px] rounded-full bg-accent/14 text-accent">
+                    <span className="grid place-items-center size-[18px] rounded-full bg-accent/14 text-accent-ink">
                       <Bot className="size-3" />
                     </span>
                     Subagents <span className="text-muted">{d.subagents}</span>
@@ -256,7 +267,7 @@ function About({ task }: { task: Task }) {
         <dt className="text-muted">Folder</dt>
         <dd className="truncate flex items-center gap-1" title={task.cwd}>
           <Folder className="size-3 text-muted shrink-0" />
-          <span className="truncate">{shortPath(task.cwd)}</span>
+          <Place task={task} />
         </dd>
         {task.totalCostUsd > 0 && (
           <>

@@ -1,0 +1,288 @@
+[
+  {
+    "id": "spec-first",
+    "name": "Spec first",
+    "line": "Agree what you're making in writing, then build it and check it against that.",
+    "about": "The idea becomes a short written spec that you approve. Everything after it is judged against the spec instead of against a chat you half remember, and the check is done by a session that didn't write the code.",
+    "when": "A feature with more than one reasonable reading, or anything you'd be annoyed to redo.",
+    "avoid": "One-line fixes, or when you're still finding out what you want. Use Quick prototype for that.",
+    "from": "Spec-driven development, as in GitHub's Spec Kit and OpenSpec",
+    "goodFor": ["build", "agents"],
+    "stages": [
+      { "id": "spec", "name": "Spec", "why": "Mistakes are cheapest to fix while they're still sentences.", "brief": "Write a short spec for what the user wants. Read the folder first so it fits what's already there. Save it as docs/specs/ followed by a short name and .md (or beside the specs this project already has). Cover: the goal in one sentence, who it's for, what it must do as numbered, checkable statements, what it won't do, and open questions with the answer you'd pick. Keep it under a page. Don't write any code yet. In your reply, give the file's path, the numbered statements and the open questions.", "gate": "you" },
+      { "id": "plan", "name": "Plan", "session": "previous", "why": "Shows the size and order of the work before any of it is done.", "brief": "Turn the approved spec into a plan: small steps in order, each with the files it touches and how you'll know it works. Add it to the end of the spec file. Point out the riskiest step. Don't write any code yet.", "gate": "you" },
+      { "id": "build", "name": "Build", "why": "A new session works from the spec alone, so gaps in the spec show up now instead of later.", "brief": "Build what the approved spec and plan describe, one step at a time. After each step run the checks the plan names and tick the step off in the spec file. If the spec turns out to be wrong, say so in your reply instead of quietly doing something else." },
+      { "id": "check", "name": "Check", "why": "Whoever wrote the code reads it as they meant it. Fresh eyes read what's there.", "brief": "Check the work against the spec. Take each numbered statement in turn and look at the code or run it: met, not met or can't tell, with the evidence. Run the project's own tests. Judge only what the spec asks for, not taste.", "readsOnly": true, "gate": "check", "backTo": "build", "rounds": 3 }
+    ]
+  },
+  {
+    "id": "explore-plan-build",
+    "name": "Explore, plan, build",
+    "line": "Look around first, agree the plan, then make the change and have it reviewed.",
+    "about": "The everyday way to work on code you didn't write yesterday. Reading comes before planning, planning comes before editing, and you see the plan before anything changes.",
+    "when": "Changes and fixes in an existing project, especially an unfamiliar one.",
+    "avoid": "Brand new projects, where there's nothing to explore yet. Use Spec first.",
+    "from": "Anthropic's own advice for Claude Code",
+    "goodFor": ["build"],
+    "stages": [
+      { "id": "explore", "name": "Explore", "why": "Most wrong fixes come from not having seen the other place that does the same thing.", "brief": "Find out how this part of the project works before anything changes. Read the code that matters, follow how it's called, and find what already does something similar. Don't change any files. Reply with: how it works now in a few sentences, the files that matter and why, and anything surprising.", "readsOnly": true },
+      { "id": "plan", "name": "Plan", "session": "previous", "why": "Thirty seconds of reading here saves an hour of undoing.", "brief": "Propose how to do it: the smallest change that does the whole job, the files it touches in order, how you'll test it, and one alternative you decided against with the reason. Don't change any files yet.", "readsOnly": true, "gate": "you" },
+      { "id": "build", "name": "Build", "session": "previous", "why": "Same session, so everything it learned is still in its head.", "brief": "Go ahead with the approved plan. Match the style of the code around it. Add or update a test that would fail without the change, and run the tests." },
+      { "id": "review", "name": "Review", "why": "A reviewer that hasn't seen the reasoning can't be talked round by it.", "brief": "Review the change that was just made (git diff shows it, if this is a git project). Look for real bugs, cases that were missed, and anything that breaks what was there. Run the tests. Leave style alone unless it hides a bug.", "readsOnly": true, "gate": "check", "backTo": "build", "rounds": 2 }
+    ]
+  },
+  {
+    "id": "test-first",
+    "name": "Test first",
+    "line": "Write the tests that prove it works, watch them fail, then make them pass.",
+    "about": "The tests are the finish line, set before the race. The session that writes the code can't move it, because a separate check looks for weakened tests.",
+    "when": "Logic you can state as examples: parsers, pricing, rules, anything that has broken before.",
+    "avoid": "Look and feel. A test can't tell you a page is ugly.",
+    "from": "Test-driven development (Kent Beck)",
+    "goodFor": ["build", "data"],
+    "stages": [
+      { "id": "tests", "name": "Write the tests", "why": "If you can't write the test, the ask isn't clear yet.", "brief": "Write tests for what the user wants, in this project's own test setup. Cover the normal case, the edges and one thing that must not happen. Run them and show that they fail for the right reason. Don't write the code that makes them pass. In your reply list each test in one plain line.", "gate": "you" },
+      { "id": "pass", "name": "Make them pass", "why": "Small steps, with the tests saying when to stop.", "brief": "Make the approved tests pass with the simplest code that does it. Don't change, skip or weaken any test. If a test is wrong, stop and say why. Run the whole test suite at the end." },
+      { "id": "tidy", "name": "Tidy up", "session": "previous", "why": "Working code first, good code second, while the tests hold it still.", "brief": "With the tests passing, tidy what you just wrote: names, repetition, anything a reader would trip over. Run the tests again after every change." },
+      { "id": "check", "name": "Check", "why": "The easiest way to pass a test is to break the test.", "brief": "Check that the tests still test what they did when they were approved, that none are skipped or watered down, and that the code would work for inputs the tests don't list. Run the whole suite.", "readsOnly": true, "gate": "check", "backTo": "pass", "rounds": 3 }
+    ]
+  },
+  {
+    "id": "critics",
+    "name": "Build, then three critics",
+    "line": "One session makes it. Three others attack it from different sides until they're happy.",
+    "about": "Each critic has one job, so nothing gets a polite overall thumbs up. Their notes go back to the maker together, and it goes round until all three pass it or the rounds run out.",
+    "when": "Work that has to be right: sign-in, payments, anything public.",
+    "avoid": "Throwaway work. This is the most expensive way to change a button's colour.",
+    "from": "Adversarial verification and the evaluator-optimizer loop",
+    "goodFor": ["build", "agents"],
+    "stages": [
+      { "id": "make", "name": "Make it", "why": "One session owns the work, so the pieces fit.", "brief": "Do the work. Run whatever checks this project has before you say it's done." },
+      { "id": "critics", "name": "Critics", "why": "Three narrow questions find more than one broad one.", "brief": "You are a critic with one job: {angle}. Look at the work that was just done and find real problems of that kind, with the file and line and how it would go wrong. Ignore everything outside your job. If you find nothing serious, say so and pass it.", "angles": ["correctness: wrong results, missed cases, broken behaviour", "security and privacy: what someone could abuse, what leaks", "simplicity: what could be removed, or is harder than it needs to be"], "readsOnly": true, "gate": "check", "backTo": "make", "rounds": 3 }
+    ]
+  },
+  {
+    "id": "takes",
+    "name": "Three takes, you pick",
+    "line": "Three different designs side by side. You choose one and it gets finished.",
+    "about": "Asking for one design gets you the average of everything. Asking for three that aren't allowed to agree gets you a choice. You pick by looking, not by reading a description.",
+    "when": "Pages, components, posters, logos, layouts: anything you'll know when you see it.",
+    "avoid": "When the design is already decided and just needs building.",
+    "from": "Generate and filter, and how design studios present work",
+    "goodFor": ["design", "marketing"],
+    "stages": [
+      { "id": "takes", "name": "Takes", "why": "Real choice needs real difference.", "brief": "Design your own take on what the user wants. Your direction is: {angle}. Commit to it. Other sessions are doing the opposite, so don't play safe. Use real words and believable content, never lorem ipsum. Put your files only in the folder takes/{letter}/ with a page called index.html that opens on its own. Reply with the path, the one idea behind it, and what it gives up.", "angles": ["calm and minimal: space, one accent, type does the work", "bold and expressive: strong shapes, colour and scale", "dense and practical: made for someone who uses it all day"], "gate": "you" },
+      { "id": "finish", "name": "Finish the pick", "session": "previous", "why": "The session that had the idea finishes it.", "brief": "The user picked your take. Finish it: every state (empty, loading, error, long text), keyboard focus, light and dark if the project has both, and phone width. If this belongs in the project's own code, move it there in the project's own style.", "gate": "you" },
+      { "id": "polish", "name": "Polish check", "why": "The last ten percent is what people notice.", "brief": "Check the finished design like a picky senior designer: contrast (at least 4.5 to 1 for text), spacing that doesn't line up, text that gets cut off, focus you can't see, targets too small to tap, anything that breaks at 390 pixels wide. Name each problem and where it is.", "readsOnly": true, "gate": "check", "backTo": "finish", "rounds": 2 }
+    ]
+  },
+  {
+    "id": "prototype",
+    "name": "Quick prototype",
+    "line": "The smallest thing you can try, today. Keep it or throw it away.",
+    "about": "A prototype answers one question. This names the question, builds only what answers it, and puts it in your hands. Nothing it makes is meant to last.",
+    "when": "You're not sure the idea is any good, or can work at all.",
+    "avoid": "Anything that will quietly become the real thing.",
+    "from": "Spikes, from extreme programming",
+    "goodFor": ["build", "design", "3d"],
+    "stages": [
+      { "id": "question", "name": "The question", "why": "A prototype with no question is just an unfinished product.", "brief": "Name the one question this prototype has to answer, the smallest thing that would answer it, and what you'll fake or leave out. Three short paragraphs at most. Don't build yet.", "readsOnly": true, "gate": "you" },
+      { "id": "build", "name": "Build it", "session": "previous", "why": "Speed over neatness, on purpose.", "brief": "Build it in the folder prototypes/ under a short name. Prefer one file that opens on its own. Fake what you said you'd fake. Stop as soon as the question can be answered. Reply with the path and how to try it.", "gate": "you" },
+      { "id": "verdict", "name": "Keep or throw", "session": "previous", "why": "Writing down the answer is the whole point.", "brief": "Using what the user said after trying it, write what was learned at the top of the prototype's folder in NOTES.md: the question, the answer, and what you'd do differently in the real version. Say plainly whether to carry on, change direction or stop." }
+    ]
+  },
+  {
+    "id": "until-done",
+    "name": "Loop until it's done",
+    "line": "Set a finish line you can measure, then keep going round until it's crossed.",
+    "about": "One long session drifts as it fills up. This writes the finish line and the progress to files, does one item at a time, and has someone else check the line each round.",
+    "when": "Big, boring, countable work: migrations, fixing all the lint errors, translating every page.",
+    "avoid": "Work where you can't say what finished looks like.",
+    "from": "The Ralph loop (Geoffrey Huntley) and loop-until-done workflows",
+    "goodFor": ["build", "data", "agents"],
+    "stages": [
+      { "id": "line", "name": "Finish line", "why": "A loop without a finish line is a bill.", "brief": "Write the finish line in PROGRESS.md: a command or a count that says whether the whole job is done, then a checklist of every item, small enough to do one at a time. Run the command once and note where things stand now. Don't start on the items.", "gate": "you" },
+      { "id": "work", "name": "Do the next items", "newEachRound": true, "why": "The file remembers, so the session doesn't have to.", "brief": "Read PROGRESS.md. Do the next unticked items one at a time, checking each before you tick it. Note anything the next round should know. Stop when everything is ticked, or when you've done a solid batch." },
+      { "id": "check", "name": "Check the line", "why": "Progress is what the check says, not what the worker says.", "brief": "Run the check written in PROGRESS.md and open a few of the ticked items to see that they're really done. Pass only when the finish line is crossed and nothing is left unticked. Otherwise say what's left.", "readsOnly": true, "gate": "check", "backTo": "work", "rounds": 8 }
+    ]
+  },
+  {
+    "id": "score-first",
+    "name": "Score it first",
+    "line": "Decide how you'll score it, measure where you are, then improve the number.",
+    "about": "For anything that's never simply right or wrong, like a prompt, a search or an agent. The examples and the scoring come first, so better means better and not just different.",
+    "when": "Prompts, agents, classifiers, search, anything where you'd otherwise judge by one lucky example.",
+    "avoid": "Things a plain test can settle. Use Test first.",
+    "from": "Eval-driven development",
+    "goodFor": ["agents", "data"],
+    "stages": [
+      { "id": "score", "name": "Examples and score", "why": "Twenty honest examples beat a hundred opinions.", "brief": "Write 15 to 30 examples of what good looks like, including hard ones and ones that should be refused, and a script that scores a version against them and prints one number and the failures. Keep a third of the examples in a separate file that won't be used while improving. Save it all in evals/. Reply with the examples in brief and how the score works.", "gate": "you" },
+      { "id": "baseline", "name": "Where we are now", "session": "previous", "why": "You can't tell an improvement without a before.", "brief": "Run the score on what exists now, or on the simplest version if there's nothing yet. Write the number and the date in evals/RESULTS.md and group the failures by cause." },
+      { "id": "improve", "name": "Improve", "why": "One cause at a time, or you won't know what helped.", "brief": "Read evals/RESULTS.md. Fix the biggest cause of failures with one change, run the score again and add a line to the results. Undo the change if it didn't help. Never change the examples or the scoring." },
+      { "id": "check", "name": "Check on unseen examples", "why": "A high score on examples you've studied proves only that you studied.", "brief": "Run the score on the examples that were kept aside, and compare with the rest. Pass if both are clearly better than the baseline and close to each other. Otherwise say which kind of failure to go after next.", "readsOnly": true, "gate": "check", "backTo": "improve", "rounds": 5 }
+    ]
+  },
+  {
+    "id": "research",
+    "name": "Research and cross-check",
+    "line": "Three searchers, one doubter, one clear answer with sources.",
+    "about": "Different people know different things, so three sessions look in different places at once. Then a fourth tries to knock their claims down before anything is written up.",
+    "when": "Choosing a tool, sizing a market, checking whether something is true.",
+    "avoid": "Questions one search answers.",
+    "from": "Fan out and combine, with a fact-checker",
+    "goodFor": ["research", "marketing", "data"],
+    "stages": [
+      { "id": "look", "name": "Look", "why": "Three places at once, and none of them knows what the others found.", "brief": "Research what the user asked, looking only here: {angle}. Bring back claims, each with its source, its date and how sure you are. Say what you looked for and didn't find. Don't write a report and don't change any files.", "angles": ["the official source: docs, papers, the maker's own numbers", "people who use it: forums, issues, reviews, what went wrong", "the other side: critics, alternatives, reasons it might be wrong"], "readsOnly": true },
+      { "id": "doubt", "name": "Doubt", "why": "It's easier to find a mistake than to avoid one.", "brief": "Try to knock these findings down. Open the sources behind the claims that matter most and check that they say it. Mark each claim: holds, shaky or wrong, with the reason. Point out where the searchers disagree. Don't change any files.", "readsOnly": true },
+      { "id": "write", "name": "Answer", "why": "You asked a question, so you get an answer, not a pile.", "brief": "Write the answer: the conclusion first, then why, then what's still uncertain and what would settle it. Use only claims that held up, each with its source. Keep it to a page. Save it in docs/research/ if the project has a docs folder, otherwise in the folder itself.", "gate": "you" }
+    ]
+  },
+  {
+    "id": "campaign",
+    "name": "Brief, drafts, critic",
+    "line": "One clear brief, three angles on it, and an editor who isn't in love with any of them.",
+    "about": "Copy goes wrong at the brief. This gets the brief agreed, writes from three different angles so you have a choice, then has the winner edited by someone who reads it as the customer.",
+    "when": "Landing pages, launch posts, emails, product descriptions, ads.",
+    "avoid": "Legal text, or anything where the wording is already decided.",
+    "from": "How agencies work, plus generate and filter",
+    "goodFor": ["marketing"],
+    "stages": [
+      { "id": "brief", "name": "Brief", "why": "Every draft is only as sharp as the brief.", "brief": "Write a one-page creative brief: who it's for, what they believe now, what we want them to do, the one thing to say, the proof, the tone, and where it will run. Use only facts you can find in the folder or that the user gave. List what's missing.", "gate": "you" },
+      { "id": "drafts", "name": "Drafts", "why": "Three angles, so you choose an idea and not just a wording.", "brief": "Write the piece from the approved brief, from this angle: {angle}. Sound like a person. Make no claim the brief doesn't back up. Save it in drafts/{letter}.md and put the whole draft in your reply.", "angles": ["the benefit, stated plainly with proof", "a story about one customer", "the surprising or contrary take"], "gate": "you" },
+      { "id": "sharpen", "name": "Sharpen", "session": "previous", "why": "The writer cuts first.", "brief": "Your draft was picked. Take in the user's notes, cut a quarter of the words, and give three options for the headline and the call to action." },
+      { "id": "critic", "name": "Read as the customer", "why": "The customer owes it nothing.", "brief": "Read the piece as the person in the brief who has eight seconds and doesn't care. Where do you stop reading? What don't you believe? Is there one clear thing to do? Check every claim against the brief.", "readsOnly": true, "gate": "check", "backTo": "sharpen", "rounds": 2 }
+    ]
+  },
+  {
+    "id": "model-3d",
+    "name": "Blockout to finished model",
+    "line": "Get the shape and size right in grey boxes, then spend time on detail.",
+    "about": "Proportion problems are obvious in grey boxes and expensive once there's texture on them. You turn the blockout around in the preview and approve it before any detail goes in.",
+    "when": "Game assets, product models, props and scenes made in code, Blender scripts or three.js.",
+    "avoid": "Editing one material on a finished model.",
+    "from": "The blockout step used in game studios",
+    "goodFor": ["3d", "design"],
+    "stages": [
+      { "id": "refs", "name": "Size and reference", "why": "Real sizes stop a door from being taller than the house.", "brief": "Describe what will be modelled: real-world size in metres, the parts it's made of, the silhouette from the front and side, the style, where it will be used, and a triangle and texture budget that fits. Say which tool you'll use and check that it runs here. Don't model yet.", "gate": "you" },
+      { "id": "blockout", "name": "Blockout", "session": "previous", "why": "If it doesn't read in grey, it won't read in colour.", "brief": "Make a blockout from simple shapes at the right size, with no textures. Export it as a .glb in models/ with the word blockout in its name. Reply with the path, the measured size and the triangle count.", "gate": "you" },
+      { "id": "detail", "name": "Detail", "session": "previous", "why": "Detail goes where people look.", "brief": "Build the finished model over the approved blockout, keeping its proportions. Add detail and materials where they'll be seen and stay inside the budget. Name every part. Export the finished .glb in models/ next to the blockout." },
+      { "id": "check", "name": "Check", "why": "A model that looks right can still be broken inside.", "brief": "Open the finished .glb with a script and check it: size against the plan, triangle and texture count against the budget, flipped or missing normals, parts with no name or no material, anything floating or passing through, and that the origin sits where it should. Give the numbers.", "readsOnly": true, "gate": "check", "backTo": "detail", "rounds": 2 }
+    ]
+  },
+  {
+    "id": "video",
+    "name": "Script, storyboard, cut",
+    "line": "Fix the story on paper and in still pictures before anything is rendered.",
+    "about": "Words are free to change, pictures are cheap, rendering is slow. So the script is approved first, then the frames, and only then the cut.",
+    "when": "Explainers, product clips, titles and motion graphics made with Remotion, ffmpeg or code.",
+    "avoid": "Trimming one clip.",
+    "from": "How film and animation are planned",
+    "goodFor": ["video", "marketing"],
+    "stages": [
+      { "id": "script", "name": "Script", "why": "If it's dull to read, it's dull to watch.", "brief": "Write the script as a table: time, what we see, what we hear, words on screen. Start with something that earns the next three seconds. Say the length, the shape (16:9, 9:16 or 1:1) and where it will be shown. Save it in video/ as script.md.", "gate": "you" },
+      { "id": "board", "name": "Storyboard", "session": "previous", "why": "Still frames show a bad shot before it costs a render.", "brief": "Make one still picture for each row of the script, at the real shape, as an HTML page or images in video/board/. Include an index.html that shows them all in order with the words underneath.", "gate": "you" },
+      { "id": "cut", "name": "Cut", "session": "previous", "why": "Everything is decided by now, so this is just making.", "brief": "Build the video from the approved frames with the tool this project uses, or Remotion or ffmpeg if there's none. Render it as an .mp4 in video/ with H.264 and AAC so it plays everywhere. Add captions if anyone speaks." },
+      { "id": "check", "name": "Check", "why": "Most people watch it on a phone with the sound off.", "brief": "Check the rendered file with ffprobe and a few extracted frames: length, shape, frame rate and sound against the script, text that's too small or on screen for under a second, black or repeated frames, sound that clips, and whether it makes sense muted.", "readsOnly": true, "gate": "check", "backTo": "cut", "rounds": 2 }
+    ]
+  },
+  {
+    "id": "audio",
+    "name": "Listen, treat, compare",
+    "line": "Measure the sound, agree what to change, and always compare with the original.",
+    "about": "Sound gets ruined by one more tweak. This measures first, writes down what it'll do, works on a copy, and checks the result with numbers as well as your ears.",
+    "when": "Podcasts, voice-overs, music mixes, game sounds, cleaning up a recording.",
+    "avoid": "Changing the volume of one file.",
+    "from": "Mastering engineers' habit of matching levels and comparing",
+    "goodFor": ["audio", "video"],
+    "stages": [
+      { "id": "listen", "name": "Measure", "why": "You can't fix what you haven't named.", "brief": "Look at the sound files the user means. With ffmpeg and ffprobe, report for each: length, format, loudness (LUFS), true peak, noise floor and any clipping or long silences. Say in plain words what's wrong and what's fine. Don't change any files.", "readsOnly": true },
+      { "id": "plan", "name": "Treatment", "session": "previous", "why": "Agreeing the changes first keeps them few.", "brief": "Propose the treatment: each step, the setting and the reason, in order, and the loudness to aim for (about -16 LUFS for podcasts, -14 for streaming). Fewest steps that fix it.", "readsOnly": true, "gate": "you" },
+      { "id": "treat", "name": "Treat", "session": "previous", "why": "The original stays untouched so you can always go back.", "brief": "Apply the approved treatment to copies in the folder treated/, keeping the names. Never overwrite an original. Reply with the before and after numbers for each file.", "gate": "you" },
+      { "id": "check", "name": "Check", "why": "Louder always sounds better at first, so the numbers decide.", "brief": "Measure the treated files again: loudness and true peak against the target, new clipping, words or notes cut off at the start or end, and length against the original.", "readsOnly": true, "gate": "check", "backTo": "treat", "rounds": 2 }
+    ]
+  },
+  {
+    "id": "data",
+    "name": "Question, data, answer",
+    "line": "Agree the question, get the same answer two ways, then write it up.",
+    "about": "Most wrong analysis answers a slightly different question, or trusts data nobody looked at. So the question is agreed, the data is inspected, and two sessions work it out separately before anyone believes it.",
+    "when": "Numbers someone will act on: funnels, spend, retention, survey results.",
+    "avoid": "Looking up one figure.",
+    "from": "Independent replication, from research",
+    "goodFor": ["data", "marketing"],
+    "stages": [
+      { "id": "frame", "name": "The question", "why": "\"How are sales\" has twenty answers. The right one starts with a better question.", "brief": "Look at the data in the folder (columns, row counts, date range, missing or odd values) and then restate the user's question exactly: the measure and how it's worked out, the period, what's compared with what, and what would change depending on the answer. List problems with the data that could mislead. Don't analyse yet.", "readsOnly": true, "gate": "you" },
+      { "id": "work", "name": "Two answers", "why": "If two sessions that can't see each other agree, it's probably right.", "brief": "Answer the agreed question {angle}. Put your scripts and results only in analysis/{letter}/. Show the numbers behind the answer and what you assumed. Never change the source data.", "angles": ["with SQL or plain counting, as simply as you can", "in your own way, without looking at the other folder in analysis/"] },
+      { "id": "compare", "name": "Compare", "why": "Where they differ is where the mistake is.", "brief": "Compare the two answers. Where they differ, find out why and which one is right by checking against the source data. Pass when there's one answer you'd stand behind.", "readsOnly": true, "gate": "check", "backTo": "work", "rounds": 2 },
+      { "id": "write", "name": "Write-up", "why": "An answer nobody understands isn't one.", "brief": "Write it up in one page for someone who wasn't here: the answer first, one chart that shows it (save the numbers behind the chart as a .csv), what it means, what it doesn't, and what to do next. Save it in analysis/.", "gate": "you" }
+    ]
+  },
+  {
+    "id": "right-size",
+    "name": "Size it up first",
+    "line": "Looks at the job, then takes the short way for a small one and the careful way for a big one.",
+    "about": "One session reads the code and says how big the change really is. A small one goes straight to the work. A bigger one gets a plan that you approve first. Both ways end at the same check, so small never means unchecked.",
+    "when": "A mixed pile of work, when you don't want to choose a method each time.",
+    "avoid": "Work you already know the size of. Pick Spec first or Explore, plan, build yourself.",
+    "from": "Routing, as in Anthropic's Building effective agents and LangGraph's conditional edges",
+    "goodFor": ["build", "agents"],
+    "stages": [
+      { "id": "size", "name": "Size it up", "why": "Ten minutes of reading is cheaper than the wrong amount of process.", "brief": "Read the code this idea touches and work out how big the change is. Don't change anything. Say which files change, what could break, and what you're unsure of. If a check sent the work back, size up only what is left to put right.", "readsOnly": true, "next": [{ "name": "Small", "when": "it touches a few places, there's one sensible way to do it, and nothing else depends on it", "to": "quick" }, { "name": "Otherwise", "to": "plan" }] },
+      { "id": "quick", "name": "Do it", "why": "No plan, because there's nothing to decide.", "brief": "Make the change, as small as it can be. Run the checks this project has. If it turns out bigger than it was said to be, stop and say so instead of carrying on.", "next": [{ "to": "check" }] },
+      { "id": "plan", "name": "Plan", "why": "Big changes go wrong in the plan, so read it.", "brief": "Write a plan for this change: the approach and why, the files, the order, and how each step is checked. List what you decided on the user's behalf. Don't write the code yet.", "readsOnly": true, "gate": "you" },
+      { "id": "build", "name": "Build", "why": "A new session with the plan, not the whole discussion.", "brief": "Build what the plan says, one step at a time, and check each step before the next. If the plan is wrong somewhere, do the smallest sensible thing and say what you changed." },
+      { "id": "check", "name": "Check", "why": "Both ways end here, so small never means unchecked.", "brief": "Check the change that was just made against the idea and, if there is one, the plan. Run it, and run the project's checks. Say what's wrong or missing with the file and line. Pass when it does what was asked and breaks nothing.", "readsOnly": true, "gate": "check", "backTo": "size", "rounds": 2}
+    ]
+  },
+  {
+    "id": "bug",
+    "name": "Find the cause first",
+    "line": "Makes the bug happen, then fixes it. If it can't, it asks you for more instead of guessing.",
+    "about": "Most bad fixes are fixes for a guess. Here nothing is changed until a session has seen the bug with its own eyes. When it can't, the run takes the other path and comes back to you with exactly what it needs.",
+    "when": "A bug you can describe but not explain.",
+    "avoid": "A bug where you already know the line. Just fix it.",
+    "from": "Root-cause debugging and reproduce-first bug fixing",
+    "goodFor": ["build", "data"],
+    "stages": [
+      { "id": "see", "name": "Make it happen", "why": "A bug nobody can repeat can't be shown to be fixed.", "brief": "Make the bug happen. Write the smallest test or script that fails because of it, and say what you did, what you expected and what you got. Don't fix it.", "next": [{ "name": "Seen it", "when": "you made the bug happen and have a test or script that shows it", "to": "cause" }, { "name": "Otherwise", "to": "clues" }] },
+      { "id": "clues", "name": "Ask for clues", "why": "This is where guessing usually starts, so it stops here for you.", "brief": "The bug couldn't be made to happen. List what was tried, the two or three causes that would fit, and the exact things the user could send that would tell them apart: a log, a version, the steps, a screenshot. Keep it short.", "readsOnly": true, "gate": "you" },
+      { "id": "cause", "name": "Find the cause", "why": "The place it breaks is often not the place it's wrong.", "brief": "Follow the bug back to where it starts and explain it in a few sentences, with the file and line. Say how you know: what you changed or printed that proved it. Look for the same mistake elsewhere. Don't fix it yet." },
+      { "id": "fix", "name": "Fix it", "why": "The session that found the cause knows the code best.", "brief": "Fix the cause, not the symptom, with the smallest change that does it. Keep the test that shows the bug, and make it pass. Run the project's other checks.", "session": "previous" },
+      { "id": "check", "name": "Check", "why": "New eyes, and the same failing test.", "brief": "Check the fix. Take it out for a moment in your head or in a scratch copy: would the test fail again? Does it fix the cause that was found, or hide it? Did anything else change? Pass when the cause is gone and nothing else moved.", "readsOnly": true, "gate": "check", "backTo": "fix", "rounds": 3}
+    ]
+  },
+  {
+    "id": "two-sides",
+    "name": "Both sides at once",
+    "line": "Agree the contract, build the interface and the server at the same time, then join them.",
+    "about": "The two halves of a feature only need to agree on what passes between them. Write that down and approve it, and two sessions can work side by side without waiting or guessing. A third joins them and tries the whole thing.",
+    "when": "A feature with a screen and something behind it, and a clear line between the two.",
+    "avoid": "Work where both halves change the same lines. Each has its own copy, but somebody has to join the two.",
+    "from": "Contract-first development and fan-out, fan-in in agent graphs",
+    "goodFor": ["build", "agents"],
+    "stages": [
+      { "id": "contract", "name": "Contract", "why": "The one thing both sides have to share, so it's the one thing you approve.", "brief": "Write the contract for this feature in docs/contract.md: each call or event, its inputs and outputs as types, the errors, and two or three real examples of the data. Then list which folders belong to the interface and which to the server, with no file on both lists. Don't build anything yet.", "gate": "you", "next": [{ "to": "screen" }, { "to": "server" }] },
+      { "id": "screen", "name": "Interface", "why": "It works against the examples, so it never waits for the server.", "ownCopy": true, "brief": "Build the interface side of the contract, using its example data in place of the server. Cover loading, empty and error. Change only the interface's folders. If the contract doesn't fit, don't change it: say what's wrong with it.", "next": [{ "to": "join" }] },
+      { "id": "server", "name": "Server", "why": "Built at the same time, in its own folders.", "ownCopy": true, "brief": "Build the server side of the contract, with a test for each call and each error in it. Change only the server's folders. If the contract doesn't fit, don't change it: say what's wrong with it." },
+      { "id": "join", "name": "Join them", "why": "It starts when both are done, and it's the first to see the whole thing.", "brief": "Join the two sides: replace the example data with the real calls and run the feature from the screen to the server and back. Settle anything either side said about the contract, update docs/contract.md to match, and fix what doesn't fit." },
+      { "id": "check", "name": "Check", "why": "The gaps are at the join, so that's where it looks.", "brief": "Use the finished feature the way a person would, including the errors in the contract. Run the checks this project has. Pass when both sides match the contract and it works from start to finish.", "readsOnly": true, "gate": "check", "backTo": "join", "rounds": 3}
+    ]
+  },
+  {
+    "id": "launch",
+    "name": "Launch kit",
+    "line": "One message, then the page, the posts and the demo at the same time, made to match at the end.",
+    "about": "Agree what the launch says first. Then three sessions make three things from it at once, each a different kind of work. The last one reads them together, because a launch falls apart where the page promises what the demo doesn't show.",
+    "when": "Something that's ready, when people should hear about it.",
+    "avoid": "A single post. Use Brief, drafts, critic for that.",
+    "from": "Orchestrator and workers, with a join",
+    "goodFor": ["marketing", "design", "video"],
+    "stages": [
+      { "id": "message", "name": "The message", "why": "Everything after this repeats it, so it's worth your time.", "brief": "Look at what's being launched and write launch/message.md on half a page: who it's for, the one thing they can do now that they couldn't before, the proof, the words we use and the ones we don't, and what people should do next. Claim only what you can point to.", "gate": "you", "next": [{ "to": "page" }, { "to": "posts" }, { "to": "demo" }] },
+      { "id": "page", "name": "Page", "why": "The one place all the others send people to.", "brief": "Make the launch page from launch/message.md in launch/page/. Use this project's own look if it has one. Real words, no filler, and check it at phone width and full width. Leave launch/posts/ and launch/demo/ alone.", "next": [{ "to": "match" }] },
+      { "id": "posts", "name": "Posts", "why": "Each place has its own shape, so each gets its own text.", "brief": "Write the posts and the email from launch/message.md in launch/posts/, one file for each place, with a subject line for the email. Each one makes a single point. Don't post or send anything. Leave launch/page/ and launch/demo/ alone.", "next": [{ "to": "match" }] },
+      { "id": "demo", "name": "Demo script", "why": "Showing it beats describing it.", "brief": "Write a demo of under a minute from launch/message.md in launch/demo/: a shot list with what's on screen, what's said and how long each shot takes. Show the thing working in the first five seconds. Leave launch/page/ and launch/posts/ alone." },
+      { "id": "match", "name": "Make them match", "why": "It's the first to see all three together.", "brief": "Read the page, the posts and the demo next to launch/message.md. Fix what disagrees: names, numbers, promises, the next step. Then give the user a short list of what's ready, where it is, and anything only they can decide.", "gate": "you" }
+    ]
+  }
+]

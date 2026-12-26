@@ -85,7 +85,7 @@ pub struct Launch {
 pub enum LaunchError {
     #[error("couldn't find `{0}` on PATH. Install it, or set its path in Settings ({1})")]
     NotFound(&'static str, String),
-    #[error("{0} has no chat mode in agent-rs; use a terminal task")]
+    #[error("{0} has no chat mode here; use a terminal task")]
     NoChat(&'static str),
     #[error("couldn't find wsl.exe; is WSL installed?")]
     NoWsl,
@@ -246,8 +246,10 @@ pub fn wsl_cd_path(cwd: &Path) -> String {
 }
 
 /// npm installs each CLI as a `.cmd` shim on Windows. Running a `.cmd` needs
-/// `cmd.exe`, and killing `cmd.exe` leaves node running. Prefer starting the
-/// package's entry script with node directly; fall back to `cmd /c`.
+/// `cmd.exe`, which cuts the command line at the first line break (the system
+/// prompt has several), and killing `cmd.exe` leaves node running. Prefer the
+/// package's own program (Claude Code 2 ships `bin/claude.exe`), then its
+/// entry script with node; fall back to `cmd /c`.
 fn unwrap_script_shim(agent: Agent, program: &Path) -> (PathBuf, Vec<String>) {
     let ext = program
         .extension()
@@ -257,6 +259,12 @@ fn unwrap_script_shim(agent: Agent, program: &Path) -> (PathBuf, Vec<String>) {
         return (program.to_path_buf(), Vec::new());
     }
     if let Some(dir) = program.parent() {
+        if agent == Agent::Claude {
+            let exe = dir.join("node_modules/@anthropic-ai/claude-code/bin/claude.exe");
+            if exe.is_file() {
+                return (exe, Vec::new());
+            }
+        }
         let cli = agent
             .npm_entry()
             .iter()
@@ -316,6 +324,25 @@ mod tests {
         s.resume = Some("old".into());
         s.model = Some("opus".into());
         assert_eq!(claude_args(&s), vec!["--model", "opus", "--resume", "old"]);
+    }
+
+    #[test]
+    fn npm_shims_start_the_package_itself() {
+        let dir = std::env::temp_dir().join(format!("agentrs-shim-{}", std::process::id()));
+        let package = dir.join("node_modules/@anthropic-ai/claude-code");
+        std::fs::create_dir_all(package.join("bin")).unwrap();
+        let shim = dir.join("claude.cmd");
+        let start = || unwrap_script_shim(Agent::Claude, &shim);
+        // Neither there: the shim, through cmd.
+        assert_eq!(start().0, PathBuf::from("cmd.exe"));
+        // Older packages: the script, with node.
+        std::fs::write(package.join("cli.js"), "").unwrap();
+        assert!(start().1[0].ends_with("cli.js"));
+        // Newer ones: the program itself.
+        std::fs::write(package.join("bin/claude.exe"), "").unwrap();
+        let (program, args) = start();
+        assert!(program.ends_with("bin/claude.exe") && args.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

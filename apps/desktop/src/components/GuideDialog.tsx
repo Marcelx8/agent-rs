@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { BookOpen } from "lucide-react";
 import guide from "../../../../docs/GUIDE.md?raw";
+import { APP } from "../name";
 import { Md } from "./Rich";
 import { Dialog } from "./ui";
 
@@ -23,7 +24,7 @@ function parts(md: string): { intro: string; parts: Part[] } {
 }
 
 export function GuideDialog({ onClose }: { onClose: () => void }) {
-  const doc = useMemo(() => parts(guide), []);
+  const doc = useMemo(() => parts(guide.replaceAll("{app}", APP)), []);
   const [at, setAt] = useState(-1);
   const page = at < 0 ? { title: "Start here", body: doc.intro } : doc.parts[at];
   return (

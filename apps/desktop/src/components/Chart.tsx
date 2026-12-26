@@ -1,52 +1,5 @@
 import { useMemo, useState } from "react";
-
-/**
- * A small chart a session can draw by replying with a ```chart block:
- *
- *   { "type": "bar" | "line" | "area" | "pie",
- *     "title": "Weekly signups", "unit": "%",
- *     "labels": ["Mon", "Tue"],
- *     "series": [{ "name": "Web", "data": [12, 18] }] }
- *
- * Also accepts `x`/`y` arrays for one series, and `values` for a pie.
- */
-export interface ChartSpec {
-  type: "bar" | "line" | "area" | "pie";
-  title?: string;
-  unit?: string;
-  labels: string[];
-  series: { name: string; data: number[] }[];
-}
-
-const MAX_SERIES = 8;
-
-export function parseChart(src: string): ChartSpec | string {
-  let raw: any;
-  try {
-    raw = JSON.parse(src);
-  } catch (e) {
-    return `The chart block isn't valid JSON: ${(e as Error).message}`;
-  }
-  const type = ["bar", "line", "area", "pie"].includes(raw?.type) ? raw.type : "bar";
-  let labels: unknown[] = raw?.labels ?? raw?.x ?? [];
-  let series: { name: string; data: number[] }[] = [];
-  if (Array.isArray(raw?.series)) {
-    series = raw.series.map((s: any, i: number) => ({ name: String(s?.name ?? `Series ${i + 1}`), data: (s?.data ?? []).map(Number) }));
-  } else if (Array.isArray(raw?.y) || Array.isArray(raw?.values) || Array.isArray(raw?.data)) {
-    series = [{ name: String(raw?.name ?? raw?.title ?? "Value"), data: (raw.y ?? raw.values ?? raw.data).map(Number) }];
-  }
-  if (!series.length || !series[0].data.length) return "The chart block has no numbers to draw.";
-  if (!labels.length) labels = series[0].data.map((_, i) => String(i + 1));
-  // A ninth series is never a new colour: fold the rest into "Other".
-  if (series.length > MAX_SERIES) {
-    const rest = series.slice(MAX_SERIES - 1);
-    series = [
-      ...series.slice(0, MAX_SERIES - 1),
-      { name: "Other", data: labels.map((_, i) => rest.reduce((a, s) => a + (s.data[i] || 0), 0)) },
-    ];
-  }
-  return { type, title: raw?.title, unit: raw?.unit, labels: labels.map(String), series };
-}
+import { MAX_SERIES, type ChartSpec } from "../chartSpec";
 
 const color = (i: number) => `var(--v${(i % MAX_SERIES) + 1})`;
 
@@ -146,7 +99,8 @@ function XY({ spec, tall }: { spec: ChartSpec; tall?: boolean }) {
   const y = (v: number) => PAD.t + ih - ((v - lo) / (hi - lo || 1)) * ih;
   const band = iw / n;
   const cx = (i: number) => PAD.l + band * i + band / 2;
-  const every = Math.ceil(n / 10);
+  const longest = Math.min(12, Math.max(...spec.labels.map((l) => l.length)));
+  const every = Math.max(1, Math.ceil(n / 10), Math.ceil((longest * 6.4 + 12) / band));
 
   const bars = spec.type === "bar";
   const k = spec.series.length;
@@ -192,7 +146,7 @@ function XY({ spec, tall }: { spec: ChartSpec; tall?: boolean }) {
               const pts = s.data.map((v, i) => (Number.isFinite(v) ? `${cx(i)},${y(v)}` : null)).filter(Boolean) as string[];
               return (
                 <g key={s.name}>
-                  {spec.type === "area" && (
+                  {spec.type === "area" && pts.length > 0 && (
                     <path d={`M${pts[0].split(",")[0]},${y(0)}L${pts.join("L")}L${pts[pts.length - 1].split(",")[0]},${y(0)}Z`} fill={color(si)} opacity={0.16} />
                   )}
                   <polyline points={pts.join(" ")} fill="none" stroke={color(si)} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />

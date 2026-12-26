@@ -24,6 +24,7 @@ import { useXterm } from "../useXterm";
 import { AgentMark } from "./AgentMark";
 import { ModelPicker } from "./ModelPicker";
 import { Button, Dialog, Field, IconButton, inputClass, Pill } from "./ui";
+import { APP } from "../name";
 
 const INSTALL: Partial<Record<Agent, string>> = {
   claude: "npm install -g @anthropic-ai/claude-code",
@@ -113,7 +114,7 @@ export function AgentsDialog({
     >
       <div className="flex items-center gap-3">
         <p className="flex-1 text-muted text-[13px]">
-          Each agent runs on its own login. agent-rs starts the CLI's own sign-in and never sees a password or key.
+          Each agent runs on its own login. {APP} starts the CLI's own sign-in and never sees a password or key.
         </p>
         {wsl && (
           <div className="flex rounded-md border border-line p-0.5 text-[13px]" role="group" aria-label="Where to check">
@@ -152,7 +153,7 @@ export function AgentsDialog({
                   </div>
                   <p className="text-[12.5px] text-muted truncate" title={s?.state === "missing" ? s.detail ?? undefined : undefined}>
                     {s?.state === "missing"
-                      ? "Not found on this computer. Install it, or point to it in Settings."
+                      ? "Not found on this computer. Install it, or give its place under the arrow."
                       : s
                         ? [s.state === "signed_in" ? s.account : null, s.version ? `Version ${shortVersion(s.version)}` : null]
                             .filter(Boolean)
@@ -177,7 +178,7 @@ export function AgentsDialog({
                     {s.state === "signed_in" ? "Switch account" : s.state === "rejected" ? "Sign in again" : "Sign in"}
                   </Button>
                 )}
-                <IconButton label={expanded ? "Hide settings" : "Settings"} onClick={() => setOpen(expanded ? null : a)}>
+                <IconButton aria-expanded={expanded} label={`${info.label}: ${expanded ? "hide" : "show"} model and program`} onClick={() => setOpen(expanded ? null : a)}>
                   <ChevronDown className={`transition-transform ${expanded ? "rotate-180" : ""}`} />
                 </IconButton>
               </div>
@@ -238,7 +239,7 @@ export function AgentsDialog({
                       <Check
                         checked={draft.checkLoginOnStart}
                         onChange={(v) => setDraft({ ...draft, checkLoginOnStart: v })}
-                        label="Check the login when agent-rs starts"
+                        label={`Check the login when ${APP} starts`}
                         hint="Sends one tiny request with Haiku, so an expired login shows up before your first task."
                       />
                     </div>
@@ -251,7 +252,7 @@ export function AgentsDialog({
         <LocalRow url={draft.localUrl} onUrl={(localUrl) => setDraft({ ...draft, localUrl })} />
       </ul>
 
-      {error && <p className="text-err text-[13px]">{error}</p>}
+      {error && <p className="text-err-ink text-[13px]">{error}</p>}
 
       {login && (
         <LoginTerminal
@@ -312,7 +313,7 @@ function LocalRow({ url, onUrl }: { url: string; onUrl: (v: string) => void }) {
       )}
       {open && (
         <div className="px-4 pb-4 pl-[62px]">
-          <Field label="llama-server address" hint="Where agent-rs looks for your local model.">
+          <Field label="llama-server address" hint={`Where ${APP} looks for your local model.`}>
             <input className={inputClass} value={url} onChange={(e) => onUrl(e.target.value)} placeholder="http://127.0.0.1:8080" />
           </Field>
           {!isLoopback(url) && (
@@ -382,7 +383,7 @@ function ClaudeLoginLine({
               Claude accepted the login {ago(check.at)}
             </span>
           ) : (
-            <span className="text-err flex items-center gap-1.5 min-w-0">
+            <span className="text-err-ink flex items-center gap-1.5 min-w-0">
               <TriangleAlert className="size-3.5 shrink-0" />
               <span className="truncate" title={check.message ?? undefined}>
                 Claude rejected the login {ago(check.at)}
@@ -402,7 +403,7 @@ function ClaudeLoginLine({
       {tokenVars.length > 0 && (
         <p className="text-wait flex items-start gap-1.5">
           <TriangleAlert className="size-3.5 shrink-0 mt-0.5" />
-          {tokenVars.join(" and ")} {tokenVars.length > 1 ? "are" : "is"} set where agent-rs started, and Claude uses it
+          {tokenVars.join(" and ")} {tokenVars.length > 1 ? "are" : "is"} set where {APP} started, and Claude uses it
           before your /login. Turn on "Always use my /login" below to ignore it.
         </p>
       )}
@@ -627,7 +628,7 @@ function LoginTerminal({
                     </Button>
                   </form>
                   {sent && !seen.failure && <p className="text-muted">Code sent. Waiting for {label} to confirm.</p>}
-                  {sent && seen.failure && <p className="text-err">{label} didn't accept that. Check the code, or open the page again for a new one.</p>}
+                  {sent && seen.failure && <p className="text-err-ink">{label} didn't accept that. Check the code, or open the page again for a new one.</p>}
                 </div>
               )}
             </SignStep>
@@ -639,7 +640,7 @@ function LoginTerminal({
             </li>
           )}
           {step === "failed" && (
-            <li className="text-err pl-[30px]">
+            <li className="text-err-ink pl-[30px]">
               The sign-in ended before {label} confirmed it. Open the details below to see what it said, then try again.
             </li>
           )}
@@ -664,7 +665,7 @@ function LoginTerminal({
           <div ref={host} className="absolute inset-0" />
         </div>
       </div>
-      {error && <p className="text-err text-[13px] px-3.5 py-2">{error}</p>}
+      {error && <p className="text-err-ink text-[13px] px-3.5 py-2">{error}</p>}
     </section>
   );
 }
@@ -674,7 +675,7 @@ function SignStep({ n, state, title, children }: { n: number; state: "done" | "n
     <li className="flex gap-3">
       <span
         className={`grid place-items-center size-[20px] shrink-0 rounded-full text-[11px] font-semibold mt-px ${
-          state === "done" ? "bg-run/15 text-run" : state === "now" ? "bg-accent text-white" : "bg-raised text-muted"
+          state === "done" ? "bg-run/15 text-run" : state === "now" ? "bg-accent text-base" : "bg-raised text-muted"
         }`}
       >
         {state === "done" ? <CheckIcon className="size-3" /> : n}

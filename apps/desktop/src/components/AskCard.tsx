@@ -43,7 +43,7 @@ export function AskCard({ ask, taskName, compact, onOpen }: { ask: Ask; taskName
       )}
       <div className="flex items-baseline gap-2 flex-wrap">
         <span className="font-medium">{toolTitle(ask.toolName)}</span>
-        <span className={`text-[12px] ${ask.risk === "irreversible" || ask.risk === "external" ? "text-err" : "text-muted"}`}>
+        <span className={`text-[12px] ${ask.risk === "irreversible" || ask.risk === "external" ? "text-err-ink" : "text-muted"}`}>
           {RISK_LABEL[ask.risk]}
         </span>
       </div>
@@ -97,7 +97,7 @@ export function AskCard({ ask, taskName, compact, onOpen }: { ask: Ask; taskName
             Allow
           </Button>
           {canAlways && (
-            <Button small disabled={busy} onClick={() => answer("always")} title={`Allow ${alwaysWhat(ask)} for the rest of this task`}>
+            <Button small className="!h-auto min-h-7 py-0.5 text-left" disabled={busy} onClick={() => answer("always")} title={`Allow ${alwaysWhat(ask)} for the rest of this task`}>
               {compact ? "Always" : `Always allow ${alwaysWhat(ask)} here`}
             </Button>
           )}
@@ -107,7 +107,7 @@ export function AskCard({ ask, taskName, compact, onOpen }: { ask: Ask; taskName
           </Button>
         </div>
       )}
-      {error && <p className="text-err text-[12px] mt-1.5">{error}</p>}
+      {error && <p className="text-err-ink text-[12px] mt-1.5">{error}</p>}
     </div>
   );
 }

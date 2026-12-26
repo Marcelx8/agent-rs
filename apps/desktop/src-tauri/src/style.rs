@@ -8,8 +8,8 @@ use agent_store::Settings;
 /// What the app adds to a session's system prompt.
 pub fn prompt(s: &Settings) -> String {
     let mut out = String::from(
-        "How to talk with the user (they set this in agent-rs; follow it over your defaults):\n\
-         - Don't restate, summarise or paraphrase what the user just said. Start with the answer or the action.\n",
+        concat!("How to talk with the user (they set this in ", env!("APP_NAME"), "; follow it over your defaults):\n\
+         - Don't restate, summarise or paraphrase what the user just said. Start with the answer or the action.\n"),
     );
     out.push_str(match s.reply_style.as_str() {
         "brief" => "- Keep replies short: a few sentences or a short list. No preamble and no recap at the end.\n",
@@ -28,6 +28,7 @@ pub fn prompt(s: &Settings) -> String {
     }
     out.push_str(
         "- The user can react to your replies. Those arrive as messages that start with `[reaction]`; do what they say and keep the answer short.\n\
+         - The app has a Studio beside the chat that shows pages, 3D models (.glb, .gltf, .stl, .obj), video, sound, pictures, tables (.csv, .json), documents, design systems (a .tokens.json file in the W3C design tokens format, or a DESIGN.md) and local dev servers. When this turn made or changed one the user will want to look at or listen to, end your reply with a last line `show: ` and its path (or `show: http://localhost:5173` for a dev server that is running). One line each, best first, at most four; versions to choose between go together. Not for code, and not for files the user didn't ask about.\n\
          - If the user states a lasting preference about how you should work (\"always…\", \"never…\", \"from now on…\"), end your reply with a last line `learn: ` and that preference in a few words, so the app can offer to keep it. Only for preferences they stated, never your own guesses.\n",
     );
     let learned: Vec<&str> = s
@@ -69,8 +70,8 @@ pub fn feedback(emoji: &str) -> Option<&'static str> {
 pub const THANKS: &str =
     "[reaction] 🙏 thanks for your earlier reply. No need to answer this part.";
 
-/// A reply without the lines meant for the app: a leading `react: 👍` and a
-/// trailing `learn: …`.
+/// A reply without the lines meant for the app: a leading `react: 👍`, and
+/// `show: …` and `learn: …` at the end.
 pub fn clean(text: &str) -> String {
     let mut lines: Vec<&str> = text.lines().collect();
     while lines.first().is_some_and(|l| l.trim().is_empty()) {
@@ -82,13 +83,10 @@ pub fn clean(text: &str) -> String {
     {
         lines.remove(0);
     }
-    while lines.last().is_some_and(|l| l.trim().is_empty()) {
-        lines.pop();
-    }
-    if lines
-        .last()
-        .is_some_and(|l| l.trim_start().starts_with("learn:"))
-    {
+    while lines.last().is_some_and(|l| {
+        let l = l.trim();
+        l.is_empty() || l.starts_with("learn:") || l.starts_with("show:")
+    }) {
         lines.pop();
     }
     lines.join("\n").trim().to_string()
@@ -133,6 +131,11 @@ mod tests {
     #[test]
     fn clean_drops_the_app_lines() {
         assert_eq!(clean("react: 👍\nOn it.\n\nlearn: use pnpm\n"), "On it.");
+        assert_eq!(
+            clean("Done.\n\nshow: site/index.html\nshow: a.glb\nlearn: use pnpm"),
+            "Done."
+        );
+        assert_eq!(clean("Done.\nlearn: x\n\nshow: a.glb\n"), "Done.");
         assert_eq!(clean("Plain reply"), "Plain reply");
         assert_eq!(
             clean("I'd react: carefully here."),

@@ -289,6 +289,22 @@ pub fn user_message(text: &str) -> Value {
     })
 }
 
+/// A user prompt with pasted images: `images` are Messages API image blocks
+/// (`{"type":"image","source":{...}}`), sent before the text as the API
+/// recommends. With no images it's the same as [`user_message`].
+pub fn user_message_with_images(text: &str, images: &[Value]) -> Value {
+    if images.is_empty() {
+        return user_message(text);
+    }
+    let mut content: Vec<Value> = images.to_vec();
+    if !text.trim().is_empty() {
+        content.push(json!({ "type": "text", "text": text }));
+    }
+    let mut v = user_message(text);
+    v["message"]["content"] = Value::Array(content);
+    v
+}
+
 /// A control request we send (initialize, interrupt, ...).
 pub fn control_request(request_id: &str, request: Value) -> Value {
     json!({ "type": "control_request", "request_id": request_id, "request": request })
@@ -429,5 +445,23 @@ mod tests {
             .unwrap()
             .is_empty());
         assert_eq!(user_message("hi")["message"]["content"], "hi");
+    }
+
+    #[test]
+    fn prompt_with_images_puts_images_first() {
+        assert_eq!(
+            user_message_with_images("hi", &[])["message"]["content"],
+            "hi"
+        );
+        let img = json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}});
+        let v = user_message_with_images("look", std::slice::from_ref(&img));
+        assert_eq!(v["type"], "user");
+        assert_eq!(
+            v["message"]["content"],
+            json!([img, {"type":"text","text":"look"}])
+        );
+        // An image on its own needs no empty text block.
+        let only = user_message_with_images("  ", std::slice::from_ref(&img));
+        assert_eq!(only["message"]["content"], json!([img]));
     }
 }
