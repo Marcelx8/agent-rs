@@ -662,7 +662,7 @@ export const api = {
   /** Writes it as a Claude skill and returns where. */
   methodExport: (method: Method, folder?: string | null) => invoke<string>("method_export", { method, folder: folder || null }),
   runsList: () => invoke<Run[]>("runs_list"),
-  runStart: (method: string, idea: string, folder: string, name?: string) => invoke<Run>("run_start", { method, idea, folder, name: name || null }),
+  runStart: (method: Method, idea: string, folder: string, name?: string) => invoke<Run>("run_start", { method, idea, folder, name: name || null }),
   runApprove: (id: string, pick?: number | null, note?: string) => invoke<void>("run_approve", { id, pick: pick ?? null, note: note || null }),
   runChange: (id: string, pick?: number | null, note?: string) => invoke<void>("run_change", { id, pick: pick ?? null, note: note || null }),
   runRetry: (id: string) => invoke<void>("run_retry", { id }),

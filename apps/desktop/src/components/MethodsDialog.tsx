@@ -248,7 +248,7 @@ function MethodPage({
     setBusy(true);
     setError(null);
     try {
-      const run = await api.runStart(method.id, idea.trim(), folder.trim());
+      const run = await api.runStart(method, idea.trim(), folder.trim());
       openMethods({ page: "runs", id: run.id });
     } catch (e) {
       setError(String(e));
