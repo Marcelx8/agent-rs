@@ -291,7 +291,7 @@ export function FlowView({ opened, version }: { opened: Opened; version: number 
         <Facts items={[flow ? `${Object.keys(flow).length} nodes` : !problems.length && "Opening…", card && [card.gpu, card.memory > 0 && `${sizeText(card.memoryFree)} free`].filter(Boolean).join(", ")]} />
         {card && slowCard(card.pytorch) && (
           <span className="ml-3 text-[12px] text-muted underline decoration-dotted underline-offset-2" title={slowCard(card.pytorch)!}>
-            Slower than it could be
+            Older PyTorch
           </span>
         )}
         <Gap />

@@ -301,7 +301,7 @@ By voice, with one open: "set the prompt to a fox in the snow", "make it wider",
 
 **FLUX or SDXL?** FLUX follows a long description closely and draws hands and lettering better, and takes several times as long. SDXL is quick and has a box for what to leave out. For FLUX, write whole sentences: what is where, the light, the camera. If you already have a checkpoint of the same kind, a new workflow uses yours instead of asking for a download. FLUX.1 dev's own licence is for non-commercial use of the model; read it before you sell what you build on it.
 
-**Versions.** Songs need ComfyUI 0.49 or newer, and the page says so when yours is older. With PyTorch before 2.8, or CUDA before 13, ComfyUI leaves its faster code off: the page then says **Slower than it could be** at the bottom.
+**Versions.** Songs need ComfyUI 0.49 or newer, and the page says so when yours is older. With PyTorch before 2.8, or CUDA before 13, ComfyUI leaves some of its newer code off: the page then says **Older PyTorch** at the bottom. For pictures it matters little. On one 16 GB card a new copy was 1% faster with SDXL and 7% faster with FLUX, and used more of the card's memory.
 
 **A hot card.** A graphics card that gets too hot slows itself down, sometimes to a quarter of its speed. With an NVIDIA card, {app} says so under the progress bar and beside the time a run took, so a slow run on a hot laptop isn't mistaken for a slow model. It also says so when the computer holds the card far below the power it may use while it isn't hot. Some laptops get stuck like that until you unplug the power cable and plug it back in.
 
