@@ -1029,6 +1029,8 @@ pub fn run() {
             companion::companion_show,
             companion::companion_hide,
             companion::companion_drag,
+            companion::companion_place,
+            companion::companion_keep,
             companion::companion_hits,
             companion::companion_report,
             router::route_command,

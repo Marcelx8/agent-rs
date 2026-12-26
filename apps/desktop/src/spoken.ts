@@ -16,6 +16,8 @@ export interface Spoken {
   does?: string[];
   /** What it says after that. */
   done?: string;
+  /** Its sentences count whatever window is in front, and it leaves that window there. */
+  anywhere?: boolean;
   run: () => void;
   /** Closes it, when `run` doesn't switch it both ways. */
   close?: () => void;
@@ -33,9 +35,9 @@ export function toApp(text: string): { t: string; named: boolean } {
   return { t: t.replace(NAMED, ""), named: NAMED.test(t) };
 }
 
-export function hearAction(t: string, list: Spoken[]): { say: string; run?: () => void } | null {
+export function hearAction(t: string, list: Spoken[]): { say: string; run?: () => void; anywhere?: boolean } | null {
   const whole = list.find((x) => x.does?.includes(t));
-  if (whole) return { say: whole.done ?? `${whole.label}.`, run: whole.run };
+  if (whole) return { say: whole.done ?? `${whole.label}.`, run: whole.run, anywhere: whole.anywhere };
   const want = ON.test(t) ? true : OFF.test(t) ? false : null;
   if (want === null) return null;
   const name = bare(t.replace(want ? ON : OFF, "").replace(/\s+(on|off)$/, ""));

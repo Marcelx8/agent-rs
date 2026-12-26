@@ -2,6 +2,7 @@ import type { Kind } from "./studio";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { Heard } from "./correction";
+import type { OrbSpot } from "./orbSpot";
 
 export type Mode = "chat" | "terminal";
 export type Agent = "claude" | "codex" | "gemini" | "local";
@@ -340,6 +341,8 @@ export interface VoiceSettings {
   wakeHeard: string[];
   /** The wake words `wakeHeard` was taught for. */
   wakeHeardFor: string;
+  /** Where the companion's orb starts. */
+  companionSpot: OrbSpot;
 }
 
 export interface ServerState {
@@ -795,7 +798,11 @@ export const api = {
   openApp: (appId: string | null, windowId: number | null, name?: string) => invoke<void>("open_app", { appId, windowId, name: name ?? null }),
   setVoiceHotkey: () => invoke<void>("set_voice_hotkey"),
   /** Companion mode: the floating orb. */
-  companionShow: () => invoke<void>("companion_show"),
+  companionShow: (spot: OrbSpot | null) => invoke<void>("companion_show", { spot }),
+  /** The settings' place for the orb; it moves there if it's another one. */
+  companionPlace: (spot: OrbSpot) => invoke<void>("companion_place", { spot }),
+  /** Where the orb is now becomes where it starts; the settings still have to save it. */
+  companionKeep: () => invoke<OrbSpot>("companion_keep"),
   companionHide: () => invoke<void>("companion_hide"),
   companionDrag: () => invoke<void>("companion_drag"),
   companionReport: (kind: "ready" | "error" | "main", text: string) => invoke<void>("companion_report", { kind, text }),

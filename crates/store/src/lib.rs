@@ -375,6 +375,32 @@ pub struct VoiceSettings {
     pub wake_heard: Vec<String>,
     /// The wake words `wake_heard` was taught for; other wake words don't use them.
     pub wake_heard_for: String,
+    /// Where the companion's orb starts.
+    pub companion_spot: OrbSpot,
+}
+
+/// A place for the orb. `x` and `y` run from 0 (left, top) to 1 (right,
+/// bottom) over the part of the screen it can start in, so a place still fits
+/// after a change of resolution or scaling. Dragged close to an edge, it can
+/// be a little outside that.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OrbSpot {
+    pub x: f64,
+    pub y: f64,
+    /// The screen it was kept on. None is the screen the app is on.
+    pub screen: Option<String>,
+}
+
+/// Bottom right, where it always was.
+impl Default for OrbSpot {
+    fn default() -> Self {
+        OrbSpot {
+            x: 1.0,
+            y: 1.0,
+            screen: None,
+        }
+    }
 }
 
 /// The push-to-talk key out of the box. Ctrl+Alt+Space was the first
@@ -407,6 +433,7 @@ impl Default for VoiceSettings {
             wake_word: "Hey Claude".into(),
             wake_heard: Vec::new(),
             wake_heard_for: String::new(),
+            companion_spot: OrbSpot::default(),
         }
     }
 }
@@ -1530,5 +1557,16 @@ mod tests {
         assert_eq!(find("pricing", 1, 9).len(), 2);
         assert_eq!(find("pricing", 5, 1).len(), 1);
         assert!(find("  ", 5, 9).is_empty());
+    }
+
+    /// Settings saved before the orb had a place put it where it always was.
+    #[test]
+    fn the_orb_starts_bottom_right_until_told_otherwise() {
+        let old: VoiceSettings = serde_json::from_str(r#"{"wakeWord":"Hey Computer"}"#).unwrap();
+        assert_eq!(old.companion_spot, OrbSpot::default());
+        let v: VoiceSettings =
+            serde_json::from_str(r#"{"companionSpot":{"x":0.5,"y":0}}"#).unwrap();
+        assert_eq!((v.companion_spot.x, v.companion_spot.y), (0.5, 0.0));
+        assert_eq!(v.companion_spot.screen, None);
     }
 }

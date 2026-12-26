@@ -1,7 +1,8 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import type { ImageSettings, VoiceSettings } from "../api";
 import { DEFAULT_MAX_SIDE, tokensFor } from "../compose";
 import { keyCatcher } from "../keyCatch";
+import { SPOTS, spotAfter, spotIndex, type OrbSpot } from "../orbSpot";
 import { isMac, isWindows } from "../platform";
 import { Group, inputClass, Row, Segments, Slider, TextInput, Toggle } from "./ui";
 import { TeachWake, WAKE_PRESETS } from "./Teach";
@@ -153,12 +154,60 @@ export function CommandsSection({
   );
 }
 
+/** A small screen with the places the orb can start in. One you dragged it to shows as well. */
+function SpotPicker({ value, onChange }: { value: OrbSpot; onChange: (s: OrbSpot) => void }) {
+  const at = spotIndex(value);
+  const go = (i: number) => onChange({ x: SPOTS[i].x, y: SPOTS[i].y, screen: null });
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!e.key.startsWith("Arrow")) return;
+    e.preventDefault();
+    const from = [...e.currentTarget.querySelectorAll("button")].indexOf(document.activeElement as HTMLButtonElement);
+    const next = spotAfter(from, e.key);
+    if (next === from) return;
+    go(next);
+    e.currentTarget.querySelectorAll("button")[next].focus();
+  };
+  const inside = (v: number) => Math.min(1, Math.max(0, v));
+  const spot = (x: number, y: number) => ({ left: `${10 + inside(x) * 80}%`, top: `${15 + inside(y) * 70}%` });
+  return (
+    <div className="flex items-end gap-3">
+      <div role="radiogroup" aria-label="Where the orb starts" onKeyDown={onKeyDown} className="relative w-[176px] h-[99px] rounded-md border border-line bg-base">
+        {SPOTS.map((o, i) => (
+          <button
+            key={o.label}
+            type="button"
+            role="radio"
+            aria-checked={i === at}
+            aria-label={o.label}
+            title={o.label}
+            tabIndex={i === at || (at < 0 && i === SPOTS.length - 1) ? 0 : -1}
+            onClick={() => go(i)}
+            style={spot(o.x, o.y)}
+            className="group absolute grid place-items-center size-7 -translate-x-1/2 -translate-y-1/2 rounded-full"
+          >
+            <span className={`rounded-full ${i === at ? "size-4 bg-accent" : "size-2 bg-muted/50 group-hover:bg-text"}`} />
+          </button>
+        ))}
+        {at < 0 && <span aria-hidden style={spot(value.x, value.y)} className="absolute size-4 -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent pointer-events-none" />}
+      </div>
+      <span className="text-[13px] text-muted">{at < 0 ? "Where you kept it" : SPOTS[at].label}</span>
+    </div>
+  );
+}
+
 /** Companion mode: the floating orb that listens hands-free. */
 export function CompanionSection({ voice, onChange }: { voice: VoiceSettings; onChange: (p: Partial<VoiceSettings>) => void }) {
   const set = onChange;
   const wake = voice.companionListen === "wake";
   return (
     <Group>
+      <Row
+        label="Where the orb starts"
+        wide
+        hint="Pick a place, or drag the orb to where you want it, hover over it and click the pin. Its answers show on the side with room for them."
+      >
+        {() => <SpotPicker value={voice.companionSpot} onChange={(companionSpot) => set({ companionSpot })} />}
+      </Row>
       <Row
         label="When it listens"
         wide

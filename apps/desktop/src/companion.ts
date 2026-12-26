@@ -19,7 +19,7 @@ import { ASK_MS, getPill, onPill, openMic, prepareQuick, run, setPttHandler, sho
 import { afterPart, type Part } from "./checklist";
 import { whyStopped, type Why } from "./correction";
 import type { Phase } from "./orb/field";
-import { getState } from "./state";
+import { changeSettings, getState } from "./state";
 import * as voice from "./voice";
 import { needModel } from "./voiceModels";
 import { meant, stopWords, wakeLoose, wakeSplit, words } from "./wake";
@@ -117,6 +117,18 @@ function missedWake(text: string) {
       : `I keep missing "${s.wakeWord}". Teach it your voice in Settings, or pick another wake phrase there.`,
     12000,
   );
+}
+
+/** What it says once a place is kept. */
+export const KEPT = "I'll start here from now on.";
+
+/** Start the orb where it is now, from the next time on. */
+export async function keepSpot() {
+  const companionSpot = await api.companionKeep();
+  const s = getState().settings;
+  if (!s) return;
+  void changeSettings({ voice: { ...s.voice, companionSpot } });
+  say(KEPT, 4000);
 }
 
 /** One line in companion.log, so a run on Windows shows where things stop. */
@@ -244,6 +256,7 @@ export async function startCompanion() {
     }),
     await listen("companion-ended", () => void stopCompanion()),
     await listen("companion-pause", () => void (paused ? resumeMic() : pauseMic())),
+    await listen("companion-keep", () => void keepSpot().catch((e) => say(String(e)))),
     await listen("companion-ready", () => ((lastPush = 0), push())),
     await listen<string>("companion-failed", ({ payload }) => {
       showPill({ phase: "error", text: `The companion didn't start: ${payload} Details are in companion.log in the app's log folder.` }, 12000);
@@ -279,7 +292,7 @@ export async function startCompanion() {
     say("I'm listening.", 3000);
   });
   try {
-    await api.companionShow();
+    await api.companionShow(getState().settings?.voice.companionSpot ?? null);
   } catch (e) {
     showPill({ phase: "error", text: String(e) }, 8000);
     await stopCompanion();

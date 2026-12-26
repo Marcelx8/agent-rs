@@ -33,7 +33,7 @@ class Fallback extends Component<{ children: ReactNode }, { error: string }> {
         type="button"
         title={`The orb failed: ${this.state.error}. Click to open ${APP}.`}
         onClick={() => void api.companionHide()}
-        className="fixed right-[24px] bottom-[24px] size-[68px] rounded-full bg-panel border-2 border-err text-err-ink text-2xl font-semibold"
+        className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 size-[68px] rounded-full bg-panel border-2 border-err text-err-ink text-2xl font-semibold"
       >
         !
       </button>
