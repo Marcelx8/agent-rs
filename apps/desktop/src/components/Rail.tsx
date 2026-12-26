@@ -32,6 +32,7 @@ import { IconButton, Lamp } from "./ui";
 import { MOD, isMac, shortcut } from "../platform";
 import type { SectionId } from "./settingsIndex";
 import { startCompanion, stopCompanion, useCompanionOn } from "../companion";
+import mark from "../mark.webp";
 import { APP } from "../name";
 
 interface Props {
@@ -87,7 +88,8 @@ function Full({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain, onFin
 
   return (
     <>
-      <div className="flex items-center gap-1 pl-4 pr-2 pt-3.5 pb-2">
+      <div className="flex items-center gap-1 pl-3.5 pr-2 pt-3.5 pb-2">
+        <img src={mark} alt="" className="size-5 mr-1" draggable={false} />
         <span className="font-semibold text-[15px] tracking-tight flex-1">{APP}</span>
         <CompanionButton />
         <ActivityButton />
