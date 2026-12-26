@@ -32,8 +32,11 @@ export function dress(f: Frame, chains: Chain[]): Dressed {
   const hangs = (h: number, a: number) => Math.max(0, ...hung.map((r) => r(h, a)));
   const HZ = -0.004 * U;
   const sheets: Field = (x, yy, z) => (hung.length ? Math.hypot(x, z - HZ) - hangs(yy, Math.atan2(x, z - HZ)) : 9);
-  // A belt further out pulls in what's under it.
-  const belts = c.wear.flatMap((w, i) => (w.kind === "belt" && !w.hide ? [{ i, at: (mix(0.86, 1.06, wearNumber(w, "high")) - 0.765) / 0.565 }] : []));
+  // A belt or a waistband further out pulls in what's under it.
+  const belts = c.wear.flatMap((w, i) => {
+    const h = w.hide ? 0 : w.kind === "belt" ? mix(0.86, 1.06, wearNumber(w, "high")) : w.kind === "skirt" ? mix(0.88, 1.03, wearNumber(w, "high")) : w.kind === "trousers" ? 0.975 : 0;
+    return h ? [{ i, at: (h - 0.765) / 0.565, belt: w.kind === "belt" }] : [];
+  });
   let lift = 0;
   const upperArm = [f.at("left upper arm"), f.at("right upper arm")];
   const armDir = [0, 1].map((s) => {
@@ -187,24 +190,24 @@ export function dress(f: Frame, chains: Chain[]): Dressed {
       return hang(f, chains, `${name} ${k + 1}`, f.bone("hips"), points, "cloth");
     });
     const tie = (s: Skin) => {
-     s.b = [];
-     s.w = [];
-     for (let v = 0; v < s.p.length; v += 3) {
-      const a = ((Math.atan2(s.p[v], s.p[v + 2] - cz) / (Math.PI * 2) + 1) % 1) * N - beside;
-      const lo = Math.floor(a);
-      const side = smooth(0, 1, a - lo);
-      const t = Math.min(0.9999, Math.max(0, (from - s.p[v + 1]) / long)) * links;
-      const j = Math.floor(t);
-      const near = 1 - 0.5 * (1 - smooth(0, 0.5, t - j));
-      const loose = smooth(0, 0.35, t);
-      const pair = (k: number, by: number): [number, number][] => {
-        const q = strings[(k + N) % N];
-        return [[q.first + j, by * near * loose], [j ? q.first + j - 1 : f.bone("hips"), by * (1 - near * loose)]];
-      };
-      const m = [...pair(lo, 1 - side), ...pair(lo + 1, side)];
-      s.b.push(...m.map((x) => x[0]));
-      s.w.push(...m.map((x) => x[1]));
-     }
+      s.b = [];
+      s.w = [];
+      for (let v = 0; v < s.p.length; v += 3) {
+        const a = ((Math.atan2(s.p[v], s.p[v + 2] - cz) / (Math.PI * 2) + 1) % 1) * N - beside;
+        const lo = Math.floor(a);
+        const side = smooth(0, 1, a - lo);
+        const t = Math.min(0.9999, Math.max(0, (from - s.p[v + 1]) / long)) * links;
+        const j = Math.floor(t);
+        const near = 1 - 0.5 * (1 - smooth(0, 0.5, t - j));
+        const loose = smooth(0, 0.35, t);
+        const pair = (k: number, by: number): [number, number][] => {
+          const q = strings[(k + N) % N];
+          return [[q.first + j, by * near * loose], [j ? q.first + j - 1 : f.bone("hips"), by * (1 - near * loose)]];
+        };
+        const m = [...pair(lo, 1 - side), ...pair(lo + 1, side)];
+        s.b.push(...m.map((x) => x[0]));
+        s.w.push(...m.map((x) => x[1]));
+      }
     };
     // What's under a coat swings along with it, so it never comes through.
     if (!led) {
@@ -253,11 +256,11 @@ export function dress(f: Frame, chains: Chain[]): Dressed {
     const at = rows.map(([r, h, more], k) => (a: number): V3 => {
       const back = (1 - Math.cos(a)) / 2;
       const front = Math.max(0, Math.cos(a));
-      // The front of a neck sits lower than its back, and a collar comes to points there.
-      const point = kind === "hood" ? 0 : k >= rows.length - 2 ? front ** 6 * 0.02 : 0;
-      const side = kind === "hood" ? 0 : Math.sin(a) ** 2 * smooth(2.5, 4, k) * 0.02;
-      const p: V3 = [Math.sin(a) * (r + more * back) * U, y(h + side) - front * 0.022 * U + back * 0.006 * U - point * U, NZ + Math.cos(a) * (r + more * back + front * 0.012) * U];
-      return k < 1 ? p : rest(p, over, (kind === "hood" ? 0.008 : 0.009 + 0.0015 * k) * U);
+      // The front of a neck sits lower than its back, and a hood gathers to an edge there.
+      const slim = smooth(0.15, 0.95, front);
+      const [wide, high] = [mix(r + more * back, 0.072 + 0.005 * k, slim), mix(h, 1.335 - 0.008 * k, slim)];
+      const p: V3 = [Math.sin(a) * wide * U, y(high) - front * 0.022 * U + back * 0.006 * U, NZ + Math.cos(a) * (wide + front * 0.012) * U];
+      return k < 1 ? p : rest(p, over, 0.008 * U);
     });
     // A folded collar stands up along the neck, turns over, and lies down on the shoulders.
     const lies = (x: number, z: number, off: number) => {
@@ -333,12 +336,14 @@ export function dress(f: Frame, chains: Chain[]): Dressed {
         const coat = w.kind === "coat";
         const loose = n("loose");
         const long = n("long");
-        const pinch = belts.filter((b) => b.i > i).map((b) => b.at);
+        const later = belts.filter((b) => b.i > i);
+        const pinch = later.map((b) => b.at);
+        const belted = later.find((b) => b.belt);
         const sleeve = n("sleeve") * armLong * 0.985;
         const neck = wearWord(w, "neck");
         const tails = coat && long > 0.4;
         // Tails start under the belt, or at the waist where a coat has its seam.
-        const bottom = tails ? (pinch.length ? pinch[0] * 0.565 + 0.765 : 0.985) : coat ? mix(0.985, 0.865, Math.min(1, long / 0.35)) : mix(1.06, 0.8, long);
+        const bottom = tails ? (belted ? belted.at * 0.565 + 0.765 : 0.985) : coat ? mix(0.985, 0.865, Math.min(1, long / 0.35)) : mix(1.06, 0.8, long);
         const low = y(bottom);
         const forms = [...all.torso, ...(sleeve > 0.02 * U ? all.arms : all.arms)];
         const arms0 = all.torso.length;
@@ -427,14 +432,20 @@ export function dress(f: Frame, chains: Chain[]): Dressed {
       }
       case "skirt": {
         const from = y(mix(0.88, 1.03, n("high")));
+        const arms = f.at("left hand")[0] - 0.07 * U;
         // A long coat over it presses it flat.
         const pressed = c.wear.some((o, k) => k > i && !o.hide && o.kind === "coat" && wearNumber(o, "long") > 0.4);
         const long = Math.min(n("long") * 0.72 * U, from - 0.03 * U);
         const under = melted([...all.torso.filter((_, k) => k !== 1), ...all.legs], 0.03 * U, () => U * (base + 0.004));
         falls(w, i, "Skirt", from, long, 0.002 * U, n("flare") * (pressed ? 0.45 : 1), Math.round(n("pleats")), 0, n("band"), under, pressed);
+        // Nobody sees the upper legs in there, and a raised knee can't come through.
+        const dark = from - long * (long > 0.4 * U ? 0.72 : 0.45);
+        hides.push({ from: i, at: (x, yy) => yy < from - 0.02 * U && yy > dark && Math.abs(x) < arms });
         const belt = 0.032 * U;
         const field = melted(all.torso.filter((_, k) => k !== 1), 0.03 * U, () => U * (base + 0.0085));
-        cloth({ ...w, color: w.trim ?? w.color, trim: undefined }, i, "Skirt waistband", all.torso, field, (_, yy) => Math.max(from - belt * 0.55 - yy, yy - from - belt * 0.45), [[-0.22 * U, from - belt, -0.2 * U], [0.22 * U, from + belt, 0.2 * U]], 0.011, 0);
+        // A belt at the same height is its waistband.
+        const belted = belts.some((b) => b.belt && b.i > i && Math.abs(y(b.at * 0.565 + 0.765) - from) < 0.04 * U);
+        if (!belted) cloth({ ...w, color: w.trim ?? w.color, trim: undefined }, i, "Skirt waistband", all.torso, field, (_, yy) => Math.max(from - belt * 0.22 - yy, yy - from - belt * 0.78), [[-0.22 * U, from - belt, -0.2 * U], [0.22 * U, from + belt, 0.2 * U]], 0.011, 0);
         break;
       }
       case "socks": {
@@ -519,7 +530,7 @@ export function dress(f: Frame, chains: Chain[]): Dressed {
             p = rest([p[0] + (s * 0.05 * mine) / N, p[1] - mine / N, p[2] - 0.0015 * U], over, 0.01 * U);
           }
           const wide = 0.036 * U;
-          const skin = sheet(path.map((q, k) => (a: number): V3 => [q[0] + a * wide * (0.75 + (0.35 * k) / N), q[1], q[2] + (Math.cos(a * 5) * 0.004 - a * a * 0.008) * U]), [-1, 1], 8, false);
+          const skin = sheet(path.map((q, k) => (a: number): V3 => rest([q[0] + a * wide * (0.75 + (0.35 * k) / N), q[1], q[2] + (Math.cos(a * 5) * 0.004 - a * a * 0.008) * U], over, 0.007 * U)), [-1, 1], 8, false);
           const links = Math.max(2, Math.min(4, Math.round(mine / (0.12 * U))));
           const chain = hang(f, chains, s > 0 ? "scarf left" : "scarf right", f.bone("chest"), Array.from({ length: links + 1 }, (_, k) => path[Math.round((k / links) * N)]), "cloth");
           skin.b = [];

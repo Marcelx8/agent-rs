@@ -281,7 +281,9 @@ export function buildHair(f: Frame, parts: HeadParts, chains: Chain[], outside: 
         const at: V3 = [0, 1, 2].map((j) => p[j] + across[j] * u + up[j] * v) as V3;
         skin.p.push(...at);
         const n = unit([0, 1, 2].map((j) => across[j] * Math.cos(q) * 0.75 + up[j] * Math.sin(q) * 1.1 + outwards[j] * 0.25) as V3);
-        skin.n.push(...n);
+        // A shorter normal draws a thinner line, so a point ends in a point.
+        const fine = Math.min(1, 0.05 + size * 3.2);
+        skin.n.push(...n.map((q) => q * fine));
         let turn = Math.atan2(at[0] - cx, at[2] - cz);
         while (turn - mid > Math.PI) turn -= Math.PI * 2;
         while (turn - mid < -Math.PI) turn += Math.PI * 2;

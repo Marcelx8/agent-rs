@@ -138,7 +138,8 @@ void main() {
   #include <skinning_vertex>
   vec4 at = modelViewMatrix * vec4(transformed, 1.0);
   float wide = clamp(-at.z * 0.00115 * px, 0.0004, 0.006);
-  at.xyz += normalize(transformedNormal) * wide;
+  // three turns the normal round for a back side.
+  at.xyz -= transformedNormal * wide;
   gl_Position = projectionMatrix * at;
 }`,
     fragmentShader: /* glsl */ `
