@@ -148,7 +148,9 @@ export function BeatView({ opened, version }: { opened: Opened; version: number 
     try {
       const bytes = what === "mid" ? midi(beat) : await player.current!.wav(beat, solo, (n) => setMaking(percent(n)));
       const made = await api.studioExport(opened, what, bytes);
-      openFile({ taskId: made.taskId, path: made.path, name: made.name });
+      // Notes have nothing to look at here: they're for dragging into a music program.
+      if (what === "mid") await api.studioOutside(made.taskId, made.path, true);
+      else openFile({ taskId: made.taskId, path: made.path, name: made.name });
     } catch (e) {
       fail(e);
     }
@@ -264,7 +266,7 @@ export function BeatView({ opened, version }: { opened: Opened; version: number 
           icon={<Download className={making ? "animate-pulse" : ""} />}
           items={[
             { label: "The song as sound (WAV)", icon: <AudioLines />, run: () => void make("wav") },
-            { label: "Notes for FL Studio and others (MIDI)", icon: <FileMusic />, run: () => void make("mid") },
+            { label: "Notes for FL Studio (MIDI)", icon: <FileMusic />, run: () => void make("mid") },
           ]}
         />
       </Bar>

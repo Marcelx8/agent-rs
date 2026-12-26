@@ -220,6 +220,37 @@ The Studio is the space beside the chat for looking at what a session makes, and
 
 **Site** shows dev servers running on this computer, like Vite or Next, and frames them beside the chat. A page that refuses to be framed has **Open in your browser**.
 
+### Files your way: views and collections
+
+The **Files** tab shows a session's files as a **list**, **tiles** or **thumbnails**, and can group them by folder. Pictures, videos, 3D and sounds show a small preview.
+
+**Collections** are topics of your own, like Games, Apps or Beats, across every session and folder. Open the menu on a file to file it under one. The file stays where it is, so nothing is copied, and a web game opens from its collection the way it opens from its project. By voice: "file this under games". The main session can do it too.
+
+### Beats: make music from a description
+
+Ask any session for one: "make me a slow, rainy lo-fi beat", "a backing track for the game's menu". It writes one small file, `name.beat.json`, and the Studio opens it as a grid you can play. No Claude, model or internet is needed to play or change it: the sounds are made on this computer.
+
+- **Steps:** click or drag over a drum row. Right-click makes a step loud, soft or normal.
+- **Notes:** click a melody row's name to open its keys. Click to put a note in, drag its middle to move it or its end to make it longer, and click it to take it out.
+- **Song:** the blocks along the top are the parts in order. **This part** repeats the one you're in, **Song** plays them all.
+- **Each sound:** its level, side, brightness, room, echo and tuning. A sound file of your own, from beside the beat, works too.
+- **Export:** a WAV of the whole song, or its notes as MIDI for FL Studio and other music programs.
+
+With the beat open, your voice works on it: "faster", "louder drums", "only the bass", "put a kick on every beat", "copy the chorus", "undo". These run at once and cost nothing. Anything bigger, like "make it sadder", goes to the session.
+
+### 3D scenes: make a character or an object
+
+Ask for one, with a photo if you have it: "make a small robot that waves", "make this mug". The session writes `name.scene.json`, built from smooth shapes, and the Studio opens it to turn, change and play.
+
+- **Colors:** each named color changes everywhere it's used.
+- **Light:** where it comes from, how high and strong, or a ready-made one like sunset.
+- **Parts:** click one to pick it, then change its color and finish or hide it.
+- **Export:** a `.glb` with named parts and its moves, for Blender, Unity, Godot or three.js. Or a picture of the view.
+
+By voice: "make the scarf red", "light it like sunset", "make the backpack bigger", "play the wave". It makes clean, stylised models. A close copy of a photo, with its real surface, needs a 3D model that runs on your graphics card, and that isn't in {app} yet.
+
+Sessions know both files because {app} gives them two short skills when they start. Your own Claude Code setup isn't changed. Turn that off in **Settings > Replies > Teach Claude the Studio's beats and 3D**.
+
 ### Design: see and try a design system
 
 **Design** reads a project's look and draws it as one sheet: colors with their jobs, type in the real fonts, spacing, corners, shadows, and buttons, fields and messages built from them. Say "show me the design system", pick it from **Ctrl+K**, or open the tab. It's read on this computer in well under a second, with no model and no cost.
@@ -488,6 +519,10 @@ Hold a key, say something, let go. It works from any app, not just {app}.
 | "what's on screen", "read the screen" | Reads the window you're in as a list of its controls and opens the Screen reading panel |
 | "next tab", "volume up", "minimize" | Runs at once, with no model call (see Instant commands) |
 | "no, the other one", while a voice task runs | Changes that task (see Acting on the screen) |
+| "open voice settings", "show the guide", "hide the session list", "use the light theme" | Anything in the **Ctrl+K** box that has a name you can say |
+| "what can I say?" | Shows a list of what works right now, for what you have open |
+| "show them as thumbnails", "file this under games", "use the spec first method" | Works on the Files tab, your collections and your methods |
+| "louder drums", "make the scarf red" | Changes the beat or 3D scene that's open (see The Studio) |
 | "carry on with the list" | Picks up a list of parts that stopped before it was finished |
 | The words of a remembered step list ("turn Bluetooth off") | Runs those screen steps again, asking once on the card, with no model call (see Acting on the screen) |
 | "turn on Bluetooth", "click Sign in", "reply thanks to Mom on WhatsApp" | The hands planner does it on the screen, asking once before it starts (see Acting on the screen) |

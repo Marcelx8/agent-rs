@@ -52,7 +52,7 @@ export function hearScene(s: Scene, text: string, picked: string | null): Heard 
   if (/\bharder (light|shadows?)|more contrast\b/.test(t)) return change("fill", Math.max(0, s.light.fill - 0.25), "Harder light");
 
   const move = nameIn(t, s.moves.map((m) => m.name));
-  if (move && /\b(play|show|do|start|animate)\b/.test(t)) return { play: move, said: `Playing ${move}` };
+  if (move && (/\b(play|show|do|start|animate)\b/.test(t) || new RegExp(`^(make|let) (it|him|her|them) ${move.toLowerCase()}$`).test(t))) return { play: move, said: `Playing ${move}` };
   if (/^(play|start|animate)( it)?$/.test(t) && s.moves.length) return { play: s.moves[0].name, said: `Playing ${s.moves[0].name}` };
 
   // One part, by name or the one you clicked.

@@ -198,7 +198,7 @@ export function Menu({ label, icon = <MoreHorizontal />, items }: { label: strin
                   type="button"
                   role="menuitem"
                   onClick={() => (setOpen(false), i.run())}
-                  className="w-full flex items-center gap-2 rounded-md px-2 h-8 text-left text-[13px] hover:bg-raised [&_svg]:size-[15px] [&_svg]:text-muted"
+                  className="w-full flex items-center gap-2 rounded-md px-2 h-8 text-left text-[13px] hover:bg-raised [&_svg]:size-[15px] [&_svg]:shrink-0 [&_svg]:text-muted"
                 >
                   {i.icon}
                   {i.label}

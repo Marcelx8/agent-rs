@@ -1,4 +1,4 @@
-import { APP } from "../name";
+import { APP } from "../name.ts";
 
 /** Where every setting lives, for the menu on the left of Settings and its search. */
 

@@ -68,7 +68,7 @@ test("words change the scene the way the buttons do", () => {
   assert.equal(colourOf(red.scene, scarf.color), colourIn("blue"));
   assert.ok(hear("brighter").scene.light.strength > scene.light.strength);
   assert.equal(hear("undo").act, "undo");
-  assert.equal(hear("play the wave").play, scene.moves.find((m) => /wave/i.test(m.name)).name);
+  for (const t of ["play the wave", "make it wave"]) assert.equal(hear(t).play, scene.moves.find((m) => /wave/i.test(m.name)).name);
   assert.equal(hear("export it").act, "glb");
   for (const t of ["fix the login page", "what's the weather", "run the tests and tell me what broke"]) assert.equal(hear(t), null, t);
 });

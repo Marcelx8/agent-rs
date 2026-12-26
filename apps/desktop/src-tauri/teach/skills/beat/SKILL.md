@@ -5,7 +5,7 @@ description: Make or change a beat, backing track, loop, melody or drum pattern 
 
 # A beat is one text file
 
-Write `<name>.beat.json` in the project. The Studio plays it, draws it as a grid, lets the user change it by hand or by voice, and saves it as WAV, MP3 or MIDI. No code and no libraries.
+Write `<name>.beat.json` in the project. The Studio plays it, draws it as a grid, lets the user change it by hand or by voice, and saves it as a WAV or as MIDI notes. No code and no libraries.
 
 ```json
 {
