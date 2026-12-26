@@ -1,7 +1,7 @@
 // Small stills of what sessions made, for the Files tab. One is made only when
 // its tile is on screen, a few at a time, and kept on disk until the file
 // changes. A picture, a video, a model, a scene and a beat each show the real
-// thing; a page shows how it looked the last time you opened it.
+// thing; a sound shows its waveform; a page shows how it looked the last time you opened it.
 
 import { api } from "./api";
 import { idOf, type Found } from "./files";
@@ -10,7 +10,7 @@ import { extOf, type Kind } from "./studio";
 export const SIDE = 400;
 const KEEP = 2500;
 /** Past this a still costs more than it's worth: the tile shows its kind. */
-const MOST: Partial<Record<Kind, number>> = { image: 80e6, video: 2e9, model: 60e6, scene: 2e6, character: 2e6, beat: 1e6 };
+const MOST: Partial<Record<Kind, number>> = { image: 80e6, video: 2e9, model: 60e6, scene: 2e6, character: 2e6, beat: 1e6, audio: 40e6 };
 export const hasStill = (c: Found) => !c.gone && (c.kind === "page" || c.size <= (MOST[c.kind] ?? 0));
 
 const markOf = (c: Found) => `1 ${c.modified} ${c.size}`;
@@ -124,6 +124,31 @@ async function ofBeat(url: string) {
   return toBlob(c);
 }
 
+/** The whole sound, quiet and loud, as bars from left to right. */
+async function ofSound(c: Found, url: string) {
+  // Unpacked, a long mp3 takes over ten times its size in memory.
+  if (c.size > 8e6 && !["wav", "flac"].includes(extOf(c.path))) return null;
+  // Eight thousand samples a second show the shape as well as 48 thousand do.
+  const heard = await new OfflineAudioContext(1, 1, 8000).decodeAudioData(await (await fetch(url)).arrayBuffer());
+  const [pic, g] = canvasFor(SIDE, SIDE * 0.75);
+  const samples = heard.getChannelData(0);
+  const bars = 40;
+  const loud = Array.from({ length: bars }, (_, i) => {
+    const part = samples.subarray(Math.floor((i * samples.length) / bars), Math.floor(((i + 1) * samples.length) / bars));
+    return Math.sqrt(part.reduce((sum, v) => sum + v * v, 0) / Math.max(1, part.length));
+  });
+  const most = Math.max(...loud, 0.001);
+  const w = (pic.width - 32) / bars;
+  g.fillStyle = "hsl(250 62% 58%)";
+  loud.forEach((v, i) => {
+    const h = Math.max(4, (v / most) * (pic.height - 48));
+    g.beginPath();
+    g.roundRect(16 + i * w + w * 0.18, (pic.height - h) / 2, w * 0.64, h, w * 0.32);
+    g.fill();
+  });
+  return toBlob(pic);
+}
+
 // One stage for every model and scene in a row, let go a moment after the last.
 type Stage = import("./components/studio/stage").Stage;
 let shared: { stage: Stage; host: HTMLElement; lit: boolean } | null = null;
@@ -188,6 +213,7 @@ async function make(c: Found): Promise<Blob | null> {
     if (c.kind === "image") return await within(20000, ofPicture(url));
     if (c.kind === "video") return await within(15000, ofVideo(url));
     if (c.kind === "beat") return await ofBeat(url);
+    if (c.kind === "audio") return await within(20000, ofSound(c, url));
     return await within(30000, ofShape(c, url));
   } finally {
     void api.studioDone(url);

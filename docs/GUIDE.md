@@ -103,7 +103,7 @@ It needs a project in git, and git 2.40 or newer when your project changed meanw
 
 Some work is better done another way than one message at a time. {app} notices three kinds, with plain rules over your own words: no model reads along and nothing is sent anywhere.
 
-- **This needs a loop:** you write "keep going until the tests pass" or "go through every page". A line above the message box offers **Build the loop**. It opens drawn as a method, with a check by a second session and a limit on the rounds, and starts when you press Start. Write the same to the main session and it says so and builds it itself.
+- **This needs a loop:** you write "keep going until the tests pass" or "go through every page". A line above the message box offers **Build the loop**. It opens drawn as a method, with a check by a second session and a limit on the rounds, and starts when you press Start. Write the same to the main session and it says so and starts the loop itself. It does a job that one try will settle, like fixing the typos in a text, straight away without one.
 - **This could be a skill:** you've asked for much the same thing three times or more, on two days or more, and each time it was real work and not just a question. **Make the skill** has the main session write a draft. It counts once you've read it and saved it.
 - **There's a better tool for this:** a picture, a song or a photo to 3D that your own ComfyUI can make, a small text job your local model can do for nothing, or a long conversation where a fresh start costs less.
 
@@ -249,7 +249,7 @@ The Studio is the space beside the chat for looking at what a session makes, and
 
 ### Files your way: views and collections
 
-The **Files** tab shows a session's files as a **list**, **tiles** or **thumbnails**, and can group them by folder. Pictures, videos, 3D and sounds show a small preview.
+The **Files** tab shows a session's files as a **list**, **tiles** or **thumbnails**, and can group them by folder. Pictures, videos, 3D and beats show a small preview, a sound shows its waveform, and a page shows how it looked when you last opened it. A very large file keeps its icon.
 
 **Collections** are topics of your own, like Games, Apps or Beats, across every session and folder. Open the menu on a file to file it under one. The file stays where it is, so nothing is copied, and a web game opens from its collection the way it opens from its project. By voice: "file this under games". The main session can do it too.
 
