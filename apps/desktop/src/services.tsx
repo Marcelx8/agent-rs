@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Bot,
   FilePen,
@@ -28,17 +28,33 @@ export interface Service {
   icon: ReactNode;
 }
 
+// The drawings are the largest text in the app, so they come in after start-up.
+let marks: Record<string, string> | null = null;
+let coming: Promise<void> | null = null;
+
+function Mark({ of }: { of: string }) {
+  const [, here] = useState(marks !== null);
+  useEffect(() => {
+    if (marks) return here(true);
+    let gone = false;
+    coming ??= import("./brandMarks").then((m) => void (marks = m.MARKS));
+    void coming.then(() => !gone && here(true));
+    return () => void (gone = true);
+  }, []);
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+      {marks && <path d={marks[of]} />}
+    </svg>
+  );
+}
+
 function brand(key: string, label?: string): Service {
   const b = BRANDS[key];
   return {
     key,
     label: label ?? b.title,
     color: b.dark ? "var(--c-text)" : b.hex,
-    icon: (
-      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-        <path d={b.path} />
-      </svg>
-    ),
+    icon: <Mark of={key} />,
   };
 }
 

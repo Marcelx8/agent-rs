@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, ExternalLink, FileDiff, Files, FolderOpen, Globe, Maximize2, Minimize2, Palette, RefreshCw, X } from "lucide-react";
+import { ArrowLeft, Boxes, ExternalLink, FileDiff, Files, FolderOpen, Globe, Maximize2, Minimize2, Palette, RefreshCw, WandSparkles, X } from "lucide-react";
 import { api, type Task } from "../../api";
 import { parseChart } from "../../chartSpec";
 import { isWindows, shortcut } from "../../platform";
@@ -25,14 +25,16 @@ const PictureView = lazy(() => import("./Picture").then((m) => ({ default: m.Pic
 const TableView = lazy(() => import("./Table").then((m) => ({ default: m.TableView })));
 const SceneView = lazy(() => import("./Scene").then((m) => ({ default: m.SceneView })));
 const BeatView = lazy(() => import("./Beat").then((m) => ({ default: m.BeatView })));
+const FlowView = lazy(() => import("./Flow").then((m) => ({ default: m.FlowView })));
 const DesignTab = lazy(() => import("./Design").then((m) => ({ default: m.DesignTab })));
 const TextView = lazy(() => import("./Text").then((m) => ({ default: m.TextView })));
 
 function FileView({ file }: { file: StudioFile }) {
-  const { fail } = useStudio();
+  const { task, fail } = useStudio();
   const { opened, version, error, gone, reload } = useFile(file);
   const kind = opened?.kind ?? kindOf(file.path);
   const outside = (folder: boolean) => void api.studioOutside(file.taskId, file.path, folder).catch(fail);
+  const into = (recipe: string) => void import("../../comfy/make").then((m) => m.newFlow(task.id, recipe, opened!.full)).catch(fail);
   const folder = opened && file.taskId ? folderOf(opened.path) : opened ? folderOf(opened.full) : "";
   return (
     <>
@@ -50,6 +52,8 @@ function FileView({ file }: { file: StudioFile }) {
           items={[
             kind !== "code" && kind !== "other" && { label: kind === "page" ? "Open in your browser" : "Open in its own app", icon: <ExternalLink />, run: () => outside(false) },
             { label: isWindows ? "Show in File Explorer" : "Show in its folder", icon: <FolderOpen />, run: () => outside(true) },
+            kind === "image" && !!opened && { label: "Change it with ComfyUI", icon: <WandSparkles />, run: () => into("change-picture") },
+            kind === "image" && !!opened && { label: "Make it 3D", icon: <Boxes />, run: () => into("photo-3d") },
             { label: "Read it again", icon: <RefreshCw />, run: reload },
           ]}
         />
@@ -79,6 +83,8 @@ function FileView({ file }: { file: StudioFile }) {
             <SceneView opened={opened} version={version} />
           ) : kind === "beat" ? (
             <BeatView opened={opened} version={version} />
+          ) : kind === "flow" ? (
+            <FlowView opened={opened} version={version} />
           ) : kind === "table" || kind === "data" ? (
             <TableView opened={opened} version={version} />
           ) : (

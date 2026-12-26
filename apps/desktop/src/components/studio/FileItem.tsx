@@ -18,7 +18,7 @@ function Name({ name, className }: { name: string; className: string }) {
 }
 
 /** The still of a file, asked for once its place is on screen. */
-function Still({ c, cover, className }: { c: Found; cover: boolean; className: string }) {
+export function Still({ c, cover, className }: { c: Found; cover: boolean; className: string }) {
   const box = useRef<HTMLSpanElement>(null);
   const [url, setUrl] = useState<string | null>(() => readyStill(c) ?? null);
   useEffect(() => {

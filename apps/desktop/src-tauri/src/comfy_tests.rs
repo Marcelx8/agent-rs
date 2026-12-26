@@ -278,3 +278,12 @@ fn keeps_the_last_runs_and_never_drops_one_that_works() {
     assert_eq!(all.len(), KEEP_RUNS);
     assert!(all.contains_key("0") && !all.contains_key("1"));
 }
+
+#[test]
+fn only_other_programs_count_as_others() {
+    let gb = 1_000_000_000u64;
+    // ComfyUI holds 9, of which 2 are spare; a language model holds 5; 2 are free.
+    let card = json!({"vram_total": 16 * gb, "vram_free": 4 * gb, "torch_vram_total": 9 * gb, "torch_vram_free": 2 * gb});
+    assert_eq!(others(&card), 5 * gb);
+    assert_eq!(others(&json!({"vram_total": 16 * gb, "vram_free": gb})), 0);
+}

@@ -33,7 +33,7 @@ test("the scene skill's example opens, and it names every shape and finish", () 
 });
 
 test("they stay short, because every session carries the descriptions", () => {
-  for (const name of ["beat", "scene"]) {
+  for (const name of ["beat", "scene", "comfy"]) {
     const text = skill(name);
     assert.ok(/description: (.*)/.exec(text)[1].length < 420, name);
     assert.ok(text.length < 7500, `${name}: ${text.length}`);

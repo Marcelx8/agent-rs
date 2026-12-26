@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Check, ChevronDown, Folder, FolderOpen, FolderTree, Grid2x2, LayoutGrid, Library, List, Sparkles, X } from "lucide-react";
+import { Check, ChevronDown, Folder, FolderOpen, FolderTree, Grid2x2, LayoutGrid, Library, List, Plus, Sparkles, X } from "lucide-react";
 import { api, type Collection, type Task } from "../../api";
+import { RECIPES } from "../../comfy/recipes";
 import { offer } from "../../controls";
 import { ago } from "../../format";
 import { arrowTo, FILES_SAYS, groupFiles, hearFiles, idOf, newest, setFilesLook, useFilesLook, VIEW_NAMES, VIEWS, type Found, type View } from "../../files";
 import { getState, openFile, openStudio, useApp } from "../../state";
 import { filterFiles, filtersOf } from "../../studio";
 import { FileItem } from "./FileItem";
-import { Bar, Empty, Gap, Menu, Tool, useStudio } from "./parts";
+import { Bar, Empty, Gap, KindIcon, Menu, Tool, useStudio } from "./parts";
 import { PutIn } from "./PutIn";
 
 const ICON: Record<View, React.ReactNode> = { list: <List />, tiles: <Grid2x2 />, thumbs: <LayoutGrid /> };
@@ -229,6 +230,11 @@ export function FilesTab({ task }: { task: Task }) {
               run: () => showCollection(c.name),
             })),
           ]}
+        />
+        <Menu
+          label="New with ComfyUI"
+          icon={<Plus />}
+          items={RECIPES.map((r) => ({ label: r.label, icon: <KindIcon kind={r.id === "song" ? "audio" : r.id.startsWith("photo") ? "model" : "image"} />, run: () => void import("../../comfy/make").then((m) => m.startRecipe(task.id, r.id)).catch(fail) }))}
         />
         <Tool label="Open a file" onClick={pick}>
           <FolderOpen />

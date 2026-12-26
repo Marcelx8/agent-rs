@@ -389,6 +389,11 @@ export function SettingsDialog({
                       <TextInput {...ids} className="!w-[240px]" value={s.localUrl} onCommit={(localUrl) => set({ localUrl })} placeholder="http://127.0.0.1:8080" />
                     )}
                   </Row>
+                  <Row label="ComfyUI address" hint={`For pictures, songs and 3D made on this computer. Start ComfyUI yourself; ${APP} only talks to it.`}>
+                    {(ids) => (
+                      <TextInput {...ids} className="!w-[240px]" value={s.comfyUrl} onCommit={(comfyUrl) => set({ comfyUrl })} placeholder="http://127.0.0.1:8188" />
+                    )}
+                  </Row>
                   <Toggle
                     checked={s.localOnly}
                     onChange={(localOnly) => set({ localOnly })}

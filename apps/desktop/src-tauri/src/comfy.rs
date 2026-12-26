@@ -191,7 +191,7 @@ impl Server {
             .filter(|e| e.chars().all(|c| c.is_ascii_alphanumeric()))
             .unwrap_or_else(|| "png".into());
         let name = format!("starleap-{}.{ending}", &hex(&Sha256::digest(&bytes))[..16]);
-        let mark = format!("----starleap{}", &id()?.replace('-', ""));
+        let mark = format!("----starleap{}", id()?.replace('-', ""));
         let mut body = Vec::with_capacity(bytes.len() + 400);
         body.extend(
             format!("--{mark}\r\nContent-Disposition: form-data; name=\"overwrite\"\r\n\r\ntrue\r\n--{mark}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n")
@@ -264,6 +264,8 @@ pub struct ComfyInfo {
     pub gpu: String,
     pub memory: u64,
     pub memory_free: u64,
+    /// Held by other programs, not by ComfyUI.
+    pub memory_others: u64,
     pub recipes: Vec<RecipeLook>,
     pub models: BTreeMap<String, Vec<String>>,
 }
@@ -305,6 +307,16 @@ async fn status(core: &Core) -> ComfyInfo {
     out
 }
 
+/// ComfyUI keeps its models on the card between runs, and counts what it could
+/// hand out again as free, so both are taken off before anyone else is blamed.
+fn others(card: &Value) -> u64 {
+    let n = |k: &str| card[k].as_u64();
+    let (Some(total), Some(free), Some(own), Some(spare)) = (n("vram_total"), n("vram_free"), n("torch_vram_total"), n("torch_vram_free")) else {
+        return 0;
+    };
+    total.saturating_sub(free.saturating_sub(spare)).saturating_sub(own)
+}
+
 async fn fill(server: &Server, out: &mut ComfyInfo) -> Result<(), String> {
     let v = server.json("/system_stats").await?;
     let version = v["system"]["comfyui_version"].as_str();
@@ -325,6 +337,7 @@ async fn fill(server: &Server, out: &mut ComfyInfo) -> Result<(), String> {
         .to_string();
     out.memory = card["vram_total"].as_u64().unwrap_or(0);
     out.memory_free = card["vram_free"].as_u64().unwrap_or(0);
+    out.memory_others = others(card);
     for f in FOLDERS {
         let (code, bytes) = server.get(&format!("/models/{f}"), 30).await?;
         if code == 200 {

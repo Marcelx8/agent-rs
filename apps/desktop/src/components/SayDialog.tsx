@@ -8,6 +8,7 @@ const AREAS: { title: string; note?: string; says: string[] }[] = [
   { title: "Get around", says: ["open settings", "open voice settings", "show the guide", "hide the session list", "open the Studio", "close this", "switch to the login session", "new session"] },
   { title: "Files", says: ["show them as thumbnails", "group by folder", "only the pictures", "open the newest one", "file this under games"] },
   { title: "Beats and 3D, while one is open", says: ["louder drums", "loop the chorus", "make the scarf red", "light it like sunset", "export it"], note: "Anything bigger, like “make it sadder” or “give it a hat”, goes to the session that made it." },
+  { title: "Pictures, songs and photo to 3D", says: ["make a picture", "set the prompt to a fox in the snow", "make it wider", "run it", "another one"], note: "They run in ComfyUI on this computer, so it has to be started." },
   { title: "Methods", says: ["use the spec first method", "show my method runs", "show the learn page"] },
   { title: "Looks", says: ["use the light theme", "switch to the tide colours"] },
   { title: "Reading aloud", says: ["stop", "pause", "carry on", "say that again"] },

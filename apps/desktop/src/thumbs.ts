@@ -228,8 +228,9 @@ async function work(j: Job) {
     // A file that can't be drawn keeps its icon.
   }
   const url = remember(j.c, blob);
-  for (const t of j.tell) t(url);
+  // Off the list first: whoever waited may ask again at once, and that has to be a new job.
   jobs.delete(idOf(j.c));
+  for (const t of [...j.tell]) t(url);
   next();
 }
 

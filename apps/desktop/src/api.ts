@@ -257,6 +257,8 @@ export interface Settings {
   pushback: boolean;
   studioAuto: boolean;
   studioSkills: boolean;
+  /** Where ComfyUI answers, on this computer. */
+  comfyUrl: string;
   learned: Learned[];
   voice: VoiceSettings;
   images: ImageSettings;
@@ -578,6 +580,78 @@ export interface Opened extends Creation {
   url: string;
   full: string;
 }
+// ComfyUI
+
+export interface ModelNeed {
+  file: string;
+  folder: string;
+  size: number;
+  url: string;
+}
+export interface ComfyInfo {
+  running: boolean;
+  url: string;
+  error: string | null;
+  version: string;
+  gpu: string;
+  /** Bytes on the graphics card, and how many are free. */
+  memory: number;
+  memoryFree: number;
+  /** Held by other programs, not by ComfyUI. */
+  memoryOthers: number;
+  recipes: { id: string; name: string; what: string; ready: boolean; need: ModelNeed[]; update: boolean }[];
+  models: Record<string, string[]>;
+}
+export interface FlowField {
+  name: string;
+  kind: "int" | "float" | "text" | "bool" | "choice" | "picture" | "link";
+  value: unknown;
+  options?: unknown[];
+  min: number | null;
+  max: number | null;
+  step: number | null;
+  multiline: boolean;
+}
+export interface FlowNodeLook {
+  id: string;
+  class: string;
+  title: string;
+  /** From an add-on, so its code isn't ComfyUI's own. */
+  addOn: boolean;
+  /** Runs online and costs credits. */
+  paid: boolean;
+  output: boolean;
+  fields: FlowField[];
+}
+export interface FlowProblem {
+  node: string;
+  input: string | null;
+  text: string;
+  need: ModelNeed | null;
+}
+export interface FlowLook {
+  running: boolean;
+  error: string | null;
+  knobs: { name: string; at: [string, string][] }[];
+  loras: { node: string; name: string; strength: number }[];
+  takesLora: boolean;
+  loraFiles: string[];
+  nodes: FlowNodeLook[];
+  problems: FlowProblem[];
+}
+/** One run of a workflow. Sent as "comfy-run" each time it moves on. */
+export interface FlowRun {
+  id: string;
+  taskId: string | null;
+  path: string;
+  state: "waiting" | "running" | "done" | "failed" | "stopped";
+  text: string;
+  /** 0 to 1. */
+  done: number;
+  node: string | null;
+  made: { path: string; name: string }[];
+  started: number;
+}
 export interface Changed {
   path: string;
   from: string | null;
@@ -761,6 +835,20 @@ export const api = {
   /** Puts a file made from this one beside it. */
   studioExport: (from: { taskId: string | null; path: string }, ending: "wav" | "mid" | "glb" | "png" | "json", bytes: Uint8Array<ArrayBuffer>) =>
     invoke<Creation>("studio_export", bytes, { headers: { "x-path": encodeURIComponent(from.path), "x-task": encodeURIComponent(from.taskId ?? ""), "x-ending": ending } }),
+  comfyStatus: () => invoke<ComfyInfo>("comfy_status"),
+  /** What a workflow takes, and what's missing before it can run. */
+  comfyLook: (taskId: string | null, path: string, text: string) => invoke<FlowLook>("comfy_look", { taskId, path, text }),
+  comfyRun: (taskId: string | null, path: string, text: string) => invoke<FlowRun>("comfy_run", { taskId, path, text }),
+  comfyStop: (id: string) => invoke<void>("comfy_stop", { id }),
+  comfyRuns: (taskId: string | null, path: string) => invoke<FlowRun[]>("comfy_runs", { taskId, path }),
+  /** The workflow with a LoRA more, or without the one at this node. */
+  comfyLora: (text: string, to: { add?: string; remove?: string }) => invoke<string>("comfy_lora", { text, add: to.add ?? null, remove: to.remove ?? null }),
+  /** A new workflow in the session's folder. Gives its path. */
+  comfyNew: (taskId: string, recipe: string, picture?: string) => invoke<string>("comfy_new", { taskId, recipe, picture: picture ?? null }),
+  /** Copies a file beside the workflow. Gives its name there. */
+  comfyBring: (taskId: string | null, path: string, from: string) => invoke<string>("comfy_bring", { taskId, path, from }),
+  /** ComfyUI's own page, or a page a model comes from. */
+  comfyOpen: (url?: string) => invoke<void>("comfy_open", { url: url ?? null }),
   collections: () => invoke<Collection[]>("collections"),
   collectionPut: (taskId: string, path: string, name: string) => invoke<string>("collection_put", { taskId, path, name }),
   collectionTake: (name: string, taskId: string | null, path: string) => invoke<void>("collection_take", { name, taskId, path }),

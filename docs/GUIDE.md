@@ -247,9 +247,27 @@ Ask for one, with a photo if you have it: "make a small robot that waves", "make
 - **Parts:** click one to pick it, then change its color and finish or hide it.
 - **Export:** a `.glb` with named parts and its moves, for Blender, Unity, Godot or three.js. Or a picture of the view.
 
-By voice: "make the scarf red", "light it like sunset", "make the backpack bigger", "play the wave". It makes clean, stylised models. A close copy of a photo, with its real surface, needs a 3D model that runs on your graphics card, and that isn't in {app} yet.
+By voice: "make the scarf red", "light it like sunset", "make the backpack bigger", "play the wave". It makes clean, stylised models. For a close copy of a photo, with its real surface, use **Photo to 3D** below.
 
-Sessions know both files because {app} gives them two short skills when they start. Your own Claude Code setup isn't changed. Turn that off in **Settings > Replies > Teach Claude the Studio's beats and 3D**.
+### Pictures, songs and photo to 3D: your own ComfyUI
+
+{app} runs workflows in the ComfyUI on your computer, on your own graphics card, with your own models and LoRAs. Start ComfyUI first. {app} looks for it at `http://127.0.0.1:8188`; change that in **Settings > Local model > ComfyUI address**.
+
+**Start one** with the **+** in Files, from **Ctrl+K** ("Make a picture", "Make a song"), from a picture's menu (**Change it with ComfyUI**, **Make it 3D**), or by asking the main session. Each one is a file, `name.comfy.json`, and what it makes is saved beside it.
+
+- **Picture, fast** and **Picture with your LoRAs**, **Change a picture**, **Photo to 3D** (two models to choose from) and **Song**, with your own lyrics or none.
+- **Run** makes it. **Another one** makes a different one from the same settings. Your card does one at a time, and a run goes on when you close the page.
+- **Model files to download first** lists what your ComfyUI doesn't have, with the size and the folder each goes in. {app} never downloads them by itself.
+- **Nodes** shows the workflow itself, from top to bottom, and lights up the node that's working. Click a node to change its values.
+- **Your own workflows** work too: in ComfyUI, export one with **Export (API)**, save it in the project as `name.comfy.json`, and open it here.
+
+By voice, with one open: "set the prompt to a fox in the snow", "make it wider", "run it", "another one", "undo", "show the nodes". These cost nothing.
+
+For a photo to 3D, use one object, all of it inside the picture. The result opens in the Studio and exports as `.glb`; it has no skeleton, so it can't be animated as it is. Songs are made with ACE Music, whose licence asks for the credit you see under them and allows selling what you make below a yearly revenue of USD 500,000.
+
+If {app} and your local language model share one graphics card, stop that model before a big workflow.
+
+Sessions know these files because {app} gives them short skills when they start. Your own Claude Code setup isn't changed. Turn that off in **Settings > Replies > Teach Claude the Studio's beats and 3D**.
 
 ### Design: see and try a design system
 
@@ -523,6 +541,7 @@ Hold a key, say something, let go. It works from any app, not just {app}.
 | "what can I say?" | Shows a list of what works right now, for what you have open |
 | "show them as thumbnails", "file this under games", "use the spec first method" | Works on the Files tab, your collections and your methods |
 | "louder drums", "make the scarf red" | Changes the beat or 3D scene that's open (see The Studio) |
+| "make it wider", "another one", "run it" | Works the ComfyUI workflow that's open (see The Studio) |
 | "carry on with the list" | Picks up a list of parts that stopped before it was finished |
 | The words of a remembered step list ("turn Bluetooth off") | Runs those screen steps again, asking once on the card, with no model call (see Acting on the screen) |
 | "turn on Bluetooth", "click Sign in", "reply thanks to Mom on WhatsApp" | The hands planner does it on the screen, asking once before it starts (see Acting on the screen) |

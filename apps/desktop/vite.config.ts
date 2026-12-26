@@ -6,7 +6,7 @@ import tailwindcss from "@tailwindcss/vite";
 /** What the main window loads before anything shows, in gzipped kB. The Studio's
  *  viewers, 3D and the beat maker load when they're opened; an import that pulls
  *  one of them into the start fails the build here. */
-const START_LIMIT = 254;
+const START_LIMIT = 240;
 const startLimit = (): Plugin => ({
   name: "start-limit",
   apply: "build",

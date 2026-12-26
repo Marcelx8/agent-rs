@@ -19,7 +19,6 @@ import {
 } from "./state";
 import { Rail } from "./components/Rail";
 import { TaskView } from "./components/TaskView";
-import { NewTask } from "./components/NewTask";
 import { AgentMark } from "./components/AgentMark";
 import { ContextPanel } from "./components/ContextPanel";
 import { ScreenAsk } from "./components/ScreenAsk";
@@ -34,13 +33,15 @@ import { Button, Dialog } from "./components/ui";
 import { SECTIONS, type SectionId } from "./components/settingsIndex";
 import { AGENTS, api, type Method } from "./api";
 import { AGENT_INFO, statusLine } from "./agents";
-import { Archive, ArchiveRestore, Blocks, BookOpen, CircleStop, FileDiff, Files, FolderTree, Globe, Keyboard, LayoutGrid, Mic, Network, Orbit, Palette, PanelLeft, PanelRight, Plus, Route, ScanEye, Settings2, Shapes } from "lucide-react";
+import { Archive, ArchiveRestore, Blocks, BookOpen, CircleStop, FileDiff, Files, FolderTree, Globe, Keyboard, LayoutGrid, Mic, Network, Orbit, Palette, PanelLeft, PanelRight, Plus, Route, ScanEye, Settings2, Shapes, WandSparkles } from "lucide-react";
 import { MOD, hasMod, isMac, shortcut } from "./platform";
 import { paletteOf } from "./themes";
 import { APP } from "./name";
+import { RECIPES } from "./comfy/recipes";
 
 // Loaded the first time they open, to keep start-up light.
 const SettingsDialog = lazy(() => import("./components/SettingsDialog").then((m) => ({ default: m.SettingsDialog })));
+const NewTask = lazy(() => import("./components/NewTask").then((m) => ({ default: m.NewTask })));
 const AgentsDialog = lazy(() => import("./components/AgentsDialog").then((m) => ({ default: m.AgentsDialog })));
 const Studio = lazy(() => import("./components/studio/Studio").then((m) => ({ default: m.Studio })));
 const ScreenDialog = lazy(() => import("./components/ScreenDialog").then((m) => ({ default: m.ScreenDialog })));
@@ -281,6 +282,13 @@ export default function App() {
       task && { id: "changes", label: "Go through the code changes", words: "git diff review commit branch studio", icon: <FileDiff />, say: ["changes", "code changes"], run: () => openStudio({ tab: "changes" }) },
       task && { id: "site", label: "Show a dev server", words: "localhost site web preview browser vite next studio", icon: <Globe />, say: ["dev server"], run: () => openStudio({ tab: "site" }) },
       task && { id: "design", label: "Show the design system", words: "colors fonts type spacing tokens theme palette contrast components css tailwind design.md studio", icon: <Palette />, say: ["design system"], run: () => openStudio({ tab: "design" }) },
+      ...(task ? RECIPES.filter((r) => r.ask).map((r) => ({
+        id: `make-${r.id}`,
+        label: r.ask!,
+        words: `new studio workflow ${r.words}`,
+        icon: <WandSparkles />,
+        run: act(async () => (await import("./comfy/make")).startRecipe(task.id, r.id)),
+      })) : []),
       !isMac && {
         id: "companion",
         label: companionOn ? "Turn the companion off" : "Turn the companion on",
@@ -402,8 +410,8 @@ export default function App() {
         </main>
       )}
       <CommandPill onSettings={() => openSettings("commands")} />
-      {dialog === "new" && <NewTask onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} />}
       <Suspense fallback={null}>
+        {dialog === "new" && <NewTask onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} />}
         {dialog === "settings" && <SettingsDialog {...goto} onClose={() => setDialog(null)} onAgents={() => setDialog("agents")} onMain={openMain} />}
         {dialog === "agents" && (
           <AgentsDialog

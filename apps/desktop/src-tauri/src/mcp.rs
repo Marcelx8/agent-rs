@@ -793,6 +793,7 @@ pub(crate) fn call(
                 "card": i.gpu,
                 "memoryGB": i.memory / 1_000_000_000,
                 "freeGB": i.memory_free / 1_000_000_000,
+                "usedByOtherProgramsGB": i.memory_others / 1_000_000_000,
                 "recipes": i.recipes.iter().map(|r| json!({
                     "id": r.id,
                     "what": r.what,

@@ -45,6 +45,7 @@ export const SETTINGS: { section: SectionId; label: string; words?: string }[] =
   { section: "sessions", label: "Run new sessions in", words: "wsl windows linux" },
   { section: "sessions", label: "Agents and sign-in", words: "login account model install path" },
 
+  { section: "local", label: "ComfyUI address", words: "url port pictures images songs 3d lora workflow" },
   { section: "local", label: "llama-server address", words: "url port llama.cpp gguf" },
   { section: "local", label: "Run everything locally", words: "offline claude off local only" },
 
