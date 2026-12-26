@@ -56,11 +56,15 @@ export function canCarry(task: Task): boolean {
   return task.agent === "claude" && task.mode === "chat" && !task.run && task.role !== "quick";
 }
 
+/** Tokens at which this conversation counts as long. A new one always gets some
+ * room above what it starts with, and so does one you went back to. */
+export function longAt(task: Task, settings: Settings): number {
+  return Math.max(settings.carryAt * 1000, task.carryAfter ?? 0);
+}
+
 /** Tokens at which this conversation carries on by itself, or null when it doesn't. */
 export function carryLimit(task: Task, settings: Settings | null | undefined): number | null {
-  if (settings?.carry !== "auto" || !canCarry(task)) return null;
-  // After "go back", or notes that didn't come, it leaves you some room first.
-  return Math.max(settings.carryAt * 1000, task.carryAfter ?? 0);
+  return settings?.carry === "auto" && canCarry(task) ? longAt(task, settings) : null;
 }
 
 export function tokens(n: number): string {

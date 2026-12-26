@@ -723,7 +723,7 @@ Claude sends the whole conversation again with every step it takes: every comman
 
 **What goes along:** short notes (the goal, what you decided in your own words, what's done and open, files, and facts that took work to find) and your latest messages, word for word. Everything said before stays in this chat, and Claude can search a copy of it when it needs an old detail.
 
-**When it happens:** once a step sends about 120k tokens, or from 90k when you've been away for so long that the next message would pay for all of it again. Never during a turn, while something waits for your answer, while a job runs in the background or while Claude has planned to wake itself up. If you type while it writes its notes, your message goes to the fresh session, once.
+**When it happens:** once a step sends about 120k tokens, or from 90k when you've been away for so long that the next message would pay for all of it again. Never during a turn, while something waits for your answer, while a job runs in the background or while Claude has planned to wake itself up. A chat that starts large, because of many tools or a long `CLAUDE.md`, always gets 40k of room above that first, whatever size you set. If you type while it writes its notes, your message goes to the fresh session, once.
 
 The details panel shows it all:
 

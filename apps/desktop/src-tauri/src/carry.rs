@@ -33,7 +33,10 @@ const PATIENCE: u64 = 120;
 const LATEST: usize = 14_000;
 /// How far back the notes and the searchable copy look, in log lines.
 const LOOK_BACK: usize = 20_000;
-/// After going back or a failed try: how much it may grow before the next.
+/// How much a session may grow before it carries on: from what its first step
+/// sent, and again after going back or a failed try. Many tools or a long
+/// CLAUDE.md can make a new session start near the size the user set, and
+/// then it would switch after every turn and save nothing.
 const REST: u64 = 40_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +87,8 @@ pub struct Track {
     wakes: bool,
     /// What the hidden turn answered.
     said: String,
+    /// Its next step is the first one of a conversation, or since `/compact`.
+    first: bool,
     /// Tokens the last step sent, and how long they stay in the cache.
     pub tokens: u64,
     life: u64,
@@ -95,8 +100,9 @@ pub struct Track {
 }
 
 impl Track {
-    pub fn new() -> Self {
-        Track { last: agent_store::now_ms(), life: 60 * MINUTE, ..Default::default() }
+    /// `first`: nothing was said in this conversation yet.
+    pub fn new(first: bool) -> Self {
+        Track { first, last: agent_store::now_ms(), life: 60 * MINUTE, ..Default::default() }
     }
 
     /// Why this session can't be set aside right now.
@@ -118,6 +124,7 @@ impl Track {
     fn system(&mut self, v: &Value) {
         let id = || v["task_id"].as_str().unwrap_or("?").to_string();
         match v["subtype"].as_str() {
+            Some("compact_boundary") => self.first = true,
             Some("background_tasks_changed") => {
                 self.exact = true;
                 self.jobs = v["tasks"]
@@ -139,16 +146,21 @@ impl Track {
         }
     }
 
-    fn assistant(&mut self, message: &Value) {
+    /// Follow a step. Returns the size to stay in this session for when it
+    /// was the first one, so there's always room above where it starts.
+    fn assistant(&mut self, message: &Value) -> Option<u64> {
+        let mut room = None;
         if let Some((tokens, life)) = usage(message) {
             self.tokens = tokens;
             self.life = life.unwrap_or(self.life);
+            room = std::mem::take(&mut self.first).then_some(tokens + REST);
         }
         let blocks = message["content"].as_array().into_iter().flatten();
         for b in blocks.filter(|b| b["type"] == "tool_use") {
             let name = b["name"].as_str().unwrap_or("");
             self.wakes |= matches!(name, "CronCreate" | "ScheduleWakeup" | "Monitor");
         }
+        room
     }
 }
 
@@ -277,15 +289,20 @@ pub fn seen(app: &AppHandle, core: &Arc<Core>, id: &str, generation: u64, m: &In
             false
         }
         Incoming::Assistant { message, parent_tool_use_id, error } => {
+            let mut room = None;
             if parent_tool_use_id.is_none() {
                 if error.is_none() {
-                    c.assistant(message);
+                    room = c.assistant(message);
                 }
                 c.queued &= c.busy;
                 c.busy = true;
             }
             if hidden && parent_tool_use_id.is_none() && error.is_none() {
                 c.said.push_str(&message_text(message));
+            }
+            drop(chats);
+            if let Some(room) = room {
+                core.update_task(app, id, false, |t| t.carry_after = room);
             }
             hidden
         }

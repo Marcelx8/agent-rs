@@ -134,7 +134,7 @@ pub fn ensure_session(
             pending: HashMap::new(),
             generation,
             user_stop: false,
-            carry: carry::Track::new(),
+            carry: carry::Track::new(task.session_id.is_none()),
         },
     );
     core.record(
@@ -401,7 +401,7 @@ async fn pump(
                             let r = chats.remove(&task_id).expect("just seen");
                             (true, r.user_stop, r.carry)
                         }
-                        _ => (false, false, carry::Track::new()),
+                        _ => (false, false, carry::Track::new(false)),
                     }
                 };
                 // A process that was already replaced ends quietly: the session goes on.

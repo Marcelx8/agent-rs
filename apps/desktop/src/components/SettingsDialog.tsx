@@ -378,7 +378,7 @@ export function SettingsDialog({
                     )}
                   </Row>
                   {s.carry !== "off" && (
-                    <Row label="Long means" hint="What one step sends. Lower is cheaper and forgets fine detail sooner.">
+                    <Row label="Long means" hint="What one step sends. Lower is cheaper and forgets fine detail sooner. A chat always gets 40k of room above what it starts with.">
                       {(ids) => (
                         <select {...ids} className={`${inputClass} !w-[200px]`} value={s.carryAt} onChange={(e) => set({ carryAt: Number(e.target.value) })}>
                           {[...new Set([80, 120, 200, 400, s.carryAt])].sort((a, b) => a - b).map((k) => (

@@ -55,7 +55,7 @@ fn a_five_minute_cache_is_noticed() {
 
 #[test]
 fn it_never_leaves_a_turn_a_job_or_a_planned_wake_up_behind() {
-    let mut c = Track::new();
+    let mut c = Track::new(false);
     assert!(c.blocked().is_none());
 
     c.busy = true;
@@ -84,7 +84,7 @@ fn it_never_leaves_a_turn_a_job_or_a_planned_wake_up_behind() {
 
 #[test]
 fn a_subagent_that_ran_in_front_isnt_a_job() {
-    let mut c = Track::new();
+    let mut c = Track::new(false);
     c.system(&json!({ "subtype": "task_started", "task_id": "a", "is_backgrounded": false }));
     assert!(c.blocked().is_none());
 }
@@ -185,4 +185,19 @@ fn the_same_work_sends_far_less_a_step() {
     println!("starts from {seed} tokens; {before:?} -> {after:?}; with breaks {before_p:?} -> {after_p:?}");
     assert!(after.0 * 2 < before.0 && after.2 < before.2 * 0.7);
     assert!(after_p.2 < before_p.2 * 0.6);
+}
+
+#[test]
+fn a_new_chat_always_has_room_above_where_it_starts() {
+    let says = |tokens: u64| step(tokens, 1)["message"].clone();
+    let mut c = Track::new(true);
+    // Many tools: the first step already sends 70k.
+    assert_eq!(c.assistant(&json!({ "content": [] })), None, "no counts yet");
+    assert_eq!(c.assistant(&says(70_000)), Some(110_000));
+    assert_eq!(c.assistant(&says(95_000)), None, "only the first one counts");
+    // After /compact it starts lower.
+    c.system(&json!({ "subtype": "compact_boundary" }));
+    assert_eq!(c.assistant(&says(45_000)), Some(85_000));
+    // One that was there before keeps the room it had.
+    assert_eq!(Track::new(false).assistant(&says(95_000)), None);
 }

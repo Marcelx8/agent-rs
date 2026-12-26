@@ -1,7 +1,7 @@
 // What a step sends, and when a conversation carries on in a fresh session.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canCarry, carryLimit, contextUse, tokens } from "../src/context.ts";
+import { canCarry, carryLimit, contextUse, longAt, tokens } from "../src/context.ts";
 
 const reply = (sent, cached = 0, over = {}) => ({
   kind: "assistant",
@@ -34,6 +34,7 @@ test("only Claude's chats carry on by themselves, and only when that's on", () =
   const auto = { carry: "auto", carryAt: 120 };
   assert.equal(carryLimit(chat, auto), 120_000);
   assert.equal(carryLimit({ ...chat, carryAfter: 170_000 }, auto), 170_000, "after going back it leaves some room");
+  assert.equal(longAt({ ...chat, carryAfter: 110_000 }, { carry: "ask", carryAt: 80 }), 110_000, "a new chat that starts at 70k");
   assert.equal(carryLimit(chat, { ...auto, carry: "ask" }), null);
   assert.equal(carryLimit(chat, null), null);
   for (const t of [{ ...chat, agent: "codex" }, { ...chat, mode: "terminal" }, { ...chat, run: "r1" }]) assert.equal(canCarry(t), false);

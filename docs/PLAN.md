@@ -316,6 +316,7 @@ Asked for on 2026-12-13: a Rust app that runs several Claude Code tasks side by 
   - *Notes* (`kept.rs`, `<app data>/kept/`, private to the user): asked from the session itself; if none come, it stays in the old session with 40k more room. A line stays under the user's words only when the log shows they typed it. What the user writes in "Always keep" is never changed. Things that look like keys are taken out.
   - *Not losing a message:* a message sent while notes are being written waits and goes to the fresh session once; `task.tell` stays on disk until a turn took it, so a restart in between tells it again. The old session id stays in `task.earlier` (10 at most).
   - *Size:* worked out, not measured on a real account: the test `the_same_work_sends_far_less_a_step` runs 330 steps of 1k through the real decision and the real starting text. A step sends 85k on average instead of 190k, and never over about 145k instead of 355k.
+  - *Room (from the Dell test):* a new chat there already sends about 70k with its first step, so a limit near that switched after every turn. The first step of a session now sets `carry_after` to its size plus 40k, and the higher of that and the setting counts.
   - `fresh_start` (main session only) is gone; this replaces it.
 
 ## Testing

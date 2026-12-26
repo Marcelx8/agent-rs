@@ -8,7 +8,7 @@ import { getImages } from "../compose";
 import { setNudge } from "../nudge";
 import { askForSkill, betterTool, closed, loopMethod, may, needsLoop, said, subject, used, type Loop, type Memory, type Tip } from "../notice";
 import { getState, openMethods, selectTask, useApp } from "../state";
-import { canCarry, contextUse } from "../context";
+import { canCarry, contextUse, longAt } from "../context";
 import { Button, IconButton } from "./ui";
 
 const KEY = "agentrs.notices";
@@ -53,7 +53,7 @@ async function look(taskId: string, text: string): Promise<Card | null> {
     comfy: true,
     local: !!connections?.local.running,
     tokens: contextUse(log, task.model)?.used ?? 0,
-    carryAt: settings?.carry === "ask" && canCarry(task) ? settings.carryAt * 1000 : null,
+    carryAt: settings?.carry === "ask" && canCarry(task) ? longAt(task, settings) : null,
   });
   if (tip && tip.kind in RECIPE) {
     const ready = await comfyReady();
