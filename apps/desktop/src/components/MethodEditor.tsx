@@ -263,13 +263,14 @@ function leadsTo(stages: Stage[], i: number): string {
 }
 
 /** An amount in dollars, kept in cents. */
-export function CostLimit({ cents, onChange, label, hint }: { cents: number | null; onChange: (c: number | null) => void; label: string; hint?: string }) {
+export function CostLimit({ cents, onChange, label, hint, autoFocus }: { cents: number | null; onChange: (c: number | null) => void; label: string; hint?: string; autoFocus?: boolean }) {
   const [text, setText] = useState(cents ? String(cents / 100) : "");
   return (
     <Field label={label} hint={hint}>
       <span className="flex items-center gap-2">
         <span className="text-muted">$</span>
         <input
+          autoFocus={autoFocus}
           inputMode="decimal"
           value={text}
           onChange={(e) => {

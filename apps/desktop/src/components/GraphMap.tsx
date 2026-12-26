@@ -237,6 +237,10 @@ const STATE_WORDS = { done: "done", running: "working", waiting: "waits for you"
 function under(stages: Stage[], i: number, run: Run | undefined, st: keyof typeof STATE_WORDS): string {
   const s = stages[i];
   if (st === "off" || st === "skipped") return STATE_WORDS[st];
+  const round = run?.steps.filter((x) => x.stage === i).at(-1)?.round;
+  if (s.gate === "check" && round && st === "running") return `round ${round} of ${s.rounds}`;
+  if (s.gate === "check" && round && st === "done") return round > 1 ? `passed in round ${round}` : "passed";
+  if (s.gate === "check" && st === "waiting") return STATE_WORDS[st];
   if (s.gate === "check") return `up to ${s.rounds} ${s.rounds === 1 ? "round" : "rounds"}`;
   if (s.angles.filter((a) => a.trim()).length > 1) return `${s.angles.length} at once`;
   return run ? STATE_WORDS[st] : s.session === "previous" && i > 0 ? "same session" : "new session";

@@ -487,7 +487,7 @@ function RunPage({ run }: { run: Run }) {
 
   return (
     <div className="h-full flex flex-col">
-      <div ref={list} className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
+      <div ref={list} className="flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable] px-6 py-5">
         <Back to={{ page: "runs" }} label="All runs" />
         <div className="flex items-start gap-3">
           <div className="flex-1 min-w-0">
@@ -520,9 +520,12 @@ function RunPage({ run }: { run: Run }) {
           <ul className="text-[13px] mb-6 space-y-0.5">
             {took.map((t) => (
               <li key={t.step}>
-                <span className="text-muted">After {t.stage}: </span>
                 <span className="font-medium">{t.way}</span>
-                {t.because && <span className="text-muted">. {t.because}</span>}
+                <span className="text-muted">
+                  {" "}
+                  after {t.stage}
+                  {t.because && `: ${t.because}`}
+                </span>
               </li>
             ))}
           </ul>
@@ -583,7 +586,6 @@ function Cost({ run, over }: { run: Run; over: boolean }) {
         small
         tone="quiet"
         aria-expanded={open}
-        title="What it has used, by Claude Code's own estimate"
         onClick={() => {
           setLimit(run.limitCents ?? null);
           setOpen(!open);
@@ -607,7 +609,7 @@ function Cost({ run, over }: { run: Run; over: boolean }) {
             setOpen(false);
           }}
         >
-          <CostLimit cents={limit} onChange={setLimit} label="Stop and ask at" hint="Claude Code's own estimate. On a subscription it's a measure of use, not a bill." />
+          <CostLimit autoFocus cents={limit} onChange={setLimit} label="Stop and ask at" hint="Claude Code's own estimate. On a subscription it's a measure of use, not a bill." />
           {error && <p className="text-[12.5px] text-err">{error}</p>}
           <div className="flex justify-end">
             <Button small type="submit" tone="primary">

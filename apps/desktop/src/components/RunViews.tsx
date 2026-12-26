@@ -316,11 +316,12 @@ function Copies({
   const [own, setOwn] = useState(start);
   const at = onPick ? start : own;
   const [open, setOpen] = useState(newest);
+  // Before the way out below: a stage shows up a moment before its sessions do.
+  const takes = useTakes(step, tasks);
   const copy = step.copies[Math.min(at, step.copies.length - 1)];
   if (!copy) return null;
   const task = tasks[copy.task];
   const said = saidBy(copy);
-  const takes = useTakes(step, tasks);
   return (
     <div className="rounded-xl border border-line bg-base">
       <div className={`flex items-center gap-1 px-2 py-1.5 border-line ${open || step.copies.length > 1 ? "border-b" : ""}`}>
