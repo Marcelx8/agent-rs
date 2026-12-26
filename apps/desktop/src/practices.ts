@@ -8,6 +8,8 @@ export interface Practice {
   here: string;
   /** Methods that show it, by id. */
   methods: string[];
+  /** Show the first of them as a drawing: the idea is a shape. */
+  draws?: boolean;
 }
 
 export const PRACTICES: Practice[] = [
@@ -64,8 +66,9 @@ export const PRACTICES: Practice[] = [
     name: "Loop, with a limit",
     line: "Do, check, fix, again. And know when to stop.",
     body: "Big lists of small work suit a loop: take the next few items, do them, tick them off, check, repeat. Keep the list in a file, so a new session can pick it up where the last one stopped.\n\nAlways set a limit. If three rounds didn't fix it, a fourth rarely does. The goal is unclear or the approach is wrong, and that needs you.",
-    here: "Each check has a number of rounds. When they run out it asks you instead of going on. The work can start each round with a new session.",
+    here: "Each check has a number of rounds. When they run out it asks you instead of going on. The work can start each round with a new session. In the editor, **Loop until it's right** adds a check that sends work back, and a run shows how often it went round.",
     methods: ["until-done", "critics"],
+    draws: true,
   },
   {
     id: "harness",
@@ -79,9 +82,10 @@ export const PRACTICES: Practice[] = [
     id: "graph",
     name: "Draw a graph when the work forks",
     line: "Paths, side-by-side work and joins. Worth it when the work has them, extra cost when it doesn't.",
-    body: "A straight line of stages does the same thing every time. A graph adds three moves:\n\n- **Paths:** the result decides where it goes next, like a small fix or a full plan.\n- **Side by side:** stages that don't need each other run at the same time.\n- **Join:** the next stage waits for all of them, then sees everything.\n\nStart with one session and a good check. Add a fork only when you can say what each side does that the other can't. Every extra stage is another session to pay for, and more hand-overs where something can get lost.\n\nMake sure it can always end. Every loop needs a number of rounds, every choice needs a path for when nothing fits, and the whole run can have a cost limit.\n\nPeople also say graph for something else: a **knowledge graph**, which is notes and facts linked to each other so an agent can look things up. That's about what it knows. This is about what it does next. agent-rs has the second kind, not the first.",
-    here: "Copy a method and switch the editor to **Graph**. Add a stage beside another, or another path from it, and drag between stages to join them. A run lights up the path it took, and says why.",
+    body: "A straight line of stages does the same thing every time. A graph adds three moves:\n\n- **Paths:** the result decides where it goes next, like a small fix or a full plan.\n- **Side by side:** stages that don't need each other run at the same time.\n- **Join:** the next stage waits for all of them, then sees everything.\n\nStart with one session and a good check. Add a fork only when you can say what each side does that the other can't. Every extra stage is another session to pay for, and more hand-overs where something can get lost.\n\nMake sure it can always end. Every loop needs a number of rounds, every choice needs a path for when nothing fits, and the whole run can have a cost limit.\n\nPeople also say graph for something else: a **knowledge graph**, which is notes and facts linked to each other so an agent can look things up. That's about what it knows. A graph of stages is about what it does next, and that's the kind agent-rs has.",
+    here: "Copy a method and switch the editor to **Graph**. Each stage is a node, and the lines say what follows what. Add a stage beside another, or another path from it, and drag from the dot on a node to join it to another. **Explain it step by step** says in words what the drawing does. A run lights up the path it took, and says why.",
     methods: ["right-size", "bug", "two-sides", "launch"],
+    draws: true,
   },
   {
     id: "in-charge",

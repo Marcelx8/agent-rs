@@ -215,20 +215,61 @@ export function draw(stages: Stage[]): Drawing {
     if (to < 0 || col[to] >= col[i]) return;
     const between = spots.filter((x, k) => x.col >= col[to] && x.col <= col[i] && k !== i && k !== to);
     const [high, low] = [spots[i].y, spots[to].y].sort((a, b) => a - b);
-    let y = high - 0.21;
-    const inTheWay = between.some((x) => x.kind === "stage" && ((x.y - 0.14 < y && y < x.y + 0.7) || ((x.col === col[i] || x.col === col[to]) && x.y > high - 0.5 && x.y < low)));
-    if (inTheWay) y = Math.min(high, ...between.map((x) => x.y)) - 0.26;
-    while (loops.some((l) => col[l.to] < col[i] && col[to] < col[l.from] && Math.abs(l.y - y) < 0.09)) y -= 0.1;
+    let y = high - 0.35;
+    const inTheWay = between.some((x) => x.kind === "stage" && ((x.y - 0.25 < y && y < x.y + 0.72) || ((x.col === col[i] || x.col === col[to]) && x.y > high - 0.5 && x.y < low)));
+    if (inTheWay) y = Math.min(high, ...between.map((x) => x.y)) - 0.37;
+    while (loops.some((l) => col[l.to] < col[i] && col[to] < col[l.from] && Math.abs(l.y - y) < 0.16)) y -= 0.17;
     const covered = (e: number) => between.some((x) => x.kind === "stage" && x.col === col[e] && x.y < spots[e].y && x.y > y - 0.5);
     loops.push({ from: i, to, rounds: s.rounds, y, round: { from: covered(i), to: covered(to) } });
   });
 
-  const top = Math.min(...spots.map((s) => s.y - REACH[s.kind][0]), ...loops.map((l) => l.y - 0.06));
+  const top = Math.min(...spots.map((s) => s.y - 0.2), ...loops.map((l) => l.y - 0.09));
   const down = (y: number) => Math.round((y - top) * 1000) / 1000;
   for (const s of spots) s.y = down(s.y);
   for (const l of loops) l.y = down(l.y);
   const rows = Math.max(...spots.map((s) => s.y + REACH[s.kind][1]));
   return { cols: best.length, rows, spots, lines, loops };
+}
+
+// Saying it
+
+const list = (names: string[], word: string) => (names.length > 1 ? `${names.slice(0, -1).join(", ")} ${word} ${names[names.length - 1]}` : (names[0] ?? ""));
+
+/** Can both of these happen in one run, or does a choice before them rule one out? */
+function together(stages: Stage[], a: number, b: number): boolean {
+  if (reaches(stages, a, b) || reaches(stages, b, a)) return true;
+  const leads = (from: number, to: number) => from === to || reaches(stages, from, to);
+  return stages.some((s, f) => !chooses(s) && after(stages, f).some((x) => leads(x, a) && after(stages, f).some((y) => y !== x && leads(y, b))));
+}
+
+/** What happens at each stage, in plain words: when it starts, who does it, and where it goes from there. */
+export function explain(stages: Stage[]): { at: number; say: string }[] {
+  const name = (i: number) => stages[i].name.trim() || `Stage ${i + 1}`;
+  return stages.map((s, i) => {
+    const from = before(stages, i);
+    const say: string[] = [];
+    if (from.length === 1 && chooses(stages[from[0]])) {
+      const way = waysOf(stages, from[0]).find((w) => w.to === s.id)!;
+      say.push(isOtherwise(way) ? `Only when no other path after ${name(from[0])} fits.` : `Only when ${way.when?.trim() || "its path is taken"}.`);
+    } else if (from.length > 1) {
+      const all = from.every((a, k) => from.slice(k + 1).every((b) => together(stages, a, b)));
+      say.push(all ? `Waits for ${list(from.map(name), "and")}, then works with what each of them made.` : `Comes next whichever path was taken, after ${list(from.map(name), "or")}.`);
+    }
+    const beside = from.length === 1 && !chooses(stages[from[0]]) ? after(stages, from[0]).filter((x) => x !== i) : [];
+    if (beside.length) say.push(`Runs at the same time as ${list(beside.map(name), "and")}.`);
+
+    const angles = s.angles.filter((a) => a.trim()).length;
+    const who = angles > 1 ? `${angles} new sessions work on it at once, each its own way` : s.session === "previous" && i > 0 ? "The same session carries on" : "A new session does it";
+    const back = s.gate === "check" ? place(stages, s.backTo) : -1;
+    if (back >= 0) say.push(`A new session checks the work${s.readsOnly ? " and can't change it" : ""}. If it isn't right, it goes back to ${name(back)} with the reasons, for up to ${s.rounds} ${s.rounds === 1 ? "round" : "rounds"}. After that it asks you.`);
+    else say.push(`${who}${s.readsOnly ? ", without changing files" : ""}.`);
+    if (s.gate === "you") say.push(angles > 1 ? "You pick the one to go on with." : "Then it waits for your yes.");
+
+    const on = waysOf(stages, i);
+    if (chooses(s)) say.push(`What it finds decides the path: ${list(on.map((w) => w.name?.trim() || (isOtherwise(w) ? "Otherwise" : "one without a name yet")), "or")}.`);
+    if (!on.some((w) => w.to)) say.push(stages.some((_, x) => x !== i && !after(stages, x).length) ? "This path ends here." : "Then it's finished.");
+    return { at: i, say: say.join(" ") };
+  });
 }
 
 // A run on it
@@ -324,6 +365,25 @@ const done = (stages: Stage[], id: string): Changed => {
 };
 const other = (to: string | null): Way => ({ to });
 const waiting = (to: string | null, name = ""): Way => ({ to, name, when: "", asks: true });
+
+/** A check after this stage that sends work back to it until it's right: a loop. */
+export function addLoop(stages: Stage[], i: number, fresh: Stage): Changed {
+  const s = stages[i];
+  const n = stages.filter((x) => /^Check( \d+)?$/.test(x.name)).length;
+  return addAfter(stages, i, {
+    ...fresh,
+    name: n ? `Check ${n + 1}` : "Check",
+    brief: `Check what ${s.name.trim() || "the stage before"} made against the goal. Try it, don't just read it. Say exactly what's wrong and where.`,
+    gate: "check",
+    backTo: s.id,
+    rounds: 3,
+    readsOnly: true,
+  });
+}
+
+/** Can a check go straight after this one? Not where it would be one more path, or a second loop round the same stage. */
+export const canLoop = (stages: Stage[], i: number) =>
+  stages[i].gate !== "check" && waysOf(stages, i).length <= 1 && !chooses(stages[i]) && !after(stages, i).some((t) => stages[t].gate === "check" && stages[t].backTo === stages[i].id);
 
 /** A new stage straight after this one. After a stage with several ways on, it's one more way. */
 export function addAfter(stages: Stage[], i: number, fresh: Stage): Changed {

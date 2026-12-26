@@ -202,7 +202,7 @@ export const emptyMethod = (): Method => ({
   goodFor: [],
   stages: [
     { ...emptyStage(1), id: "do", name: "Do the work" },
-    { ...emptyStage(2), id: "check", name: "Check", readsOnly: true, gate: "check", backTo: "do" },
+    { ...emptyStage(2), id: "check", name: "Check", brief: "Check what was made against the goal. Try it, don't just read it. Say exactly what's wrong and where.", readsOnly: true, gate: "check", backTo: "do" },
   ],
   source: "mine",
 });

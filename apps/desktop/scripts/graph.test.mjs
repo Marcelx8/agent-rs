@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addAfter, addBeside, addPath, after, backs, before, canBeside, chooses, clean, connect, draw, due, gaps, isGraph, lineState, reaches, removeStage, setMode, setWays, setWaysToNew, states, targets, tidy, waysOf } from "../src/graph.ts";
+import { addAfter, addBeside, addLoop, addPath, after, backs, before, canBeside, canLoop, chooses, clean, connect, draw, due, explain, gaps, isGraph, lineState, reaches, removeStage, setMode, setWays, setWaysToNew, states, targets, tidy, waysOf } from "../src/graph.ts";
 import { tidyChecks } from "../src/methods.ts";
 
 const stage = (id, next, over = {}) => ({ id, name: id, why: "", brief: "Do it", session: "fresh", angles: [], gate: "none", backTo: null, rounds: 0, readsOnly: false, newEachRound: false, model: null, ...(next ? { next } : {}), ...over });
@@ -118,7 +118,7 @@ test("changes of every kind keep the graph whole and its drawing clear", () => {
       );
       for (const l of d.loops)
         for (const x of d.spots)
-          if (x.kind === "stage" && x.col >= d.spots[l.to].col && x.col <= d.spots[l.from].col) assert.ok(l.y < x.y - 0.1 || l.y > x.y + 0.65, `${why}: a way back runs over ${s[x.stage].id}`);
+          if (x.kind === "stage" && x.col >= d.spots[l.to].col && x.col <= d.spots[l.from].col) assert.ok(l.y < x.y - 0.2 || l.y > x.y + 0.68, `${why}: a way back runs over ${s[x.stage].id}`);
     }
   }
 });
@@ -158,4 +158,30 @@ test("a join waits for both, and a stage that's left out says so", () => {
   const left = run(b, [step(0, { took: [1, 2] }), step(1, { from: [0], took: [3] }), step(2, { from: [0], took: [3], skipped: true }), step(3, { from: [1, 2] })], { state: "done" });
   assert.deepEqual(states(left), ["done", "done", "skipped", "done"]);
   assert.ok(reaches(b, 0, 3));
+});
+
+test("a loop is one press: a check that sends work back, and stops after its rounds", () => {
+  const { stages, at: i } = addLoop(line(), 1, stage("new"));
+  assert.deepEqual(stages.map((s) => s.id), ["a", "b", "new", "c"]);
+  assert.deepEqual([stages[i].gate, stages[i].backTo, stages[i].rounds, stages[i].name], ["check", "b", 3, "Check"]);
+  assert.deepEqual(tidyChecks(stages), stages);
+  assert.deepEqual(gaps(stages), {});
+  assert.equal(canLoop(stages, i), false);
+  assert.equal(canLoop(stages, i - 1), false, "it has its loop");
+  assert.equal(canLoop(stages, 0), true);
+  assert.equal(addLoop(stages, 3, stage("more")).stages.at(-1).name, "Check 2");
+});
+
+test("a method explains itself: when a stage runs, who does it, and where it goes", () => {
+  const say = (stages, id) => explain(stages)[at(stages, id)].say;
+  const p = paths();
+  assert.match(say(p, "sort"), /What it finds decides the path: Small or Otherwise/);
+  assert.match(say(p, "fix"), /Only when it's small/);
+  assert.match(say(p, "plan"), /Only when no other path after sort fits/);
+  assert.match(say(p, "check"), /goes back to build with the reasons, for up to 3 rounds. After that it asks you/);
+  assert.match(say(p, "end"), /whichever path was taken, after (fix or check|check or fix).*Then it's finished/);
+  const b = both();
+  assert.match(say(b, "words"), /same time as looks/);
+  assert.match(say(b, "join"), /Waits for words and looks/);
+  assert.match(say([stage("a", undefined, { gate: "you", angles: ["x", "y"] })], "a"), /2 new sessions.*You pick/);
 });

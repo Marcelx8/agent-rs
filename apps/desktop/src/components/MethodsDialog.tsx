@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { open as pickPath } from "@tauri-apps/plugin-dialog";
-import { ArrowLeft, Coins, Copy, FileDown, FolderOpen, GraduationCap, Library, MessageSquareText, Pencil, Play, Plus, Route, Trash2 } from "lucide-react";
+import { ArrowLeft, Coins, Copy, FileDown, FolderOpen, GraduationCap, Library, MessageSquareText, Pencil, Play, Plus, RotateCcw, Route, Trash2 } from "lucide-react";
 import { api, type Method, type Run } from "../api";
 import { addToBox } from "../box";
 import { folderName, shortPath } from "../format";
@@ -8,12 +8,17 @@ import { cents, choices, costLine, GOOD_FOR, goodForLabel, runLine, shortIdea, s
 import { PRACTICES } from "../practices";
 import { closeMethods, getState, openMethods, selectTask, useApp, type MethodsAt } from "../state";
 import { choicesMade, chooses, isGraph, isOtherwise, standing } from "../graph";
-import { CostLimit, MethodEditor } from "./MethodEditor";
+import { ownSettings } from "../stageSettings";
+import { CostLimit } from "./CostLimit";
+import { HowItRuns } from "./HowItRuns";
 import { Md } from "./Rich";
 import { RunAnswer, RunSteps, StopRun } from "./RunViews";
-import { ownSettings } from "./StageForm";
-import { StageBars, StageMap } from "./StageLine";
+import { StageBars } from "./StageLine";
+import { GraphMap } from "./GraphMap";
 import { Button, Dialog, IconButton, inputClass } from "./ui";
+
+// Only loaded when something is being written.
+const MethodEditor = lazy(() => import("./MethodEditor").then((m) => ({ default: m.MethodEditor })));
 
 const SOURCE = { builtin: "Comes with agent-rs", mine: "Yours", project: "From this project" } as const;
 
@@ -33,7 +38,7 @@ export function MethodsDialog({ at }: { at: MethodsAt }) {
   const [folder, setFolder] = useState(likelyFolder);
   const [methods, setMethods] = useState<Method[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{ method: Method; was: string | null } | null>(null);
+  const [editing, setEditing] = useState<{ method: Method; was: string | null; graph?: boolean } | null>(null);
   const runs = useApp((s) => s.runs);
   const waiting = waitingRuns(runs).length;
 
@@ -103,20 +108,23 @@ export function MethodsDialog({ at }: { at: MethodsAt }) {
         <div className="min-h-0 min-w-0">
           {error && <p className="px-5 pt-3 text-[13px] text-err">{error}</p>}
           {editing ? (
-            <MethodEditor
-              key={editing.was ?? "new"}
-              start={editing.method}
-              was={editing.was}
-              folder={folder}
-              onClose={() => setEditing(null)}
-              onSaved={(m) => {
-                setEditing(null);
-                void load();
-                openMethods({ page: "library", id: m.id });
-              }}
-            />
+            <Suspense fallback={null}>
+              <MethodEditor
+                key={editing.was ?? "new"}
+                start={editing.method}
+                was={editing.was}
+                asGraph={editing.graph}
+                folder={folder}
+                onClose={() => setEditing(null)}
+                onSaved={(m) => {
+                  setEditing(null);
+                  void load();
+                  openMethods({ page: "library", id: m.id });
+                }}
+              />
+            </Suspense>
           ) : at.page === "learn" ? (
-            <Learn methods={methods ?? []} at={at.id} />
+            <Learn methods={methods ?? []} at={at.id} onMake={() => setEditing({ method: emptyMethod(), was: null, graph: true })} />
           ) : at.page === "runs" ? (
             run ? (
               <RunPage key={run.id} run={run} />
@@ -321,7 +329,7 @@ function MethodPage({
         {said && <p className="mt-2 text-[12.5px] text-run [overflow-wrap:anywhere]">{said}</p>}
 
         <div className="my-5">
-          <StageMap stages={method.stages} at={open ?? undefined} onPick={(i) => setOpen(open === i ? null : i)} />
+          <GraphMap stages={method.stages} at={open ?? undefined} onPick={(i) => setOpen(open === i ? null : i)} />
         </div>
 
         {open !== null && method.stages[open] && (
@@ -360,7 +368,9 @@ function MethodPage({
           </div>
         )}
 
-        <div className="grid gap-4 text-[13.5px] mt-6 max-w-[66ch] leading-relaxed">
+        <HowItRuns stages={method.stages} onPick={setOpen} />
+
+        <div className="grid gap-4 text-[13.5px] mt-3 max-w-[66ch] leading-relaxed">
           {method.about && <p>{method.about}</p>}
           {method.when && (
             <p>
@@ -514,7 +524,7 @@ function RunPage({ run }: { run: Run }) {
           <p className="text-[13.5px] mt-3 whitespace-pre-wrap max-w-[70ch] border-l-2 border-line pl-3">{run.idea.length > 400 ? shortIdea(run.idea, 400) : run.idea}</p>
         )}
         <div className={graph ? "mt-5 mb-3" : "mt-5 mb-9"}>
-          <StageMap stages={run.method.stages} run={run} onPick={graph ? show : undefined} />
+          <GraphMap stages={run.method.stages} run={run} onPick={graph ? show : undefined} />
         </div>
         {took.length > 0 && (
           <ul className="text-[13px] mb-6 space-y-0.5">
@@ -622,7 +632,7 @@ function Cost({ run, over }: { run: Run; over: boolean }) {
   );
 }
 
-function Learn({ methods, at }: { methods: Method[]; at?: string }) {
+function Learn({ methods, at, onMake }: { methods: Method[]; at?: string; onMake: () => void }) {
   const i = Math.max(
     0,
     PRACTICES.findIndex((p) => p.id === at),
@@ -656,9 +666,18 @@ function Learn({ methods, at }: { methods: Method[]; at?: string }) {
         <div className="max-w-[66ch] text-[13.5px]">
           <Md text={p.body} />
         </div>
+        {p.draws && show[0] && (
+          <div className="mt-6">
+            <h4 className="font-medium text-[13.5px] mb-3">What it looks like, in {show[0].name}</h4>
+            <GraphMap stages={show[0].stages} />
+            <div className="mt-2">
+              <HowItRuns key={p.id} stages={show[0].stages} />
+            </div>
+          </div>
+        )}
         <div className="mt-5 max-w-[66ch] text-[13.5px]">
           <h4 className="font-medium mb-1">In agent-rs</h4>
-          <p className="leading-relaxed">{p.here}</p>
+          <Md text={p.here} />
         </div>
         {show.length > 0 && (
           <div className="mt-5">
@@ -673,6 +692,14 @@ function Learn({ methods, at }: { methods: Method[]; at?: string }) {
                 </li>
               ))}
             </ul>
+          </div>
+        )}
+        {p.id === "loop" && (
+          <div className="mt-5">
+            <Button onClick={onMake}>
+              <RotateCcw />
+              Make a loop
+            </Button>
           </div>
         )}
         {p.id === "keep" && (

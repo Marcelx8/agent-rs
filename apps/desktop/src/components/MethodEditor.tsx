@@ -1,12 +1,15 @@
 import { useRef, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronRight, CornerDownRight, List, Plus, Split, Trash2, Workflow } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronRight, CornerDownRight, List, Plus, RotateCcw, Split, Trash2, Workflow } from "lucide-react";
 import { api, type Method, type Stage } from "../api";
 import { folderName } from "../format";
-import { addAfter, addBeside, addPath, after, canBeside, chooses, clean, connect, firstGap, gaps, isGraph, MAX_STAGES, MAX_WAYS, place, removeStage, setWays, setWaysToNew, waysOf } from "../graph";
+import { addAfter, addBeside, addLoop, addPath, after, canBeside, canLoop, chooses, clean, connect, firstGap, gaps, isGraph, MAX_STAGES, MAX_WAYS, place, removeStage, setWays, setWaysToNew, waysOf } from "../graph";
 import { GOOD_FOR, moveStage, newStage, tidyChecks } from "../methods";
+import { ownSettings } from "../stageSettings";
 import { GraphMap } from "./GraphMap";
-import { area, ownSettings, StageForm } from "./StageForm";
-import { StageMap } from "./StageLine";
+import { CostLimit } from "./CostLimit";
+import { HowItRuns } from "./HowItRuns";
+import { area, StageForm } from "./StageForm";
+import { StageMap } from "./StageMap";
 import { Button, Field, IconButton, inputClass, Segments } from "./ui";
 
 type Changed = { stages: Stage[]; at: number };
@@ -15,6 +18,7 @@ type Changed = { stages: Stage[]; at: number };
 export function MethodEditor({
   start,
   was,
+  asGraph,
   folder,
   onClose,
   onSaved,
@@ -22,6 +26,8 @@ export function MethodEditor({
   start: Method;
   /** The id it has now, when it's being changed rather than made. */
   was: string | null;
+  /** Start in the graph, though it's a straight line. */
+  asGraph?: boolean;
   folder: string;
   onClose: () => void;
   onSaved: (m: Method) => void;
@@ -29,7 +35,7 @@ export function MethodEditor({
   const [m, setM] = useState(start);
   // By id: a stage keeps its form when the order around it changes.
   const [picked, setPicked] = useState<string | null>(start.name ? null : start.stages[0].id);
-  const [view, setView] = useState<"list" | "graph">(isGraph(start.stages) ? "graph" : "list");
+  const [view, setView] = useState<"list" | "graph">(asGraph || isGraph(start.stages) ? "graph" : "list");
   const [where, setWhere] = useState<"mine" | "project">(start.source === "project" ? "project" : "mine");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -128,7 +134,7 @@ export function MethodEditor({
         {graph ? (
           <>
             <div className="sticky -top-5 z-10 -mx-6 px-6 pt-3 pb-2 bg-panel border-b border-line">
-              <div className="max-h-[min(46vh,360px)] overflow-y-auto">
+              <div className="max-h-[min(46vh,360px)] overflow-y-auto -mx-3 px-3">
                 <GraphMap stages={m.stages} at={open} onPick={(i) => setPicked(m.stages[i].id)} edit={{ gaps: missing, onConnect: (a, b) => (stages((all) => connect(all, a, b)), setPicked(m.stages[a].id)) }} />
               </div>
               <div className="flex flex-wrap items-center gap-1.5 pt-1.5">
@@ -151,6 +157,10 @@ export function MethodEditor({
                 >
                   <Split />
                   Another path from it
+                </Button>
+                <Button small disabled={full || !canLoop(m.stages, open)} title="A check after it that sends the work back until it's right, or asks you after 3 rounds" onClick={() => grow((all, fresh) => addLoop(all, open, fresh))}>
+                  <RotateCcw />
+                  Loop until it's right
                 </Button>
                 <span className="flex-1" />
                 <IconButton label={`Remove ${m.stages[open].name}`} disabled={m.stages.length === 1} onClick={() => remove(open)}>
@@ -217,13 +227,20 @@ export function MethodEditor({
                 );
               })}
             </ol>
-            <Button small onClick={add} disabled={full}>
-              <Plus />
-              Add a stage
-            </Button>
+            <div className="flex gap-1.5">
+              <Button small onClick={add} disabled={full}>
+                <Plus />
+                Add a stage
+              </Button>
+              <Button small title="A check at the end that sends the work back until it's right, or asks you after 3 rounds" onClick={() => grow((all, fresh) => addLoop(all, all.length - 1, fresh))} disabled={full || !canLoop(m.stages, m.stages.length - 1)}>
+                <RotateCcw />
+                Loop until it's right
+              </Button>
+            </div>
           </>
         )}
-        <div className="border-t border-line pt-4 max-w-[340px]">
+        <HowItRuns stages={m.stages} onPick={(i) => setPicked(m.stages[i].id)} />
+        <div className="border-t border-line pt-4 *:max-w-[340px]">
           <CostLimit cents={m.limitCents ?? null} onChange={(limitCents) => put({ limitCents })} label="Stop and ask when a run has used" hint="By Claude Code's own estimate of the cost. On a subscription it's a measure of use, not a bill. Empty means no limit." />
         </div>
         <Field label="Notes on it">
@@ -260,29 +277,4 @@ function leadsTo(stages: Stage[], i: number): string {
   if (!names.length) return "ends here";
   const last = names[names.length - 1];
   return `then ${names.length > 1 ? `${names.slice(0, -1).join(", ")} ${chooses(stages[i]) ? "or" : "and"} ${last}` : last}`;
-}
-
-/** An amount in dollars, kept in cents. */
-export function CostLimit({ cents, onChange, label, hint, autoFocus }: { cents: number | null; onChange: (c: number | null) => void; label: string; hint?: string; autoFocus?: boolean }) {
-  const [text, setText] = useState(cents ? String(cents / 100) : "");
-  return (
-    <Field label={label} hint={hint}>
-      <span className="flex items-center gap-2">
-        <span className="text-muted">$</span>
-        <input
-          autoFocus={autoFocus}
-          inputMode="decimal"
-          value={text}
-          onChange={(e) => {
-            const t = e.target.value.replace(",", ".").replace(/[^\d.]/g, "");
-            setText(t);
-            const n = Math.round(Number(t) * 100);
-            onChange(n > 0 ? Math.min(n, 100_000) : null);
-          }}
-          className={`${inputClass} !w-28`}
-          placeholder="No limit"
-        />
-      </span>
-    </Field>
-  );
 }

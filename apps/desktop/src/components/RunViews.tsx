@@ -6,7 +6,7 @@ import { closeMethods, openMethods, openStudio, selectTask, useApp, type StudioF
 import { bestTakes, nameOf } from "../studio";
 import { AgentMark } from "./AgentMark";
 import { Md } from "./Rich";
-import { CostLimit } from "./MethodEditor";
+import { CostLimit } from "./CostLimit";
 import { StageBars } from "./StageLine";
 import { Button, IconButton, inputClass, Lamp } from "./ui";
 

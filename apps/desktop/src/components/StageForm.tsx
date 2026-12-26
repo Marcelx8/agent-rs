@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { ChevronRight, Plus, X } from "lucide-react";
-import type { Effort, Level, Stage, StageGate, StageOff, Way } from "../api";
-import { LEVELS, levelLabel } from "../format";
+import type { Effort, Level, Stage, StageGate, Way } from "../api";
+import { LEVELS } from "../format";
 import { backs, chooses, isOtherwise, MAX_STAGES, MAX_WAYS, place, setMode, startsBeside, targets, usualBack, waysOf } from "../graph";
+import { EFFORTS, OFF, ownSettings } from "../stageSettings";
 import { useApp } from "../state";
 import { ModelPicker } from "./ModelPicker";
 import { Button, Field, IconButton, inputClass, Segments, Toggle } from "./ui";
@@ -15,36 +16,7 @@ const GATES: { value: StageGate; label: string }[] = [
   { value: "check", label: "Checks an earlier stage" },
 ];
 
-const EFFORTS: { value: Effort; label: string }[] = [
-  { value: "low", label: "Low, quick and cheap" },
-  { value: "medium", label: "Medium" },
-  { value: "high", label: "High" },
-  { value: "xhigh", label: "Extra high" },
-  { value: "max", label: "Max, slow and thorough" },
-];
-
-const OFF: { value: StageOff; label: string; off: string }[] = [
-  { value: "commands", label: "Run commands", off: "no commands" },
-  { value: "web", label: "Use the web", off: "no web" },
-  { value: "helpers", label: "Start helpers of its own", off: "no helpers" },
-];
-
 const lines = (text: string, most: number) => text.split("\n").slice(0, most);
-const filled = (list: string[] | undefined) => (list ?? []).filter((x) => x.trim());
-
-/** What a stage was given of its own, in a few words. */
-export function ownSettings(s: Stage): string[] {
-  const skills = filled(s.skills);
-  const allow = filled(s.allow);
-  return [
-    s.model ? `model ${s.model}` : "",
-    s.effort ? `${EFFORTS.find((e) => e.value === s.effort)?.label.split(",")[0].toLowerCase()} effort` : "",
-    s.level ? levelLabel(s.level).toLowerCase() : "",
-    ...OFF.filter((o) => s.off?.includes(o.value)).map((o) => o.off),
-    skills.length ? `uses ${skills.join(", ")}` : "",
-    allow.length ? `may run ${allow.join(", ")}` : "",
-  ].filter(Boolean);
-}
 
 /** Everything about one stage. In a graph it also says where the stage leads. */
 export function StageForm({
