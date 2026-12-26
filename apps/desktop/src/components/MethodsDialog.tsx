@@ -1,15 +1,17 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { open as pickPath } from "@tauri-apps/plugin-dialog";
-import { ArrowLeft, Copy, FileDown, FolderOpen, GraduationCap, Library, MessageSquareText, Pencil, Play, Plus, Route, Trash2 } from "lucide-react";
+import { ArrowLeft, Coins, Copy, FileDown, FolderOpen, GraduationCap, Library, MessageSquareText, Pencil, Play, Plus, Route, Trash2 } from "lucide-react";
 import { api, type Method, type Run } from "../api";
 import { addToBox } from "../box";
 import { folderName, shortPath } from "../format";
-import { choices, GOOD_FOR, goodForLabel, lastStep, runLine, shortIdea, waitingRuns, emptyMethod } from "../methods";
+import { cents, choices, costLine, GOOD_FOR, goodForLabel, runLine, shortIdea, stageOf, stepLine, stepNow, waitingRuns, waitingSteps, workingSteps, emptyMethod } from "../methods";
 import { PRACTICES } from "../practices";
 import { closeMethods, getState, openMethods, selectTask, useApp, type MethodsAt } from "../state";
-import { MethodEditor } from "./MethodEditor";
+import { choicesMade, chooses, isGraph, isOtherwise, standing } from "../graph";
+import { CostLimit, MethodEditor } from "./MethodEditor";
 import { Md } from "./Rich";
 import { RunAnswer, RunSteps, StopRun } from "./RunViews";
+import { ownSettings } from "./StageForm";
 import { StageBars, StageMap } from "./StageLine";
 import { Button, Dialog, IconButton, inputClass } from "./ui";
 
@@ -70,7 +72,7 @@ export function MethodsDialog({ at }: { at: MethodsAt }) {
   const run = at.page === "runs" && at.id ? runs[at.id] : undefined;
 
   return (
-    <Dialog title="Methods" icon={<Route />} onClose={closeMethods} panes>
+    <Dialog title="Methods" icon={<Route />} onClose={closeMethods} panes="roomy">
       <div className="h-full grid grid-cols-[176px_minmax(0,1fr)]">
         <nav aria-label="Methods" className="flex flex-col gap-0.5 border-r border-line p-3">
           {tab("library", <Library />, "Library")}
@@ -331,7 +333,23 @@ function MethodPage({
                 </ul>
               </>
             )}
+            {chooses(method.stages[open]) && (
+              <>
+                <p className="text-[12px] text-muted mt-3 mb-1">Where it can go next</p>
+                <ul className="space-y-0.5">
+                  {method.stages[open].next!.map((w, k) => (
+                    <li key={k}>
+                      <span className="font-medium">{w.name}</span>
+                      <span className="text-muted">
+                        {isOtherwise(w) ? ", when none of the others fits" : `, when ${w.when}`}. {w.to ? `To ${method.stages.find((x) => x.id === w.to)?.name}` : "The run ends there"}.
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
             {method.stages[open].readsOnly && <p className="text-muted mt-3">It can read and run things here, but it gets no tools for editing files.</p>}
+            {ownSettings(method.stages[open]).length > 0 && <p className="text-muted mt-3">Its own settings: {ownSettings(method.stages[open]).join(", ")}.</p>}
           </div>
         )}
 
@@ -349,6 +367,7 @@ function MethodPage({
               {method.avoid.charAt(0).toLowerCase() + method.avoid.slice(1)}
             </p>
           )}
+          {method.limitCents ? <p>A run stops and asks you when it has used about {cents(method.limitCents)}.</p> : null}
           <p className="text-muted text-[12.5px]">
             {method.goodFor.map(goodForLabel).join(", ")}
             {method.from ? `${method.goodFor.length ? ". " : ""}Based on: ${method.from}` : ""}
@@ -437,18 +456,31 @@ function Runs({ runs }: { runs: Record<string, Run> }) {
 }
 
 function RunPage({ run }: { run: Run }) {
+  const waiting = waitingSteps(run);
+  const [chosen, setChosen] = useState<number | null>(null);
+  const at = chosen != null && waiting.includes(chosen) ? chosen : stepNow(run);
   const [pick, setPick] = useState<number | null>(null);
-  const step = lastStep(run);
+  const list = useRef<HTMLDivElement>(null);
   // A name cut from a short idea reads better whole.
   const title = run.name.endsWith("…") && run.idea.length <= 90 && !run.idea.includes("\n") ? run.idea : run.name;
-  // A new stage starts with nothing picked.
-  const key = `${run.steps.length}`;
-  useEffect(() => setPick(null), [key]);
-  const can = choices(run);
+  // Another stage starts with nothing picked.
+  useEffect(() => setPick(null), [at]);
+  const can = choices(run, at);
   const over = run.state === "done" || run.state === "stopped";
+  const graph = isGraph(run.method.stages);
+  const took = choicesMade(run);
+
+  /** From the drawing to what that stage did, and to answering it if it waits. */
+  const show = (stage: number) => {
+    const step = standing(run)[stage] ?? run.steps.map((s) => s.stage).lastIndexOf(stage);
+    if (step < 0) return;
+    if (waiting.includes(step)) setChosen(step);
+    list.current?.querySelector(`[data-step="${step}"]`)?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  };
+
   return (
     <div className="h-full flex flex-col">
-      <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
+      <div ref={list} className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
         <Back to={{ page: "runs" }} label="All runs" />
         <div className="flex items-start gap-3">
           <div className="flex-1 min-w-0">
@@ -457,6 +489,7 @@ function RunPage({ run }: { run: Run }) {
               {run.method.name} in <span title={run.folder}>{shortPath(run.folder)}</span>
             </p>
           </div>
+          <Cost run={run} over={over} />
           <StopRun run={run} />
           {over && (
             <IconButton
@@ -473,21 +506,108 @@ function RunPage({ run }: { run: Run }) {
         {run.idea !== title && (
           <p className="text-[13.5px] mt-3 whitespace-pre-wrap max-w-[70ch] border-l-2 border-line pl-3">{run.idea.length > 400 ? shortIdea(run.idea, 400) : run.idea}</p>
         )}
-        <div className="mt-5 mb-9">
-          <StageMap stages={run.method.stages} run={run} />
+        <div className={graph ? "mt-5 mb-3" : "mt-5 mb-9"}>
+          <StageMap stages={run.method.stages} run={run} onPick={graph ? show : undefined} />
         </div>
-        <RunSteps run={run} pick={pick} onPick={setPick} />
+        {took.length > 0 && (
+          <ul className="text-[13px] mb-6 space-y-0.5">
+            {took.map((t) => (
+              <li key={t.step}>
+                <span className="text-muted">After {t.stage}: </span>
+                <span className="font-medium">{t.way}</span>
+                {t.because && <span className="text-muted">. {t.because}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+        <RunSteps run={run} at={at} pick={pick} onPick={setPick} />
       </div>
       {run.state === "waiting" ? (
         <div className="border-t border-line px-6 py-3.5 bg-[var(--c-wait-wash)] rounded-br-xl">
-          <p className="font-medium text-[13.5px] mb-2">{runLine(run)}</p>
-          <RunAnswer key={key} run={run} pick={can.picks.length > 1 ? pick : 0} onPick={can.picks.length > 1 ? setPick : undefined} />
+          {waiting.length > 1 && (
+            <div role="tablist" aria-label="Stages that wait for you" className="flex flex-wrap gap-1 mb-2">
+              {waiting.map((i) => (
+                <button
+                  key={i}
+                  type="button"
+                  role="tab"
+                  aria-selected={i === at}
+                  onClick={() => show(run.steps[i].stage)}
+                  className="rounded-md px-2.5 h-7 text-[12.5px] text-muted hover:text-text aria-selected:bg-raised aria-selected:text-text aria-selected:font-medium"
+                >
+                  {stageOf(run, i).name}
+                </button>
+              ))}
+            </div>
+          )}
+          <p className="font-medium text-[13.5px] mb-2">{waiting.length ? stepLine(run, at) : runLine(run)}</p>
+          <RunAnswer key={at} run={run} at={at} pick={can.picks.length > 1 ? pick : 0} onPick={can.picks.length > 1 ? setPick : undefined} />
+          {workingSteps(run).length > 0 && <p className="text-[12.5px] text-muted mt-2">{workingSteps(run).map((i) => stageOf(run, i).name).join(" and ")} {workingSteps(run).length > 1 ? "are" : "is"} still working.</p>}
         </div>
       ) : (
         <p className="border-t border-line px-6 py-3 text-[13px] text-muted">
           {runLine(run)}
-          {run.state === "running" && step ? ". You can close this; it keeps going and shows under Needs you when it's your turn." : ""}
+          {run.state === "running" && run.steps.length ? ". You can close this; it keeps going and shows under Needs you when it's your turn." : ""}
         </p>
+      )}
+    </div>
+  );
+}
+
+/** What a run has used, and the limit on it. */
+function Cost({ run, over }: { run: Run; over: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [limit, setLimit] = useState<number | null>(run.limitCents ?? null);
+  const [error, setError] = useState<string | null>(null);
+  const line = costLine(run);
+  if (over) return line ? <span className="text-[12.5px] text-muted leading-8 whitespace-nowrap">Used {line}</span> : null;
+  const save = async () => {
+    try {
+      await api.runLimit(run.id, limit);
+      setOpen(false);
+      setError(null);
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+  return (
+    <div className="relative shrink-0">
+      <Button
+        small
+        tone="quiet"
+        aria-expanded={open}
+        title="What it has used, by Claude Code's own estimate"
+        onClick={() => {
+          setLimit(run.limitCents ?? null);
+          setOpen(!open);
+        }}
+      >
+        <Coins />
+        {line ? `Used ${line}` : "Set a cost limit"}
+      </Button>
+      {open && (
+        <form
+          className="absolute right-0 top-9 z-20 w-[270px] rounded-xl border border-line bg-panel p-3.5 space-y-3"
+          style={{ boxShadow: "var(--c-shadow)" }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save();
+          }}
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            e.stopPropagation();
+            e.nativeEvent.stopImmediatePropagation();
+            setOpen(false);
+          }}
+        >
+          <CostLimit cents={limit} onChange={setLimit} label="Stop and ask at" hint="Claude Code's own estimate. On a subscription it's a measure of use, not a bill." />
+          {error && <p className="text-[12.5px] text-err">{error}</p>}
+          <div className="flex justify-end">
+            <Button small type="submit" tone="primary">
+              Set
+            </Button>
+          </div>
+        </form>
       )}
     </div>
   );

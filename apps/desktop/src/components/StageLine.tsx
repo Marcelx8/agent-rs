@@ -1,16 +1,20 @@
 import { Check, Hand, RotateCcw } from "lucide-react";
 import type { Run, Stage } from "../api";
+import { draw, isGraph } from "../graph";
 import { stageStates, type StageState } from "../methods";
+import { GraphMap, type Drawable } from "./GraphMap";
 
-const FILL: Record<StageState, string> = {
+export const FILL: Record<StageState, string> = {
   done: "bg-run",
   running: "bg-accent",
   waiting: "bg-wait",
   todo: "bg-muted/35",
+  skipped: "bg-muted/35",
+  off: "bg-muted/20",
 };
 
 /** A stage as a bar: three thin ones when several sessions do it at once. */
-function Bar({ stage, state, plain }: { stage: Stage; state: StageState; plain?: boolean }) {
+export function Bar({ stage, state, plain }: { stage: Stage; state: StageState; plain?: boolean }) {
   const n = Math.min(Math.max(stage.angles.length, 1), 4);
   const fill = plain ? "bg-accent/70" : FILL[state];
   return (
@@ -23,7 +27,7 @@ function Bar({ stage, state, plain }: { stage: Stage; state: StageState; plain?:
 }
 
 /** Where your yes or a check sits after a stage. */
-function Mark({ stage, size = "size-3" }: { stage: Stage; size?: string }) {
+export function Mark({ stage, size = "size-3" }: { stage: Stage; size?: string }) {
   if (stage.gate === "you") return <Hand className={`${size} shrink-0 text-wait`} aria-label="Waits for your yes" />;
   if (stage.gate === "check") return <RotateCcw className={`${size} shrink-0 text-run`} aria-label="Checked, and sent back if it isn't right" />;
   return null;
@@ -32,6 +36,7 @@ function Mark({ stage, size = "size-3" }: { stage: Stage; size?: string }) {
 /** A method in one small line, for cards and lists. */
 export function StageBars({ stages, run }: { stages: Stage[]; run?: Run }) {
   const states = run && stageStates(run);
+  if (isGraph(stages)) return <SmallGraph stages={stages} states={states} />;
   return (
     <span className="flex items-center gap-1" title={stages.map((s) => s.name).join(", ")}>
       {stages.map((s, i) => (
@@ -44,8 +49,61 @@ export function StageBars({ stages, run }: { stages: Stage[]; run?: Run }) {
   );
 }
 
+const SVG_FILL: Record<StageState, string> = {
+  done: "fill-run",
+  running: "fill-accent",
+  waiting: "fill-wait",
+  todo: "fill-muted/45",
+  skipped: "fill-muted/45",
+  off: "fill-muted/20",
+};
+
+/** The shape of a graph at the size of a word. */
+function SmallGraph({ stages, states }: { stages: Stage[]; states?: StageState[] }) {
+  const d = draw(stages);
+  const W = 170;
+  const low = Math.min(...d.spots.map((s) => s.y));
+  const span = Math.max(...d.spots.map((s) => s.y)) - low;
+  const row = span ? Math.min(14, 34 / span) : 0;
+  const H = span * row + 12;
+  const step = (W + 8) / d.cols;
+  const wide = step - 8;
+  const y = (s: number) => 6 + (d.spots[s].y - low) * row;
+  const x = (s: number) => d.spots[s].col * step;
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} width="100%" className="block max-h-12" role="img" aria-label={stages.map((s) => s.name).join(", ")}>
+      {d.lines.map((l, i) =>
+        l.via.slice(1).map((to, k) => {
+          const from = l.via[k];
+          const x1 = x(from) + (d.spots[from].kind === "stage" ? wide : 0);
+          const x2 = d.spots[to].kind === "end" ? x1 + 5 : x(to);
+          const mid = x1 + Math.min(8, x2 - x1) / 2;
+          const bend = Math.min(x1 + 8, x2);
+          return <path key={`${i}-${k}`} d={`M${x1} ${y(from)}C${mid} ${y(from)} ${mid} ${y(to)} ${bend} ${y(to)}H${x2}`} className="fill-none stroke-muted/50" strokeWidth={1.25} />;
+        }),
+      )}
+      {stages.map((s, i) => {
+        const n = Math.min(Math.max(s.angles.length, 1), 3);
+        const mark = s.gate !== "none" && wide > 16;
+        const w = mark ? wide - 11 : wide;
+        return (
+          <g key={s.id || i}>
+            {mark && <path d={`M${x(i) + w} ${y(i)}h11`} className="stroke-transparent" />}
+            {Array.from({ length: n }, (_, k) => (
+              <rect key={k} x={x(i)} y={y(i) - (n > 1 ? 5 : 2.5) + k * 4} width={w} height={n > 1 ? 2.2 : 5} rx={n > 1 ? 1.1 : 2.5} className={states ? SVG_FILL[states[i]] : "fill-accent/70"} />
+            ))}
+            {mark && (s.gate === "you" ? <Hand x={x(i) + w + 1} y={y(i) - 4.5} width={9} height={9} className="text-wait" /> : <RotateCcw x={x(i) + w + 1} y={y(i) - 4.5} width={9} height={9} className="text-run" />)}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
 /** The whole method with its names, and the way work goes back from a check. */
-export function StageMap({ stages, run, at, onPick }: { stages: Stage[]; run?: Run; at?: number; onPick?: (i: number) => void }) {
+export function StageMap(p: Drawable) {
+  const { stages, run, at, onPick } = p;
+  if (isGraph(stages) || p.edit) return <GraphMap {...p} />;
   const states = run && stageStates(run);
   const loops = stages.flatMap((s, i) => {
     if (s.gate !== "check") return [];

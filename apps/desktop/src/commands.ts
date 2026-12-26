@@ -12,7 +12,7 @@ import { useSyncExternalStore } from "react";
 import { api, type AppOption, type Intent, type PlanStep, type Task } from "./api";
 import { progress, type Part } from "./checklist";
 import { afterWords } from "./correction";
-import { letter, spokenApproval, stageNow, waitingRuns } from "./methods";
+import { choices, letter, spokenApproval, stageOf, waitingRuns } from "./methods";
 import { openPage, PAGE_NAMES } from "./pages";
 import { getState, openScreen, selectTask } from "./state";
 import { parseReply } from "./session";
@@ -520,9 +520,10 @@ async function act(intent: Intent, heard: string, current: string | null, tier: 
       const st = getState();
       const what = spokenApproval(waitingRuns(st.runs), intent.pick, (current && st.tasks[current]?.run) || null);
       if ("say" in what) return settle({ phase: "done", text: what.say }, 5000);
-      const stage = stageNow(what.run).name;
-      await api.runApprove(what.run.id, what.pick ?? undefined);
-      return settle({ phase: "done", text: what.pick === null ? `Approved ${stage}.` : `Going on with ${letter(what.pick)}.` });
+      const { path } = choices(what.run, what.step);
+      await api.runApprove(what.run.id, what.step, { pick: what.pick });
+      const on = path ? ` It takes the path "${path}".` : "";
+      return settle({ phase: "done", text: (what.pick === null ? `Approved ${stageOf(what.run, what.step).name}.` : `Going on with ${letter(what.pick)}.`) + on });
     }
     case "goOn":
       // The list that stopped part way: their yes to it still stands.

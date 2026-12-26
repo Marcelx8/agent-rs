@@ -1,18 +1,15 @@
 import { useRef, useState } from "react";
-import { ArrowDown, ArrowUp, ChevronRight, Plus, Trash2 } from "lucide-react";
-import { api, type Method, type Stage, type StageGate } from "../api";
+import { ArrowDown, ArrowUp, ChevronRight, CornerDownRight, List, Plus, Split, Trash2, Workflow } from "lucide-react";
+import { api, type Method, type Stage } from "../api";
 import { folderName } from "../format";
-import { emptyStage, GOOD_FOR, moveStage, stageId, tidyChecks } from "../methods";
+import { addAfter, addBeside, addPath, after, canBeside, chooses, clean, connect, firstGap, gaps, isGraph, MAX_STAGES, MAX_WAYS, place, removeStage, setWays, setWaysToNew, waysOf } from "../graph";
+import { GOOD_FOR, moveStage, newStage, tidyChecks } from "../methods";
+import { GraphMap } from "./GraphMap";
+import { area, ownSettings, StageForm } from "./StageForm";
 import { StageMap } from "./StageLine";
-import { Button, Field, IconButton, inputClass, Segments, Toggle } from "./ui";
+import { Button, Field, IconButton, inputClass, Segments } from "./ui";
 
-const area = `${inputClass} !h-auto py-2 leading-relaxed resize-y`;
-
-const GATES: { value: StageGate; label: string }[] = [
-  { value: "none", label: "Goes straight on" },
-  { value: "you", label: "Waits for your yes" },
-  { value: "check", label: "Checks an earlier stage" },
-];
+type Changed = { stages: Stage[]; at: number };
 
 /** Write a method, or change one: what it's for and what each stage does. */
 export function MethodEditor({
@@ -30,7 +27,9 @@ export function MethodEditor({
   onSaved: (m: Method) => void;
 }) {
   const [m, setM] = useState(start);
-  const [open, setOpen] = useState(start.name ? -1 : 0);
+  // By id: a stage keeps its form when the order around it changes.
+  const [picked, setPicked] = useState<string | null>(start.name ? null : start.stages[0].id);
+  const [view, setView] = useState<"list" | "graph">(isGraph(start.stages) ? "graph" : "list");
   const [where, setWhere] = useState<"mine" | "project">(start.source === "project" ? "project" : "mine");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -40,18 +39,38 @@ export function MethodEditor({
   const stages = (f: (s: Stage[]) => Stage[]) => setM((x) => ({ ...x, stages: tidyChecks(f(x.stages)) }));
   const change = (i: number, p: Partial<Stage>) => stages((all) => all.map((s, n) => (n === i ? { ...s, ...p } : s)));
 
+  const full = m.stages.length >= MAX_STAGES;
+  const graph = view === "graph";
+  const open = graph ? Math.max(0, place(m.stages, picked)) : place(m.stages, picked);
+  const missing = gaps(m.stages);
+
+  /** A change that makes a stage, and shows it. */
+  const grow = (f: (all: Stage[], fresh: Stage) => Changed) => {
+    const fresh = newStage(m.stages);
+    stages((all) => f(all, fresh).stages);
+    setPicked(fresh.id);
+  };
   const add = () => {
-    stages((all) => [...all, { ...emptyStage(all.length + 1), id: stageId(`stage ${all.length + 1}`, all.map((s) => s.id)) }]);
-    setOpen(m.stages.length);
+    grow((all, fresh) => addAfter(all, all.length - 1, fresh));
     requestAnimationFrame(() => list.current?.lastElementChild?.scrollIntoView({ block: "nearest" }));
+  };
+  const remove = (i: number) => {
+    const near = after(m.stages, i)[0] ?? i - 1;
+    stages((all) => removeStage(all, i));
+    if (open === i) setPicked(graph ? (m.stages[near]?.id ?? null) : null);
   };
 
   const save = async () => {
+    const gap = firstGap(m.stages);
+    if (gap) {
+      setPicked(m.stages[gap.at].id);
+      return setError(gap.say);
+    }
     setBusy(true);
     setError(null);
     try {
       const inProject = where === "project";
-      const saved = await api.methodSave({ ...m, source: where }, inProject ? folder : null, was);
+      const saved = await api.methodSave({ ...m, stages: clean(m.stages), source: where }, inProject ? folder : null, was);
       // Changed from yours to the project's, or back: it moves instead of being there twice.
       if (was && start.source !== where) await api.methodDelete(was, start.source, folder).catch(() => {});
       onSaved(saved);
@@ -93,108 +112,120 @@ export function MethodEditor({
           </div>
         </div>
 
-        <div className="pt-2 pb-3">
-          <StageMap stages={m.stages} at={open >= 0 ? open : undefined} onPick={(i) => setOpen(open === i ? -1 : i)} />
+        <div className="flex items-center gap-3 pt-1">
+          <h4 className="flex-1 font-medium">Stages</h4>
+          <Segments
+            label="How to show the stages"
+            value={view}
+            options={[
+              { value: "list", label: "List", icon: <List /> },
+              { value: "graph", label: "Graph", icon: <Workflow /> },
+            ]}
+            onChange={setView}
+          />
         </div>
 
-        <ol ref={list} className="space-y-2">
-          {m.stages.map((s, i) => {
-            const isOpen = open === i;
-            return (
-              <li key={i} className="rounded-xl border border-line bg-base">
-                <div className="flex items-center gap-1 pl-2 pr-1.5 h-10">
-                  <button type="button" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? -1 : i)} className="flex-1 min-w-0 flex items-center gap-1.5 text-left">
-                    <ChevronRight className={`size-4 text-muted shrink-0 transition-transform ${isOpen ? "rotate-90" : ""}`} />
-                    <span className="font-medium truncate">{s.name || "No name yet"}</span>
-                    {!s.brief.trim() && <span className="text-[12px] text-wait whitespace-nowrap">needs a brief</span>}
-                  </button>
-                  <IconButton label="Move it earlier" disabled={i === 0} onClick={() => (stages((all) => moveStage(all, i, -1)), setOpen(isOpen ? i - 1 : open))}>
-                    <ArrowUp />
-                  </IconButton>
-                  <IconButton label="Move it later" disabled={i === m.stages.length - 1} onClick={() => (stages((all) => moveStage(all, i, 1)), setOpen(isOpen ? i + 1 : open))}>
-                    <ArrowDown />
-                  </IconButton>
-                  <IconButton label="Remove this stage" disabled={m.stages.length === 1} onClick={() => (stages((all) => all.filter((_, n) => n !== i)), setOpen(-1))}>
-                    <Trash2 />
-                  </IconButton>
-                </div>
-                {isOpen && (
-                  <div className="px-4 pb-4 pt-1 space-y-3.5">
-                    <div className="grid grid-cols-2 gap-4">
-                      <Field label="Stage name">
-                        <input value={s.name} onChange={(e) => change(i, { name: e.target.value })} className={inputClass} />
-                      </Field>
-                      <Field label="Why it's there">
-                        <input value={s.why} onChange={(e) => change(i, { why: e.target.value })} className={inputClass} placeholder="Shown while it runs" />
-                      </Field>
+        {graph ? (
+          <>
+            <div className="sticky -top-5 z-10 -mx-6 px-6 pt-3 pb-2 bg-panel border-b border-line">
+              <div className="max-h-[min(46vh,360px)] overflow-y-auto">
+                <GraphMap stages={m.stages} at={open} onPick={(i) => setPicked(m.stages[i].id)} edit={{ gaps: missing, onConnect: (a, b) => (stages((all) => connect(all, a, b)), setPicked(m.stages[a].id)) }} />
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 pt-1.5">
+                <Button small disabled={full || waysOf(m.stages, open).length >= MAX_WAYS} title="A new stage straight after this one" onClick={() => grow((all, fresh) => addAfter(all, open, fresh))}>
+                  <Plus />
+                  Stage after it
+                </Button>
+                <Button small disabled={full || !canBeside(m.stages, open)} title="A new stage that works at the same time as this one" onClick={() => grow((all, fresh) => addBeside(all, open, fresh))}>
+                  <CornerDownRight />
+                  Stage beside it
+                </Button>
+                <Button
+                  small
+                  disabled={full || waysOf(m.stages, open).length >= MAX_WAYS}
+                  title="Another way on, taken when it fits"
+                  onClick={() => {
+                    const fresh = newStage(m.stages);
+                    stages((all) => addPath(all, open, fresh).stages);
+                  }}
+                >
+                  <Split />
+                  Another path from it
+                </Button>
+                <span className="flex-1" />
+                <IconButton label={`Remove ${m.stages[open].name}`} disabled={m.stages.length === 1} onClick={() => remove(open)}>
+                  <Trash2 />
+                </IconButton>
+              </div>
+            </div>
+            <StageForm
+              key={m.stages[open].id}
+              stages={m.stages}
+              at={open}
+              graph
+              onChange={(p) => change(open, p)}
+              onWays={(ways) => stages((all) => setWays(all, open, ways))}
+              onStages={(all) => stages(() => all)}
+              onNew={(ways) => {
+                const fresh = newStage(m.stages);
+                stages((all) => setWaysToNew(all, open, fresh, ways(fresh.id)));
+              }}
+            />
+          </>
+        ) : (
+          <>
+            <div className="pb-3">
+              <StageMap stages={m.stages} at={open >= 0 ? open : undefined} onPick={(i) => setPicked(open === i ? null : m.stages[i].id)} />
+            </div>
+            <ol ref={list} className="space-y-2">
+              {m.stages.map((s, i) => {
+                const isOpen = open === i;
+                const straight = !isGraph(m.stages);
+                const own = ownSettings(s);
+                return (
+                  <li key={s.id} className="rounded-xl border border-line bg-base">
+                    <div className="flex items-center gap-1 pl-2 pr-1.5 h-10">
+                      <button type="button" aria-expanded={isOpen} onClick={() => setPicked(isOpen ? null : s.id)} className="flex-1 min-w-0 flex items-center gap-1.5 text-left">
+                        <ChevronRight className={`size-4 text-muted shrink-0 transition-transform ${isOpen ? "rotate-90" : ""}`} />
+                        <span className="font-medium truncate">{s.name || "No name yet"}</span>
+                        {missing[i] ? (
+                          <span className="text-[12px] text-wait whitespace-nowrap">{missing[i]}</span>
+                        ) : (
+                          <span className="text-[12px] text-muted truncate">{[straight ? "" : leadsTo(m.stages, i), ...own].filter(Boolean).join(", ")}</span>
+                        )}
+                      </button>
+                      {straight && (
+                        <>
+                          <IconButton label="Move it earlier" disabled={i === 0} onClick={() => stages((all) => moveStage(all, i, -1))}>
+                            <ArrowUp />
+                          </IconButton>
+                          <IconButton label="Move it later" disabled={i === m.stages.length - 1} onClick={() => stages((all) => moveStage(all, i, 1))}>
+                            <ArrowDown />
+                          </IconButton>
+                        </>
+                      )}
+                      <IconButton label="Remove this stage" disabled={m.stages.length === 1} onClick={() => remove(i)}>
+                        <Trash2 />
+                      </IconButton>
                     </div>
-                    <Field label="Brief" hint="What the session is told. It also gets your idea and what came out of the earlier stages.">
-                      <textarea rows={5} value={s.brief} onChange={(e) => change(i, { brief: e.target.value })} className={area} placeholder="Say what to do, what to leave alone and what to hand back." />
-                    </Field>
-                    <div>
-                      <p className="text-[13px] mb-1.5">Afterwards</p>
-                      <Segments
-                        label="Afterwards"
-                        value={s.gate}
-                        options={i === 0 ? GATES.slice(0, 2) : GATES}
-                        onChange={(gate) => change(i, { gate, rounds: gate === "check" ? s.rounds || 3 : s.rounds, readsOnly: gate === "check" ? true : s.readsOnly })}
-                      />
-                    </div>
-                    {s.gate === "check" && (
-                      <div className="grid grid-cols-2 gap-4">
-                        <Field label="If it isn't right, back to">
-                          <select value={s.backTo ?? ""} onChange={(e) => change(i, { backTo: e.target.value })} className={inputClass}>
-                            {m.stages.slice(0, i).map((b) => (
-                              <option key={b.id} value={b.id}>
-                                {b.name}
-                              </option>
-                            ))}
-                          </select>
-                        </Field>
-                        <Field label="Rounds before it asks you">
-                          <input
-                            type="number"
-                            min={1}
-                            max={10}
-                            value={s.rounds || 3}
-                            onChange={(e) => change(i, { rounds: Math.min(10, Math.max(1, Number(e.target.value) || 1)) })}
-                            className={inputClass}
-                          />
-                        </Field>
+                    {isOpen && (
+                      <div className="px-4 pb-3 pt-1">
+                        <StageForm stages={m.stages} at={i} graph={false} onChange={(p) => change(i, p)} onWays={() => {}} onStages={() => {}} onNew={() => {}} />
                       </div>
                     )}
-                    <Field label="Angles" hint="One per line. Each line gets its own session, all at the same time. Leave it empty for one session.">
-                      <textarea rows={s.angles.length > 2 ? s.angles.length : 2} value={s.angles.join("\n")} onChange={(e) => change(i, { angles: e.target.value.split("\n").slice(0, 6) })} className={area} />
-                    </Field>
-                    <div className="divide-y divide-line border-t border-line">
-                      {i > 0 && s.gate !== "check" && (
-                        <Toggle
-                          label="Carry on in the same session"
-                          hint="It remembers the stage before. Off gives it a new session that starts from the results alone."
-                          checked={s.session === "previous"}
-                          onChange={(v) => change(i, { session: v ? "previous" : "fresh" })}
-                        />
-                      )}
-                      <Toggle label="Can't change files" hint="It gets no tools for editing. Good for research, plans and checks." checked={s.readsOnly} onChange={(readsOnly) => change(i, { readsOnly })} />
-                      {m.stages.some((x) => x.gate === "check" && x.backTo === s.id) && (
-                        <Toggle
-                          label="New session every round"
-                          hint="When a check sends work back, someone new takes it on. Good for long loops."
-                          checked={s.newEachRound}
-                          onChange={(newEachRound) => change(i, { newEachRound })}
-                        />
-                      )}
-                    </div>
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ol>
-        <Button small onClick={add} disabled={m.stages.length >= 12}>
-          <Plus />
-          Add a stage
-        </Button>
+                  </li>
+                );
+              })}
+            </ol>
+            <Button small onClick={add} disabled={full}>
+              <Plus />
+              Add a stage
+            </Button>
+          </>
+        )}
+        <div className="border-t border-line pt-4 max-w-[340px]">
+          <CostLimit cents={m.limitCents ?? null} onChange={(limitCents) => put({ limitCents })} label="Stop and ask when a run has used" hint="By Claude Code's own estimate of the cost. On a subscription it's a measure of use, not a bill. Empty means no limit." />
+        </div>
         <Field label="Notes on it">
           <textarea rows={3} value={m.about} onChange={(e) => put({ about: e.target.value })} className={area} placeholder="How it works and why, for whoever uses it next." />
         </Field>
@@ -220,5 +251,37 @@ export function MethodEditor({
         </Button>
       </div>
     </div>
+  );
+}
+
+/** "then Build or Ask first", for a stage of a graph in the list. */
+function leadsTo(stages: Stage[], i: number): string {
+  const names = [...new Set(waysOf(stages, i).map((w) => stages[place(stages, w.to)]?.name ?? "the end"))];
+  if (!names.length) return "ends here";
+  const last = names[names.length - 1];
+  return `then ${names.length > 1 ? `${names.slice(0, -1).join(", ")} ${chooses(stages[i]) ? "or" : "and"} ${last}` : last}`;
+}
+
+/** An amount in dollars, kept in cents. */
+export function CostLimit({ cents, onChange, label, hint }: { cents: number | null; onChange: (c: number | null) => void; label: string; hint?: string }) {
+  const [text, setText] = useState(cents ? String(cents / 100) : "");
+  return (
+    <Field label={label} hint={hint}>
+      <span className="flex items-center gap-2">
+        <span className="text-muted">$</span>
+        <input
+          inputMode="decimal"
+          value={text}
+          onChange={(e) => {
+            const t = e.target.value.replace(",", ".").replace(/[^\d.]/g, "");
+            setText(t);
+            const n = Math.round(Number(t) * 100);
+            onChange(n > 0 ? Math.min(n, 100_000) : null);
+          }}
+          className={`${inputClass} !w-28`}
+          placeholder="No limit"
+        />
+      </span>
+    </Field>
   );
 }

@@ -128,7 +128,8 @@ export function Dialog({
   children: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
-  panes?: boolean;
+  /** "roomy" for ones with a drawing in them. */
+  panes?: boolean | "roomy";
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [from] = useState(() => document.activeElement as HTMLElement | null);
@@ -175,7 +176,7 @@ export function Dialog({
         tabIndex={-1}
         onKeyDown={keepInside}
         className={`rise w-full !outline-none ${
-          panes ? "max-w-[880px] h-[min(680px,calc(100vh-48px))] flex flex-col" : wide ? "max-w-[780px]" : "max-w-[540px]"
+          panes ? `${panes === "roomy" ? "max-w-[1120px] h-[min(800px,calc(100vh-48px))]" : "max-w-[880px] h-[min(680px,calc(100vh-48px))]"} flex flex-col` : wide ? "max-w-[780px]" : "max-w-[540px]"
         } rounded-xl border border-line bg-panel`}
         style={{ boxShadow: "var(--c-shadow)" }}
       >

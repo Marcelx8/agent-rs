@@ -1,4 +1,5 @@
-import type { Method, Run, RunCopy, RunStep, Stage } from "./api.ts";
+import type { Method, Run, RunCopy, Stage, Way } from "./api.ts";
+import { after, backs, chooses, due, states, usualBack, type StageState } from "./graph.ts";
 
 /** What a method is for. The words are the filter's labels. */
 export const GOOD_FOR: { value: string; label: string }[] = [
@@ -15,35 +16,49 @@ export const GOOD_FOR: { value: string; label: string }[] = [
 
 export const goodForLabel = (v: string) => GOOD_FOR.find((g) => g.value === v)?.label ?? v;
 
-export const lastStep = (run: Run): RunStep | undefined => run.steps[run.steps.length - 1];
-export const stageNow = (run: Run): Stage => run.method.stages[lastStep(run)?.stage ?? 0];
+/** The steps that wait for you, by their place in the run. */
+export const waitingSteps = (run: Run): number[] =>
+  run.state === "waiting" ? run.steps.map((_, i) => i).filter((i) => run.steps[i].open && run.steps[i].why && !run.steps[i].copies.some((c) => c.state === "running")) : [];
 
-export type StageState = "done" | "running" | "waiting" | "todo";
+/** The steps at work. */
+export const workingSteps = (run: Run): number[] => run.steps.map((_, i) => i).filter((i) => run.steps[i].open && (!run.steps[i].why || run.steps[i].copies.some((c) => c.state === "running")));
 
-/** Where each stage stands, for drawing the line. */
-export function stageStates(run: Run): StageState[] {
-  const now = lastStep(run)?.stage ?? 0;
-  return run.method.stages.map((_, i) => {
-    if (run.state === "done") return "done";
-    if (i === now) return run.state === "running" ? "running" : run.state === "waiting" ? "waiting" : "todo";
-    // Work that went back leaves the stages after it to do again.
-    return i < now ? "done" : "todo";
-  });
+/** The one step a run is about: what waits for you first, then what's working, then the last. */
+export const stepNow = (run: Run): number => waitingSteps(run)[0] ?? workingSteps(run).pop() ?? run.steps.length - 1;
+
+export const stageOf = (run: Run, step: number): Stage => run.method.stages[run.steps[step]?.stage ?? 0];
+export const stageNow = (run: Run): Stage => stageOf(run, stepNow(run));
+
+export type { StageState };
+export const stageStates = states;
+
+const MONEY = 1_000_000;
+/** What was used, in dollars. It's Claude Code's estimate, so it never looks exact below a cent. */
+export function dollars(millionths: number | undefined): string {
+  const d = (millionths ?? 0) / MONEY;
+  return d <= 0 ? "$0" : d < 0.01 ? "under $0.01" : `$${d.toFixed(2)}`;
+}
+export const cents = (c: number): string => (c % 100 ? `$${(c / 100).toFixed(2)}` : `$${c / 100}`);
+/** "about $0.42 of $2", or null when there's nothing to say. */
+export function costLine(run: Run): string | null {
+  if (!run.spent && !run.limitCents) return null;
+  const used = run.spent ? `${run.spent < MONEY / 100 ? "" : "about "}${dollars(run.spent)}` : "$0";
+  return run.limitCents ? `${used} of ${cents(run.limitCents)}` : used;
+}
+/** A limit worth offering when a run has stopped at its own: at least half as much again. */
+export function nextLimit(run: Run): number {
+  const now = Math.max(run.limitCents ?? 0, Math.ceil((run.spent ?? 0) / 10_000));
+  const more = now * 1.5;
+  const round = more < 100 ? 25 : more < 1000 ? 100 : 500;
+  return Math.min(100_000, Math.max(Math.ceil(more / round) * round, 25));
 }
 
-/** One line on where a run stands. */
-export function runLine(run: Run): string {
-  const step = lastStep(run);
-  const name = stageNow(run).name;
-  if (run.state === "done") return "Finished";
-  if (run.state === "stopped") return `Stopped at ${name}`;
-  if (run.state === "running") {
-    const busy = step?.copies.filter((c) => c.state === "running").length ?? 0;
-    const round = step && step.round > 1 ? `, round ${step.round}` : "";
-    return busy > 1 ? `${name}${round}, ${busy} sessions working` : `${name}${round}, working`;
-  }
-  const several = (step?.copies.length ?? 0) > 1;
-  switch (run.why) {
+/** Why one step waits, in a line. */
+export function stepLine(run: Run, at: number): string {
+  const step = run.steps[at];
+  const name = stageOf(run, at).name;
+  const several = step.copies.length > 1;
+  switch (step.why) {
     case "gate":
       return several ? `${name}: pick the one to go on with` : `${name} is ready for you`;
     case "needs":
@@ -51,9 +66,13 @@ export function runLine(run: Run): string {
     case "failed":
       return `${name} didn't finish`;
     case "rounds":
-      return `${name} still isn't happy after ${step?.round ?? 0} rounds`;
+      return `${name} still isn't happy after ${step.round} rounds`;
     case "unclear":
       return `${name} gave no clear yes or no`;
+    case "path":
+      return `${name}: pick which path to take`;
+    case "cost":
+      return `${name} stopped at the cost limit`;
     case "closed":
       return `agent-rs was closed during ${name}`;
     default:
@@ -61,7 +80,25 @@ export function runLine(run: Run): string {
   }
 }
 
-/** What you can do about a run that waits. */
+/** One line on where a run stands. */
+export function runLine(run: Run): string {
+  if (run.state === "done") return "Finished";
+  if (run.state === "stopped") return `Stopped at ${stageNow(run).name}`;
+  const waiting = waitingSteps(run);
+  if (run.state === "waiting") {
+    if (!waiting.length) return run.why === "cost" ? "It reached the cost limit" : run.why === "closed" ? "agent-rs was closed between two stages" : `${stageNow(run).name} waits for you`;
+    return waiting.length > 1 ? `${waiting.length} stages wait for you: ${waiting.map((i) => stageOf(run, i).name).join(", ")}` : stepLine(run, waiting[0]);
+  }
+  const work = workingSteps(run);
+  const names = work.map((i) => stageOf(run, i).name);
+  if (work.length > 1) return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}, working`;
+  const step = run.steps[stepNow(run)];
+  const busy = step?.copies.filter((c) => c.state === "running").length ?? 0;
+  const round = step && step.round > 1 ? `, round ${step.round}` : "";
+  return busy > 1 ? `${stageNow(run).name}${round}, ${busy} sessions working` : `${stageNow(run).name}${round}, working`;
+}
+
+/** What you can do about a step that waits. */
 export interface Choices {
   /** The label of the button that goes on, or null when it can't. */
   go: string | null;
@@ -72,27 +109,43 @@ export interface Choices {
   retry: boolean;
   /** Which copies you can pick from; empty when there's nothing to pick. */
   picks: number[];
+  /** The ways on you can choose between; empty when there's one. */
+  paths: Way[];
+  /** The path the work itself asks for. */
+  path: string | null;
+  because: string | null;
+  /** Whether the rest of the run can go on without it. */
+  skip: boolean;
+  /** Whether it needs a higher cost limit first. */
+  limit: boolean;
   /** The session with a question, to answer in. */
   answer: string | null;
 }
 
-export function choices(run: Run): Choices {
-  const none: Choices = { go: null, change: null, changeNeedsNote: true, retry: false, picks: [], answer: null };
-  const step = lastStep(run);
-  if (run.state !== "waiting" || !step) return none;
-  const stage = run.method.stages[step.stage];
-  const last = step.stage === run.method.stages.length - 1;
+export function choices(run: Run, at: number = stepNow(run)): Choices {
+  const none: Choices = { go: null, change: null, changeNeedsNote: true, retry: false, picks: [], paths: [], path: null, because: null, skip: false, limit: false, answer: null };
+  const step = run.steps[at];
+  if (run.state !== "waiting") return none;
+  if (!step || !waitingSteps(run).includes(at)) return { ...none, limit: run.why === "cost", retry: run.why === "closed" };
+  const stage = stageOf(run, at);
   const check = stage.gate === "check";
   const picks = stage.gate === "you" && step.copies.length > 1 ? step.copies.map((_, i) => i).filter((i) => step.copies[i].state === "done") : [];
-  const asking = step.copies.find((c) => c.state === "needs");
-  const broken = run.why === "failed" || run.why === "closed";
+  const broken = step.why === "failed" || step.why === "closed" || step.why === "cost";
+  const stuck = broken || step.why === "needs";
+  const paths = !stuck && chooses(stage) ? stage.next! : [];
+  const ends = !paths.length && !after(run.method.stages, step.stage).length && !run.steps.some((s, i) => i !== at && s.open) && !due(run).length;
   return {
-    go: broken ? null : run.why === "needs" ? null : check ? "Accept it anyway" : last ? "Approve and finish" : picks.length ? "Go on with this one" : "Approve",
-    change: broken || run.why === "needs" ? null : check ? "Send it back once more" : "Ask for changes",
+    go: stuck ? null : check ? "Accept it anyway" : step.why === "path" ? "Take this path" : ends ? "Approve and finish" : picks.length ? "Go on with this one" : "Approve",
+    change: stuck || step.why === "path" ? null : check ? "Send it back once more" : "Ask for changes",
     changeNeedsNote: !check,
-    retry: broken || run.why === "unclear",
+    retry: (broken && step.why !== "cost") || step.why === "unclear",
     picks,
-    answer: asking?.task ?? null,
+    paths,
+    path: (paths.length && step.way) || null,
+    because: (paths.length && step.because) || null,
+    skip: run.steps.some((s, i) => s.open && i !== at) || due(run).length > 0,
+    limit: step.why === "cost",
+    answer: step.copies.find((c) => c.state === "needs")?.task ?? null,
   };
 }
 
@@ -106,7 +159,7 @@ export const waitingRuns = (runs: Record<string, Run>): Run[] =>
 export function saidBy(c: RunCopy): string {
   return c.output
     .split("\n")
-    .filter((l) => !/^\W*(VERDICT|NEEDS)\W*:/i.test(l))
+    .filter((l) => !/^\W*(VERDICT|NEEDS|PATH)\W*:/i.test(l))
     .join("\n")
     .trim();
 }
@@ -130,6 +183,13 @@ export const emptyStage = (n: number): Stage => ({
   newEachRound: false,
   model: null,
 });
+
+/** A new stage with an id no other stage has. */
+export const newStage = (stages: Stage[]): Stage => {
+  let n = stages.length + 1;
+  while (stages.some((s) => s.name === `Stage ${n}`)) n++;
+  return { ...emptyStage(n), id: stageId(`stage ${n}`, stages.map((s) => s.id)) };
+};
 
 export const emptyMethod = (): Method => ({
   id: "",
@@ -156,13 +216,14 @@ export function moveStage(stages: Stage[], from: number, by: -1 | 1): Stage[] {
   return tidyChecks(out);
 }
 
-/** A check can only send work back to an earlier stage; the first stage can't check anything. */
+/** A check can only send work back to a stage that leads to it; one that nothing leads to can't check anything. */
 export function tidyChecks(stages: Stage[]): Stage[] {
   return stages.map((s, i) => {
     if (s.gate !== "check") return s;
-    const before = stages.slice(0, i).map((x) => x.id);
-    if (!before.length) return { ...s, gate: "none", backTo: null };
-    return s.backTo && before.includes(s.backTo) ? s : { ...s, backTo: before[before.length - 1] };
+    const can = backs(stages, i);
+    const usual = usualBack(stages, i);
+    if (usual == null) return { ...s, gate: "none", backTo: null };
+    return can.some((b) => stages[b].id === s.backTo) ? s : { ...s, backTo: stages[usual].id };
   });
 }
 
@@ -182,21 +243,26 @@ export function shortIdea(idea: string, max = 60): string {
   return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), max / 2))}…`;
 }
 
-/** Which waiting run a spoken "approve the stage" or "pick B" means, or what
- *  to say when it can't tell. The session in view decides between several. */
-export function spokenApproval(runs: Run[], pick: number | null, runInView: string | null): { run: Run; pick: number | null } | { say: string } {
-  const ready = runs.filter((r) => choices(r).go);
+/** What a spoken "approve the stage" or "pick B" means, or what to say when it
+ *  can't tell. The session in view decides between several runs. */
+export function spokenApproval(runs: Run[], pick: number | null, runInView: string | null): { run: Run; step: number; pick: number | null } | { say: string } {
+  const ready = runs.map((run) => ({ run, steps: waitingSteps(run).filter((i) => choices(run, i).go) })).filter((r) => r.steps.length);
   if (!ready.length) return { say: pick === null ? "No method is waiting for your yes." : "No method is waiting for you to pick." };
-  const run = ready.length === 1 ? ready[0] : ready.find((r) => r.id === runInView);
-  if (!run) return { say: `${ready.length} methods wait for you. Open the one you mean first.` };
-  const { picks } = choices(run);
+  const one = ready.length === 1 ? ready[0] : ready.find((r) => r.run.id === runInView);
+  if (!one) return { say: `${ready.length} methods wait for you. Open the one you mean first.` };
+  const { run } = one;
+  // A letter can only mean a stage that has versions to pick from.
+  const steps = pick === null ? one.steps : one.steps.filter((i) => choices(run, i).picks.length);
+  if (steps.length > 1) return { say: `${steps.length} stages of that run wait for you: ${steps.map((i) => stageOf(run, i).name).join(" and ")}. Open it and answer each.` };
+  if (!steps.length) return { say: "There's only one version here. Say approve the stage to go on." };
+  const step = steps[0];
+  const { picks, paths, path } = choices(run, step);
+  // Overruling a check takes a look at what it found.
+  if (stageOf(run, step).gate === "check" && run.steps[step].why !== "path") return { say: "The check didn't pass. Read what it found first." };
+  if (paths.length && !path) return { say: `Pick a path in the run: ${paths.map((w) => w.name).join(", ")}.` };
   if (picks.length) {
     if (pick === null) return { say: `Say which one to go on with: ${picks.map(letter).join(", ")}.` };
     if (!picks.includes(pick)) return { say: `There's no ${letter(pick)} to pick. There's ${picks.map(letter).join(", ")}.` };
-    return { run, pick };
   }
-  if (pick !== null) return { say: "There's only one version here. Say approve the stage to go on." };
-  // Overruling a check takes a look at what it found.
-  if (stageNow(run).gate === "check") return { say: "The check didn't pass. Read what it found first." };
-  return { run, pick: null };
+  return { run, step, pick };
 }
