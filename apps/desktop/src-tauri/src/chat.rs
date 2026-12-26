@@ -330,6 +330,9 @@ async fn pump(
                 );
                 crate::mcp::report_to_main(&app, &core, &task_id, &r);
                 crate::methods::finished(&app, &core, &task_id, &r, spent);
+                if !r.is_error {
+                    crate::habits::finished(&app, &core, &task_id);
+                }
                 // A finished turn is easy to miss from another window.
                 if let Some(w) = app.get_webview_window("main") {
                     if !w.is_focused().unwrap_or(true) {

@@ -257,8 +257,12 @@ export interface Settings {
   pushback: boolean;
   studioAuto: boolean;
   studioSkills: boolean;
+  /** Point out loops, work that could be a skill and better tools. */
+  notices: boolean;
   /** Where ComfyUI answers, on this computer. */
   comfyUrl: string;
+  /** The folder ComfyUI is in. Empty: only talk to it. */
+  comfyFolder: string;
   learned: Learned[];
   voice: VoiceSettings;
   images: ImageSettings;
@@ -430,8 +434,34 @@ export interface KeptDesign {
   colors: string[];
 }
 
+/** Something you keep asking for, that could be a skill. */
+export interface Habit {
+  id: string;
+  /** The session it was noticed in. */
+  task: string;
+  at: number;
+  days: number;
+  /** Newest first. */
+  asks: { task: string; session: string; at: number; text: string }[];
+}
+
+export interface Skill {
+  /** Its folder, and what you type after the slash. */
+  name: string;
+  /** When Claude should use it. */
+  about: string;
+  body: string;
+  /** Made in this app, so it can be changed and removed here. */
+  ours: boolean;
+  /** From a method, which is where it's changed. */
+  method: boolean;
+  /** Written by the main session and not saved yet. */
+  draft: boolean;
+  path: string;
+}
+
 /** The app's own pages that a spoken command can open. */
-export type AppPage = "methods" | "runs" | "learn" | "studio" | "creations" | "changes" | "site" | "design";
+export type AppPage = "methods" | "skills" | "runs" | "learn" | "studio" | "creations" | "changes" | "site" | "design";
 
 export type Intent =
   | { kind: "stopVoice" }
@@ -593,6 +623,8 @@ export interface ComfyInfo {
   url: string;
   error: string | null;
   version: string;
+  /** As it says it itself: "2.7.1+cu118". */
+  pytorch: string;
   gpu: string;
   /** Bytes on the graphics card, and how many are free. */
   memory: number;
@@ -600,7 +632,20 @@ export interface ComfyInfo {
   /** Held by other programs, not by ComfyUI. */
   memoryOthers: number;
   recipes: { id: string; name: string; what: string; ready: boolean; need: ModelNeed[]; update: boolean }[];
+  /** From its own folders while it's off, when Settings says where it is. */
   models: Record<string, string[]>;
+  home: ComfyHome | null;
+}
+/** The ComfyUI folder from Settings. */
+export interface ComfyHome {
+  folder: string;
+  problem: string | null;
+  /** The same folder, on a drive that has another letter now. */
+  moved: string | null;
+  canStart: boolean;
+  /** Started from here: still going, or gone again. */
+  started: boolean;
+  ended: boolean;
 }
 export interface FlowField {
   name: string;
@@ -651,6 +696,23 @@ export interface FlowRun {
   node: string | null;
   made: { path: string; name: string }[];
   started: number;
+  /** When it got the graphics card and when it let go, 0 while it hasn't. */
+  began: number;
+  ended: number;
+}
+/** What a model file is for, read from the file itself. */
+export interface FileLook {
+  family: string | null;
+  /** Why it can't be used, for a damaged or half downloaded one. */
+  broken: string | null;
+}
+/** Whether a workflow's model and LoRAs belong together. */
+export interface Fit {
+  model: string | null;
+  models: Record<string, FileLook>;
+  loras: Record<string, FileLook>;
+  problems: string[];
+  doubts: string[];
 }
 export interface Changed {
   path: string;
@@ -804,6 +866,16 @@ export const api = {
   methodDelete: (id: string, source: MethodSource, folder?: string | null) => invoke<void>("method_delete", { id, source, folder: folder || null }),
   /** Writes it as a Claude skill and returns where. */
   methodExport: (method: Method, folder?: string | null) => invoke<string>("method_export", { method, folder: folder || null }),
+  habitNow: () => invoke<Habit | null>("habit_now"),
+  /** Answered either way: it isn't brought up again. */
+  habitSettle: (id: string) => invoke<void>("habit_settle", { id }),
+  habitsForget: () => invoke<void>("habits_forget"),
+  /** The ones waiting for your look first. */
+  skillsList: () => invoke<Skill[]>("skills_list"),
+  /** `was` is the name it had: a draft's, or the skill's before a rename. */
+  skillSave: (skill: Skill, was?: string | null) => invoke<Skill>("skill_save", { skill, was: was ?? null }),
+  /** Says where a removed skill is kept. */
+  skillRemove: (name: string, draft: boolean) => invoke<string>("skill_remove", { name, draft }),
   runsList: () => invoke<Run[]>("runs_list"),
   runStart: (method: Method, idea: string, folder: string, name?: string) => invoke<Run>("run_start", { method, idea, folder, name: name || null }),
   /** `step` is the place in the run's steps of the one that waits. */
@@ -838,17 +910,25 @@ export const api = {
   comfyStatus: () => invoke<ComfyInfo>("comfy_status"),
   /** What a workflow takes, and what's missing before it can run. */
   comfyLook: (taskId: string | null, path: string, text: string) => invoke<FlowLook>("comfy_look", { taskId, path, text }),
+  /** Null while Settings doesn't say where ComfyUI is. */
+  comfyFit: (text: string) => invoke<Fit | null>("comfy_fit", { text }),
   comfyRun: (taskId: string | null, path: string, text: string) => invoke<FlowRun>("comfy_run", { taskId, path, text }),
   comfyStop: (id: string) => invoke<void>("comfy_stop", { id }),
   comfyRuns: (taskId: string | null, path: string) => invoke<FlowRun[]>("comfy_runs", { taskId, path }),
   /** The workflow with a LoRA more, or without the one at this node. */
   comfyLora: (text: string, to: { add?: string; remove?: string }) => invoke<string>("comfy_lora", { text, add: to.add ?? null, remove: to.remove ?? null }),
   /** A new workflow in the session's folder. Gives its path. */
-  comfyNew: (taskId: string, recipe: string, picture?: string) => invoke<string>("comfy_new", { taskId, recipe, picture: picture ?? null }),
+  comfyNew: (taskId: string, recipe: string, w: { picture?: string; pasted?: { mediaType: string; data: string }; words?: string } = {}) =>
+    invoke<string>("comfy_new", { taskId, recipe, picture: w.picture ?? null, pasted: w.pasted ?? null, words: w.words ?? null }),
   /** Copies a file beside the workflow. Gives its name there. */
   comfyBring: (taskId: string | null, path: string, from: string) => invoke<string>("comfy_bring", { taskId, path, from }),
   /** ComfyUI's own page, or a page a model comes from. */
   comfyOpen: (url?: string) => invoke<void>("comfy_open", { url: url ?? null }),
+  comfyStart: () => invoke<void>("comfy_start"),
+  /** Only the one started from here. */
+  comfyQuit: () => invoke<void>("comfy_quit"),
+  /** Where a model file of this kind goes, shown in Explorer with `open`. */
+  comfyFolder: (kind: string, open: boolean) => invoke<string>("comfy_folder", { kind, open }),
   collections: () => invoke<Collection[]>("collections"),
   collectionPut: (taskId: string, path: string, name: string) => invoke<string>("collection_put", { taskId, path, name }),
   collectionTake: (name: string, taskId: string | null, path: string) => invoke<void>("collection_take", { name, taskId, path }),

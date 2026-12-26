@@ -1,8 +1,8 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { open as pickPath } from "@tauri-apps/plugin-dialog";
-import { ArrowLeft, Coins, Copy, FileDown, FolderOpen, GraduationCap, Library, MessageSquareText, Pencil, Play, Plus, RotateCcw, Route, Trash2 } from "lucide-react";
-import { api, type Method, type Run } from "../api";
-import { addToBox } from "../box";
+import { ArrowLeft, Coins, Copy, FileDown, FolderOpen, GraduationCap, Library, MessageSquareText, Pencil, Play, Plus, RotateCcw, Route, Sparkles, Trash2 } from "lucide-react";
+import { api, on, type Method, type Run } from "../api";
+import { addToBox, clearBox } from "../box";
 import { folderName, shortPath } from "../format";
 import { cents, choices, costLine, GOOD_FOR, goodForLabel, runLine, shortIdea, stageOf, stepLine, stepNow, waitingRuns, waitingSteps, workingSteps, emptyMethod } from "../methods";
 import { PRACTICES } from "../practices";
@@ -21,6 +21,8 @@ import { APP } from "../name";
 
 // Only loaded when something is being written.
 const MethodEditor = lazy(() => import("./MethodEditor").then((m) => ({ default: m.MethodEditor })));
+
+const SkillsPage = lazy(() => import("./SkillsPage").then((m) => ({ default: m.SkillsPage })));
 
 const SOURCE = { builtin: `Comes with ${APP}`, mine: "Yours", project: "From this project" } as const;
 
@@ -57,12 +59,21 @@ export function MethodsDialog({ at }: { at: MethodsAt }) {
     return () => window.removeEventListener("focus", f);
   }, [folder]);
 
+  // Skills written for you that you haven't looked at.
+  const [drafts, setDrafts] = useState(0);
+  useEffect(() => {
+    const read = () => void api.skillsList().then((l) => setDrafts(l.filter((s) => s.draft).length), () => {});
+    read();
+    const off = on("skills", read);
+    return () => void off.then((f) => f());
+  }, []);
+
   const go = (to: MethodsAt) => {
     setEditing(null);
     openMethods(to);
   };
 
-  const tab = (page: MethodsAt["page"], icon: ReactNode, label: string, badge?: ReactNode) => (
+  const tab = (page: Exclude<MethodsAt["page"], "try">, icon: ReactNode, label: string, badge?: ReactNode) => (
     <button
       type="button"
       aria-current={at.page === page && !editing ? "page" : undefined}
@@ -90,6 +101,16 @@ export function MethodsDialog({ at }: { at: MethodsAt }) {
             waiting > 0 && (
               <span className="rounded-full bg-wait px-1.5 text-[11px] font-semibold text-[#1a1f2b]" title={`${waiting} waiting for you`}>
                 {waiting}
+              </span>
+            ),
+          )}
+          {tab(
+            "skills",
+            <Sparkles />,
+            "Skills",
+            drafts > 0 && (
+              <span className="rounded-full bg-wait px-1.5 text-[11px] font-semibold text-[#1a1f2b]" title={`${drafts} waiting for your look`}>
+                {drafts}
               </span>
             ),
           )}
@@ -121,10 +142,30 @@ export function MethodsDialog({ at }: { at: MethodsAt }) {
                 onSaved={(m) => {
                   setEditing(null);
                   void load();
-                  openMethods({ page: "library", id: m.id });
+                  // Changed on the way to starting it: still on that way.
+                  openMethods(at.page === "try" ? { ...at, method: m } : { page: "library", id: m.id });
                 }}
               />
             </Suspense>
+          ) : at.page === "skills" ? (
+            <Suspense fallback={null}>
+              <SkillsPage at={at.id} />
+            </Suspense>
+          ) : at.page === "try" ? (
+            <MethodPage
+              key={`try-${at.method.id}`}
+              method={at.method}
+              idea={at.idea}
+              from={at.from}
+              folder={at.folder}
+              onFolder={(folder) => openMethods({ ...at, folder })}
+              onEdit={(m, was) => setEditing({ method: m, was, graph: true })}
+              onKept={(m) => {
+                void load();
+                openMethods({ ...at, method: m });
+              }}
+              onDeleted={() => openMethods({ page: "library" })}
+            />
           ) : at.page === "learn" ? (
             <Learn methods={methods ?? []} at={at.id} onMake={() => setEditing({ method: emptyMethod(), was: null, graph: true })} />
           ) : at.page === "runs" ? (
@@ -273,23 +314,33 @@ const Back = ({ to, label }: { to: MethodsAt; label: string }) => (
 
 function MethodPage({
   method,
+  idea: first = "",
+  from,
   folder,
   onFolder,
   onEdit,
+  onKept,
   onDeleted,
 }: {
   method: Method;
+  /** What it was made for, already typed. */
+  idea?: string;
+  /** The session whose message box that came from. */
+  from?: string;
   folder: string;
   onFolder: (f: string) => void;
   onEdit: (m: Method, was: string | null) => void;
+  onKept?: (m: Method) => void;
   onDeleted: () => void;
 }) {
-  const [idea, setIdea] = useState("");
+  const [idea, setIdea] = useState(first);
   const [open, setOpen] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   const own = method.source !== "builtin";
+  /** Made for this one time. */
+  const fresh = !method.id;
 
   const start = async () => {
     if (!idea.trim() || !folder.trim() || busy) return;
@@ -297,6 +348,7 @@ function MethodPage({
     setError(null);
     try {
       const run = await api.runStart(method, idea.trim(), folder.trim());
+      if (from) clearBox(from, first);
       openMethods({ page: "runs", id: run.id });
     } catch (e) {
       setError(String(e));
@@ -320,40 +372,59 @@ function MethodPage({
   return (
     <div className="h-full flex flex-col">
       <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
-        <Back to={{ page: "library" }} label="All methods" />
+        {fresh ? (
+          <p className="text-[12.5px] text-muted mb-2">Built from your message. It isn't in your library unless you keep it.</p>
+        ) : (
+          <Back to={{ page: "library" }} label="All methods" />
+        )}
         <div className="flex items-start gap-3">
           <div className="flex-1 min-w-0">
             <h3 className="text-[19px] font-semibold leading-tight">{method.name}</h3>
             <p className="text-[14px] mt-1">{method.line}</p>
           </div>
           <div className="flex gap-0.5 shrink-0">
-            {own && (
-              <IconButton label="Change it" onClick={() => onEdit(method, method.id)}>
-                <Pencil />
-              </IconButton>
-            )}
-            <IconButton
-              label={own ? "Make a copy to change" : "Make your own version of it"}
-              onClick={() => onEdit({ ...method, id: "", name: `My ${method.name.charAt(0).toLowerCase()}${method.name.slice(1)}`, source: "mine" }, null)}
-            >
-              <Copy />
-            </IconButton>
-            <IconButton label="Save it as a Claude skill, to use in any Claude Code session" onClick={() => void act(async () => `Saved as a skill: ${await api.methodExport(method)}. In a terminal, type /${method.id} and your idea.`)}>
-              <FileDown />
-            </IconButton>
-            {own && (
+            {fresh ? (
+              <>
+                <Button small tone="quiet" onClick={() => onEdit(method, null)}>
+                  <Pencil />
+                  Change it
+                </Button>
+                <Button small tone="quiet" onClick={() => void act(async () => onKept?.(await api.methodSave(method)))}>
+                  <Library />
+                  Keep it
+                </Button>
+              </>
+            ) : (
+              <>
+                {own && (
+                <IconButton label="Change it" onClick={() => onEdit(method, method.id)}>
+                  <Pencil />
+                </IconButton>
+              )}
               <IconButton
-                label="Delete it"
-                onClick={() => {
-                  if (window.confirm(`Delete the method "${method.name}"? Runs that already use it keep their copy.`))
-                    void act(async () => {
-                      await api.methodDelete(method.id, method.source, folder);
-                      onDeleted();
-                    });
-                }}
+                label={own ? "Make a copy to change" : "Make your own version of it"}
+                onClick={() => onEdit({ ...method, id: "", name: `My ${method.name.charAt(0).toLowerCase()}${method.name.slice(1)}`, source: "mine" }, null)}
               >
-                <Trash2 />
+                <Copy />
               </IconButton>
+              <IconButton label="Save it as a Claude skill, to use in any Claude Code session" onClick={() => void act(async () => `Saved as a skill: ${await api.methodExport(method)}. In a terminal, type /${method.id} and your idea.`)}>
+                <FileDown />
+              </IconButton>
+                {own && (
+                <IconButton
+                  label="Delete it"
+                  onClick={() => {
+                    if (window.confirm(`Delete the method "${method.name}"? Runs that already use it keep their copy.`))
+                      void act(async () => {
+                        await api.methodDelete(method.id, method.source, folder);
+                        onDeleted();
+                      });
+                  }}
+                >
+                  <Trash2 />
+                </IconButton>
+              )}
+              </>
             )}
           </div>
         </div>

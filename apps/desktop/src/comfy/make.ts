@@ -5,8 +5,8 @@ import { nameOf } from "../studio.ts";
 import { RECIPES } from "./recipes.ts";
 
 /** Puts a new workflow in the session's folder and opens it. */
-export async function newFlow(taskId: string, recipe: string, picture?: string) {
-  const path = await api.comfyNew(taskId, recipe, picture);
+export async function newFlow(taskId: string, recipe: string, start?: Parameters<typeof api.comfyNew>[2]) {
+  const path = await api.comfyNew(taskId, recipe, start);
   openFile({ taskId, path, name: nameOf(path) }, { taskId });
 }
 
@@ -21,5 +21,12 @@ export async function pickPicture(): Promise<string | null> {
 export async function startRecipe(taskId: string, id: string) {
   if (!RECIPES.find((r) => r.id === id)?.picture) return newFlow(taskId, id);
   const p = await pickPicture();
-  if (p) await newFlow(taskId, id, p);
+  if (p) await newFlow(taskId, id, { picture: p });
+}
+
+/** Where ComfyUI is, or nothing when you closed the window. */
+export async function pickComfy(): Promise<string | null> {
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const dir = await open({ directory: true, multiple: false, title: "Choose your ComfyUI folder" });
+  return typeof dir === "string" ? dir : null;
 }

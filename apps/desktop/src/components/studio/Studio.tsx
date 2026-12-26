@@ -34,7 +34,7 @@ function FileView({ file }: { file: StudioFile }) {
   const { opened, version, error, gone, reload } = useFile(file);
   const kind = opened?.kind ?? kindOf(file.path);
   const outside = (folder: boolean) => void api.studioOutside(file.taskId, file.path, folder).catch(fail);
-  const into = (recipe: string) => void import("../../comfy/make").then((m) => m.newFlow(task.id, recipe, opened!.full)).catch(fail);
+  const into = (recipe: string) => void import("../../comfy/make").then((m) => m.newFlow(task.id, recipe, { picture: opened!.full })).catch(fail);
   const folder = opened && file.taskId ? folderOf(opened.path) : opened ? folderOf(opened.full) : "";
   return (
     <>

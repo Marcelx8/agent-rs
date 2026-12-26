@@ -38,6 +38,8 @@ export const SETTINGS: { section: SectionId; label: string; words?: string }[] =
   { section: "replies", label: "Push back on ideas that look like mistakes", words: "pushback disagree challenge" },
   { section: "replies", label: "Open new work beside the chat", words: "studio preview auto show files 3d video sound page" },
   { section: "replies", label: "Teach Claude the Studio's beats and 3D", words: "skills plugin music scene model format" },
+  { section: "replies", label: "Point out loops, skills and better tools", words: "notice nudge suggestion hint repeat habit tip" },
+  { section: "replies", label: "Forget what it noticed", words: "habits privacy clear history requests skills" },
   { section: "replies", label: "Preferences it keeps", words: "learned memory remember rules keep" },
 
   { section: "sessions", label: "Agent for new sessions", words: "claude codex chatgpt gemini default" },
@@ -46,6 +48,7 @@ export const SETTINGS: { section: SectionId; label: string; words?: string }[] =
   { section: "sessions", label: "Agents and sign-in", words: "login account model install path" },
 
   { section: "local", label: "ComfyUI address", words: "url port pictures images songs 3d lora workflow" },
+  { section: "local", label: "ComfyUI folder", words: "path drive portable start models checkpoints loras where" },
   { section: "local", label: "llama-server address", words: "url port llama.cpp gguf" },
   { section: "local", label: "Run everything locally", words: "offline claude off local only" },
 

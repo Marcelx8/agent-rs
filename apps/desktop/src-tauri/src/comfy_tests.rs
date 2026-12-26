@@ -89,6 +89,8 @@ fn a_run() -> Run {
         node: None,
         made: Vec::new(),
         started: 0,
+        began: 0,
+        ended: 0,
     }
 }
 
@@ -286,4 +288,19 @@ fn only_other_programs_count_as_others() {
     let card = json!({"vram_total": 16 * gb, "vram_free": 4 * gb, "torch_vram_total": 9 * gb, "torch_vram_free": 2 * gb});
     assert_eq!(others(&card), 5 * gb);
     assert_eq!(others(&json!({"vram_total": 16 * gb, "vram_free": gb})), 0);
+}
+
+#[test]
+fn a_run_says_how_long_it_had_the_card() {
+    let mut r = a_run();
+    assert_eq!(r.took(), None);
+    (r.began, r.ended) = (10_000, 0);
+    assert_eq!(r.took(), None);
+    r.ended = 51_200;
+    assert_eq!(r.took().unwrap(), "42 seconds");
+    r.ended = 10_000 + 83_000;
+    assert_eq!(r.took().unwrap(), "1:23 minutes");
+    let f = fake(vec![state("2", 1.0, 2.0, "running")], json!({ "status": {}, "outputs": {} }));
+    let (_, shown) = go(&f, false);
+    assert!(shown.last().unwrap().began > 0);
 }

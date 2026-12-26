@@ -16,3 +16,10 @@ export function addToBox(taskId: string, text: string, images: Attachment[] = []
   if (images.length) setImages(taskId, [...getImages(taskId), ...images]);
   showing.forEach((f) => f(taskId));
 }
+
+/** Its words went somewhere else. Left alone when you typed on meanwhile. */
+export function clearBox(taskId: string, text: string) {
+  if (getDraft(taskId).trim() !== text.trim()) return;
+  setDraft(taskId, "");
+  showing.forEach((f) => f(taskId));
+}

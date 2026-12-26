@@ -5,6 +5,7 @@ import { getState, openMethods, openStudio } from "./state";
 
 export const PAGE_NAMES: Record<AppPage, string> = {
   methods: "Methods",
+  skills: "your skills",
   runs: "your method runs",
   learn: "Learn",
   studio: "the Studio",
@@ -29,6 +30,6 @@ export function openPage(page: AppPage): boolean {
     if (!getState().selected) return false;
     studio();
   } else if (page === "methods") openMethods();
-  else openMethods({ page: page as "runs" | "learn" });
+  else openMethods({ page: page as "runs" | "learn" | "skills" });
   return true;
 }

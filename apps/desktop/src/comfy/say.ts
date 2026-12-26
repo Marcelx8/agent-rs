@@ -3,9 +3,9 @@
 import { numberIn, plain } from "../controls.ts";
 import { knob, setKnob, shapeAt, SHAPES, valueOf, type Flow, type Knob } from "./flow.ts";
 
-export const SAYS = ["run it", "another one", "stop", "set the prompt to a fox in the snow", "add soft fog to the prompt", "make it wider", "make it square", "30 steps", "show the nodes", "undo", "undo everything", "open ComfyUI"];
+export const SAYS = ["run it", "another one", "stop", "set the prompt to a fox in the snow", "add soft fog to the prompt", "make it wider", "make it square", "30 steps", "show the nodes", "undo", "undo everything", "start ComfyUI", "open ComfyUI"];
 
-export type Heard = { flow: Flow; said: string } | { act: "run" | "another" | "stop" | "undo" | "redo" | "restore" | "nodes" | "simple" | "comfy"; said: string };
+export type Heard = { flow: Flow; said: string } | { act: "run" | "another" | "stop" | "undo" | "redo" | "restore" | "nodes" | "simple" | "comfy" | "begin"; said: string };
 
 export function hearFlow(f: Flow, knobs: Knob[], text: string): Heard | null {
   const has = (name: string) => !!knob(knobs, name);
@@ -29,6 +29,7 @@ export function hearFlow(f: Flow, knobs: Knob[], text: string): Heard | null {
   if (/^(run|start|go|make|generate|render|create)( (it|this|that|the (workflow|picture|song|model)))?$/.test(t)) return { act: "run", said: "Running it" };
   if (/^(show|open|go to)( me)?( the)? (nodes|graph|node view)$/.test(t)) return { act: "nodes", said: "The nodes" };
   if (/^((show|open|go to)( me)?( the)? (simple (view|page)|form|simple)|hide the (nodes|graph))$/.test(t)) return { act: "simple", said: "The simple page" };
+  if (/^(start|launch|turn on|switch on) comfy ?(ui|you i)?$/.test(t)) return { act: "begin", said: "Starting ComfyUI" };
   if (/^open comfy ?(ui|you i)?( page)?$/.test(t)) return { act: "comfy", said: "Opening ComfyUI" };
 
   if (has("width") && has("height")) {

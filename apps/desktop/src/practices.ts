@@ -68,7 +68,7 @@ export const PRACTICES: Practice[] = [
     name: "Loop, with a limit",
     line: "Do, check, fix, again. And know when to stop.",
     body: "Big lists of small work suit a loop: take the next few items, do them, tick them off, check, repeat. Keep the list in a file, so a new session can pick it up where the last one stopped.\n\nAlways set a limit. If three rounds didn't fix it, a fourth rarely does. The goal is unclear or the approach is wrong, and that needs you.",
-    here: "Each check has a number of rounds. When they run out it asks you instead of going on. The work can start each round with a new session. In the editor, **Loop until it's right** adds a check that sends work back, and a run shows how often it went round.",
+    here: "Each check has a number of rounds. When they run out it asks you instead of going on. The work can start each round with a new session. In the editor, **Loop until it's right** adds a check that sends work back, and a run shows how often it went round. Write \"keep going until\" in a message, and a line above it offers to build the loop for you.",
     methods: ["until-done", "critics"],
     draws: true,
   },
@@ -110,7 +110,7 @@ export const PRACTICES: Practice[] = [
     name: "Write down what works",
     line: "When you've explained something twice, make it a file.",
     body: "Facts about a project go in its CLAUDE.md: how to run it, what never to touch. A way of doing one job goes in a skill. A way of working through several sessions, with stops and checks, is a method.\n\nKeep each one short, and delete what no longer changes anything.",
-    here: "Copy any method and change it, or tell the main session how you work and it writes one for you. Save it with a project to share it, or export it as a Claude skill.",
+    here: "Copy any method and change it, or tell the main session how you work and it writes one for you. Save it with a project to share it, or export it as a Claude skill. When you keep asking for the same work, a line above the message box offers to make it a skill, and the Skills page is where you change or remove them.",
     methods: [],
   },
 ];

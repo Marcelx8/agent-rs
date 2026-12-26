@@ -98,6 +98,8 @@ test("runs, and leaves the rest to the session", () => {
   assert.equal(say("run it").act, "run");
   assert.equal(say("another one please").act, "another");
   assert.equal(say("cancel it").act, "stop");
+  assert.equal(say("start ComfyUI").act, "begin");
+  assert.equal(say("open ComfyUI").act, "comfy");
   for (const s of ["make it more dreamy", "run the tests", "make me a sandwich", "what does this do"]) assert.equal(say(s), null, s);
 });
 

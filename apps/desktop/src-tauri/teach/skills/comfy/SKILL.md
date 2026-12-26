@@ -16,7 +16,7 @@ Read the file, change the values that were asked for and leave the rest: ids, li
 - **Prompt:** the node whose `_meta.knobs` names `prompt`. Write it in full: subject, setting, light, lens or painting style.
 - **Keep the picture, change one thing:** keep `seed` and change only the words.
 - **Size:** SDXL wants about a million pixels, in steps of 64: 1024x1024, 1152x896, 1344x768, or turned.
-- **LoRA:** a `LoraLoader` node between the checkpoint and everything that used its outputs 0 (model) and 1 (clip). Output 2 (vae) stays on the checkpoint.
+- **LoRA:** it only works on the kind of model it was made for: an SDXL LoRA does nothing useful on FLUX, and the other way round. Go by the file's name or ask. A `LoraLoader` node between the checkpoint and everything that used its outputs 0 (model) and 1 (clip). Output 2 (vae) stays on the checkpoint.
 
 ```json
 "20": {
@@ -39,6 +39,12 @@ Read the file, change the values that were asked for and leave the rest: ids, li
   "9": { "class_type": "SaveImage", "inputs": { "images": ["8", 0], "filename_prefix": "starleap/picture" }, "_meta": { "title": "Save" } }
 }
 ```
+
+## FLUX (flux1-dev)
+
+It follows long, plain sentences: say what is where, the light and the camera, as you'd tell a person. Comma lists of tags and quality words ("masterpiece, 8k") make it worse. There is no negative prompt, so say what should be there instead of what shouldn't.
+
+The user starts one from the Studio's New menu ("Picture with FLUX"). In that file: `cfg` stays 1, sampler `euler`, scheduler `simple`, 20 to 28 steps. How closely it follows the words is `guidance` on the `FluxGuidance` node: 3.5, lower (2 to 2.5) for a photo that looks less polished. Never turn `cfg` up instead: it doubles the time and burns the colors.
 
 For anything else (a photo to 3D, a song, changing a picture) don't write the nodes from memory: they change between versions. Tell the user to start it from the Studio's New menu, or ask the main session, then change that file.
 

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowUp, Camera, Code2, Hand, ImagePlus } from "lucide-react";
 import { api, type LiveState, type SlashCommand } from "../api";
 import { AGENT_INFO } from "../agents";
@@ -31,6 +31,9 @@ import { CapturePicker, CropDialog, PictureChip } from "./Pictures";
 import { onAttachWindow } from "../commands";
 import { onBox } from "../box";
 import { APP } from "../name";
+
+// Asked for once the window stands: a hint can wait.
+const Nudge = lazy(() => import("./Nudge").then((m) => ({ default: m.Nudge })));
 
 /** Commands agent-rs handles itself; Claude's own versions only work in its terminal screen. */
 const LOCAL: (SlashCommand & { local: true })[] = [
@@ -76,6 +79,7 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
   const isLocal = useApp((s) => s.tasks[taskId]?.agent === "local");
   const takesImages = useApp((s) => (s.tasks[taskId]?.agent ?? "claude") === "claude");
   const coding = inFence(text, caret);
+  const notices = useApp((s) => s.settings?.notices ?? false);
   const pics = useApp((s) => s.settings?.images);
   const maxSide = pics?.maxSide ?? DEFAULT_MAX_SIDE;
   const [cropping, setCropping] = useState<Attachment | null>(null);
@@ -472,6 +476,11 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
               void addImages(files);
             }}
           />
+          {notices && !menuOpen && (
+            <Suspense fallback={null}>
+              <Nudge taskId={taskId} text={text} pictures={images.length} onError={setError} />
+            </Suspense>
+          )}
           <div
             className={`rounded-2xl border bg-panel shadow-[0_10px_34px_-12px_rgba(0,0,0,0.55)] transition-colors ${
               focused ? "border-accent/60" : "border-line"

@@ -27,6 +27,7 @@ import { changeSettings, flushSettings, freshSettings, getState, retrySettings, 
 import { Button, Dialog, Group, IconButton, inputClass, Row, Segments, TextInput, Toggle } from "./ui";
 import { VoiceSection } from "./VoiceSettings";
 import { CommandsSection, CompanionSection, PicturesSection } from "./CommandSettings";
+import { ComfyFolder } from "./ComfyHome";
 import { ThemePicker } from "./ThemePicker";
 import { findSettings, hiddenSections, SECTIONS, startOf, type SectionId } from "./settingsIndex";
 import { paletteOf } from "../themes";
@@ -319,6 +320,16 @@ export function SettingsDialog({
                     label="Teach Claude the Studio's beats and 3D"
                     hint="Two short skills, only in the sessions started here, so “make me a beat” or “make a robot” gives something you can play, turn and change. Sessions pick it up when they next start."
                   />
+                  <Toggle
+                    checked={s.notices}
+                    onChange={(notices) => {
+                      set({ notices });
+                      if (notices) localStorage.removeItem("agentrs.notices");
+                    }}
+                    label="Point out loops, skills and better tools"
+                    hint="One quiet line above the message box when a request needs a loop, when you keep asking for the same thing, or when there's a cheaper way. It's worked out on this computer. Closing one a few times stops that kind; turning this off and on starts over."
+                  />
+                  <Forget />
                   <Kept learned={s.learned ?? []} onChange={(learned) => set({ learned })} />
                 </Group>
               )}
@@ -389,9 +400,14 @@ export function SettingsDialog({
                       <TextInput {...ids} className="!w-[240px]" value={s.localUrl} onCommit={(localUrl) => set({ localUrl })} placeholder="http://127.0.0.1:8080" />
                     )}
                   </Row>
-                  <Row label="ComfyUI address" hint={`For pictures, songs and 3D made on this computer. Start ComfyUI yourself; ${APP} only talks to it.`}>
+                  <Row label="ComfyUI address" hint="Where it answers. For pictures, songs and 3D made on this computer.">
                     {(ids) => (
                       <TextInput {...ids} className="!w-[240px]" value={s.comfyUrl} onCommit={(comfyUrl) => set({ comfyUrl })} placeholder="http://127.0.0.1:8188" />
+                    )}
+                  </Row>
+                  <Row label="ComfyUI folder" hint="The portable folder or the ComfyUI folder in it, on any drive. Gives you a Start button, and the exact place for a missing model file. Nothing is written there.">
+                    {(ids) => (
+                      <ComfyFolder {...ids} />
                     )}
                   </Row>
                   <Toggle
@@ -484,6 +500,22 @@ function ScreenSection({ s, set }: { s: Settings; set: (p: Partial<Settings>) =>
 }
 
 /** Preferences you chose to keep from replies. Old ones ask to be confirmed, so they don't quietly go stale. */
+function Forget() {
+  const [said, setSaid] = useState("");
+  return (
+    <Row label="Forget what it noticed" hint="To spot work you repeat, it keeps your last 90 days of requests in the app's data folder. This empties that list.">
+      {(ids) => (
+        <span className="flex items-center gap-2">
+          {said && <span role="status" className="text-[12.5px] text-muted">{said}</span>}
+          <Button {...ids} small onClick={() => void api.habitsForget().then(() => setSaid("Forgotten."), (e) => setSaid(String(e)))}>
+            Forget
+          </Button>
+        </span>
+      )}
+    </Row>
+  );
+}
+
 function Kept({ learned, onChange }: { learned: Learned[]; onChange: (l: Learned[]) => void }) {
   const [draft, setDraft] = useState("");
   const now = Date.now();

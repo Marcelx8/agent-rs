@@ -208,6 +208,9 @@ pub struct Settings {
     /// Where ComfyUI answers on this computer.
     #[serde(default = "default_comfy_url")]
     pub comfy_url: String,
+    /// The folder ComfyUI is in. Empty: only talk to it.
+    #[serde(default)]
+    pub comfy_folder: String,
     /// Run every session on llama.cpp, without Claude, Codex or Gemini.
     #[serde(default)]
     pub local_only: bool,
@@ -231,6 +234,10 @@ pub struct Settings {
     /// "make me a beat" gives one that can be played and edited.
     #[serde(default = "yes")]
     pub studio_skills: bool,
+    /// Point out a request that needs a loop, work that could be a skill and
+    /// a cheaper way to make something. Noticed on this computer.
+    #[serde(default = "yes")]
+    pub notices: bool,
     /// Preferences the user chose to keep, shown and editable in Settings.
     #[serde(default)]
     pub learned: Vec<Learned>,
@@ -459,6 +466,7 @@ impl Default for Settings {
             check_login_on_start: true,
             local_url: default_local_url(),
             comfy_url: default_comfy_url(),
+            comfy_folder: String::new(),
             local_only: false,
             send_with_enter: true,
             reply_style: default_reply_style(),
@@ -466,6 +474,7 @@ impl Default for Settings {
             pushback: true,
             studio_auto: true,
             studio_skills: true,
+            notices: true,
             learned: Vec::new(),
             voice: VoiceSettings::default(),
             images: ImageSettings::default(),

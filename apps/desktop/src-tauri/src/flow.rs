@@ -258,6 +258,13 @@ fn base(flow: &Flow) -> Option<(String, bool)> {
     ckpt.map(|id| (id, true)).or_else(|| Some((of("UNETLoader")?, false)))
 }
 
+/// The model it paints with, and whether that's a whole checkpoint.
+pub fn model(flow: &Flow) -> Option<(String, bool)> {
+    let (id, whole) = base(flow)?;
+    let input = if whole { "ckpt_name" } else { "unet_name" };
+    Some((flow[&id]["inputs"][input].as_str()?.into(), whole))
+}
+
 pub fn add_lora(flow: &mut Flow, name: &str, strength: f64) -> Result<String, String> {
     let (start, clip) = base(flow).ok_or("This workflow has no model a LoRA can go on.")?;
     // Past the LoRAs that are already on it.

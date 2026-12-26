@@ -2,8 +2,8 @@
 //! over the HTTP and WebSocket it already serves. The page's Run button and
 //! the main session's tools both come through here.
 //!
-//! Loopback only. ComfyUI is started and updated by the user, model files are
-//! downloaded by the user, and what a run makes is copied beside its workflow
+//! Loopback only. ComfyUI is updated by the user and started on their press
+//! (see `comfy_home`), model files are downloaded by the user, and what a run makes is copied beside its workflow
 //! under a name of its own, never over a file that's there.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -13,11 +13,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::comfy_home::{self, HomeLook};
+use crate::fit::{self, Fit};
 use crate::flow::{self, Flow, Info, Knob, Lora, Need, NodeLook, Problem};
 use crate::studio::{find, in_folder, kind_of, name_of, slashes, Kind, Picked};
 use crate::{Core, CoreState};
@@ -34,44 +36,59 @@ pub struct Recipe {
     pub id: &'static str,
     pub name: &'static str,
     pub what: &'static str,
+    /// Any checkpoint of this family will do for it.
+    family: Option<&'static str>,
     text: &'static str,
 }
 
-pub const RECIPES: [Recipe; 6] = [
+pub const RECIPES: [Recipe; 7] = [
     Recipe {
         id: "picture-fast",
         name: "Picture, fast",
         what: "Z-Image-Turbo: good hands and readable words, 8 steps",
+        family: None,
         text: include_str!("../recipes/picture-fast.comfy.json"),
     },
     Recipe {
         id: "picture",
         name: "Picture with your LoRAs",
         what: "SDXL, and the LoRAs you trained for it",
+        family: Some(fit::SDXL),
         text: include_str!("../recipes/picture.comfy.json"),
+    },
+    Recipe {
+        id: "picture-flux",
+        name: "Picture with FLUX",
+        what: "FLUX.1 dev and your LoRAs for it: follows a long description closely",
+        family: Some(fit::FLUX),
+        text: include_str!("../recipes/picture-flux.comfy.json"),
     },
     Recipe {
         id: "change-picture",
         name: "Change a picture",
         what: "FLUX.2 klein: say what to change, the rest stays",
+        family: None,
         text: include_str!("../recipes/change-picture.comfy.json"),
     },
     Recipe {
         id: "photo-3d",
         name: "Photo to 3D",
         what: "Pixal3D: stays closest to the photo",
+        family: None,
         text: include_str!("../recipes/photo-3d.comfy.json"),
     },
     Recipe {
         id: "photo-3d-trellis",
         name: "Photo to 3D, TRELLIS.2",
         what: "Guesses the sides you can't see more freely",
+        family: None,
         text: include_str!("../recipes/photo-3d-trellis.comfy.json"),
     },
     Recipe {
         id: "song",
         name: "Song",
         what: "ACE Music: up to 10 minutes, sung or without words",
+        family: None,
         text: include_str!("../recipes/song.comfy.json"),
     },
 ];
@@ -261,6 +278,8 @@ pub struct ComfyInfo {
     pub url: String,
     pub error: Option<String>,
     pub version: String,
+    /// As it says it itself: "2.7.1+cu118".
+    pub pytorch: String,
     pub gpu: String,
     pub memory: u64,
     pub memory_free: u64,
@@ -268,6 +287,8 @@ pub struct ComfyInfo {
     pub memory_others: u64,
     pub recipes: Vec<RecipeLook>,
     pub models: BTreeMap<String, Vec<String>>,
+    /// The ComfyUI folder from Settings, when there is one.
+    pub home: Option<HomeLook>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -304,6 +325,26 @@ async fn status(core: &Core) -> ComfyInfo {
     if let Err(e) = fill(&server, &mut out).await {
         out.error = Some(e);
     }
+    let (folder, off) = (core.settings().comfy_folder, !out.running);
+    // A drive that has to wake up shouldn't hold anything else.
+    let seen = tokio::task::spawn_blocking(move || {
+        let h = comfy_home::home(&folder).ok();
+        let mine = h.as_ref().filter(|_| off).map(|h| comfy_home::models(h, &FOLDERS));
+        let has = |f: &&str| h.as_ref().is_some_and(|h| fit::yours(h, f).is_some());
+        let families: Vec<_> = RECIPES.iter().filter_map(|r| r.family).filter(has).collect();
+        (comfy_home::look(&folder), mine, families)
+    });
+    if let Ok((home, mine, families)) = seen.await {
+        out.home = home;
+        out.models.extend(mine.unwrap_or_default());
+        for (look, r) in out.recipes.iter_mut().zip(&RECIPES) {
+            // One of yours goes in when it starts.
+            if r.family.is_some_and(|f| families.contains(&f)) {
+                look.need.retain(|n| n.folder != "checkpoints");
+                look.ready = out.running && look.need.is_empty() && !look.update;
+            }
+        }
+    }
     out
 }
 
@@ -326,6 +367,7 @@ async fn fill(server: &Server, out: &mut ComfyInfo) -> Result<(), String> {
     }
     out.running = true;
     out.version = version.unwrap_or("").into();
+    out.pytorch = v["system"]["pytorch_version"].as_str().unwrap_or("").into();
     // "cuda:0 Quadro RTX 5000 : cudaMallocAsync" is one name between two notes.
     let name = card["name"].as_str().unwrap_or("");
     out.gpu = name
@@ -355,6 +397,26 @@ async fn fill(server: &Server, out: &mut ComfyInfo) -> Result<(), String> {
         r.need = real.into_iter().filter_map(|p| p.need).collect();
     }
     Ok(())
+}
+
+/// The models under what each is for, when that can be read: a LoRA for
+/// another kind of model does nothing.
+pub fn sorted(core: &Core, models: BTreeMap<String, Vec<String>>) -> Value {
+    let Ok(h) = comfy_home::home(&core.settings().comfy_folder) else { return json!(models) };
+    let kinds = models.into_iter().map(|(kind, names)| {
+        let looks = fit::all(&h, &kind);
+        let mut by: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        for n in names {
+            let at = match looks.get(&n) {
+                Some(l) if l.broken.is_some() => "can't be used: damaged or never finished downloading",
+                Some(l) => l.family.unwrap_or("not known"),
+                None => "not known",
+            };
+            by.entry(at).or_default().push(n);
+        }
+        (kind, json!(by))
+    });
+    Value::Object(kinds.collect())
 }
 
 /// Ask ComfyUI from a thread that isn't the runtime's.
@@ -465,6 +527,24 @@ pub struct Run {
     pub node: Option<String>,
     pub made: Vec<Made>,
     pub started: u64,
+    /// When its turn came, and when it ended. 0: not yet.
+    pub began: u64,
+    pub ended: u64,
+}
+
+impl Run {
+    /// On the card: the wait in line doesn't count.
+    fn began(&mut self) {
+        self.state = RunState::Running;
+        if self.began == 0 {
+            self.began = agent_store::now_ms();
+        }
+    }
+
+    fn took(&self) -> Option<String> {
+        let s = self.ended.checked_sub(self.began).filter(|_| self.began > 0)?.div_ceil(1000);
+        Some(if s < 60 { format!("{s} seconds") } else { format!("{}:{:02} minutes", s / 60, s % 60) })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -740,6 +820,11 @@ async fn start(app: &AppHandle, core: &Arc<Core>, s: Start) -> Result<Run, Strin
     if !problems.is_empty() {
         return Err(sum_up(&problems));
     }
+    if let Some(f) = fitting(core, &s.flow).await {
+        if !f.problems.is_empty() {
+            return Err(f.problems.join(" "));
+        }
+    }
     let mut files = BTreeMap::new();
     for n in s.flow.values() {
         for (input, v) in n["inputs"].as_object().into_iter().flatten() {
@@ -780,6 +865,8 @@ async fn start(app: &AppHandle, core: &Arc<Core>, s: Start) -> Result<Run, Strin
         node: None,
         made: Vec::new(),
         started: agent_store::now_ms(),
+        began: 0,
+        ended: 0,
     };
     let stop = Arc::new(AtomicBool::new(false));
     app.state::<Comfy>().put(run.clone(), stop.clone());
@@ -794,6 +881,7 @@ async fn start(app: &AppHandle, core: &Arc<Core>, s: Start) -> Result<Run, Strin
         })
         .await;
         end.store(true, Ordering::Relaxed);
+        run.ended = agent_store::now_ms();
         finish(&app, &server, &s, &mut run, ended).await;
         app.state::<Comfy>().set(&run);
         let _ = app.emit("comfy-run", &run);
@@ -802,6 +890,27 @@ async fn start(app: &AppHandle, core: &Arc<Core>, s: Start) -> Result<Run, Strin
         }
     });
     Ok(run)
+}
+
+/// What the files a workflow names are, when the ComfyUI folder is known.
+async fn fitting(core: &Core, flow: &Flow) -> Option<Fit> {
+    let (folder, flow) = (core.settings().comfy_folder, flow.clone());
+    tokio::task::spawn_blocking(move || Some(fit::fit(&comfy_home::home(&folder).ok()?, &flow))).await.ok()?
+}
+
+/// A recipe as a new workflow: a seed of its own, and one of your models when
+/// the one it names isn't there.
+fn fresh(core: &Core, r: &Recipe) -> Result<Flow, String> {
+    let mut flow = flow::parse(r.text)?;
+    flow::set(&mut flow, "seed", &json!(new_seed()))?;
+    if let (Some(family), Ok(h)) = (r.family, comfy_home::home(&core.settings().comfy_folder)) {
+        let has: Vec<Value> = comfy_home::files(&h, "checkpoints").into_iter().map(|(n, _)| json!(n)).collect();
+        let named = flow::model(&flow).is_some_and(|(n, _)| flow::same_file(&n, &has).is_some());
+        if let Some(mine) = fit::yours(&h, family).filter(|_| !named) {
+            flow::set(&mut flow, "model", &json!(mine))?;
+        }
+    }
+    Ok(flow)
 }
 
 fn sum_up(problems: &[Problem]) -> String {
@@ -835,7 +944,7 @@ async fn follow(
                 Ok(News::Over) => over = true,
                 Ok(n) => {
                     p.hear(n);
-                    run.state = RunState::Running;
+                    run.began();
                     p.show(run);
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
@@ -883,7 +992,7 @@ async fn follow(
         let now = if is("queue_running").is_some() {
             lost = 0;
             if run.state == RunState::Waiting {
-                run.state = RunState::Running;
+                run.began();
                 Some("Starting".to_string())
             } else {
                 None
@@ -979,7 +1088,8 @@ fn report(app: &AppHandle, core: &Arc<Core>, s: &Start, run: &Run) {
         RunState::Done => {
             let made: Vec<_> = run.made.iter().map(|m| m.path.as_str()).collect();
             format!(
-                "[agent-rs] ComfyUI finished {name}. It made: {}. The user sees it in the Studio; look at a picture yourself only if you need to judge it.",
+                "[agent-rs] ComfyUI finished {name}{}. It made: {}. The user sees it in the Studio; look at a picture yourself only if you need to judge it.",
+                run.took().map_or(String::new(), |t| format!(" in {t}")),
                 if made.is_empty() { "nothing".into() } else { made.join(", ") }
             )
         }
@@ -1048,8 +1158,7 @@ pub fn run_for_main(app: &AppHandle, core: &Arc<Core>, task: &agent_store::Task,
         }
         (None, Some(r)) => {
             let r = recipe(r)?;
-            let mut flow = flow::parse(r.text)?;
-            flow::set(&mut flow, "seed", &json!(new_seed()))?;
+            let mut flow = fresh(core, r)?;
             apply(&mut flow, &args["values"])?;
             let root = task.cwd.canonicalize().map_err(|e| format!("Couldn't open the folder: {e}"))?;
             let full = write_new(&root, args["name"].as_str().unwrap_or(r.id), &flow)?;
@@ -1067,9 +1176,15 @@ pub fn run_for_main(app: &AppHandle, core: &Arc<Core>, task: &agent_store::Task,
         main: true,
     };
     let (app2, core2) = (app.clone(), core.clone());
-    let started = wait(async move { start(&app2, &core2, s).await }, 150).ok_or("ComfyUI is taking too long to answer.")?;
+    let started = wait(
+        async move {
+            let doubts = fitting(&core2, &s.flow).await.map(|f| f.doubts.join(" ")).filter(|d| !d.is_empty());
+            start(&app2, &core2, s).await.map(|_| doubts.map_or(String::new(), |d| format!(" Tell the user: {d}")))
+        },
+        150,
+    ).ok_or("ComfyUI is taking too long to answer.")?;
     match started {
-        Ok(_) => Ok(format!("{path} is open in the Studio and running. A message says when it's done, so don't wait or ask again.")),
+        Ok(doubts) => Ok(format!("{path} is open in the Studio and running. A message says when it's done, so don't wait or ask again.{doubts}")),
         Err(e) => Err(format!("{path} is written and open in the Studio, but it didn't start: {e}")),
     }
 }
@@ -1104,7 +1219,23 @@ pub async fn comfy_look(
     let flow = flow::parse(&text)?;
     let (beside, _) = place(&core, &picked, task_id.as_deref(), &path)?;
     let server = Server::of(&core);
-    Ok(look(server, &flow, &beside).await)
+    let mut out = look(server, &flow, &beside).await;
+    if !out.running && out.takes_lora {
+        // Yours can be chosen before it's up.
+        let folder = core.settings().comfy_folder;
+        let all = tauri::async_runtime::spawn_blocking(move || comfy_home::home(&folder).map(|h| comfy_home::models(&h, &["loras"])));
+        out.lora_files = all.await.ok().and_then(Result::ok).and_then(|mut m| m.remove("loras")).unwrap_or_default();
+    }
+    Ok(out)
+}
+
+/// Which model and LoRA files go with this workflow. Nothing when Settings
+/// doesn't say where ComfyUI is.
+#[tauri::command]
+pub async fn comfy_fit(core: CoreState<'_>, text: String) -> Result<Option<Fit>, String> {
+    let flow = flow::parse(&text)?;
+    let core = core.inner().clone();
+    Ok(fitting(&core, &flow).await)
 }
 
 #[tauri::command]
@@ -1158,17 +1289,52 @@ pub fn comfy_lora(text: String, add: Option<String>, remove: Option<String>) -> 
 }
 
 /// Write a recipe into a session's folder and say what it's called there.
-#[tauri::command]
-pub fn comfy_new(core: CoreState<'_>, task_id: String, recipe: String, picture: Option<PathBuf>) -> Result<String, String> {
+/// Off the main thread: it may look through a drive for your model.
+#[tauri::command(async)]
+pub fn comfy_new(
+    core: CoreState<'_>,
+    task_id: String,
+    recipe: String,
+    picture: Option<PathBuf>,
+    pasted: Option<Pasted>,
+    words: Option<String>,
+) -> Result<String, String> {
     let r = self::recipe(&recipe)?;
-    let mut flow = flow::parse(r.text)?;
-    flow::set(&mut flow, "seed", &json!(new_seed()))?;
+    let mut flow = fresh(&core, r)?;
     let root = core.task(&task_id)?.cwd.canonicalize().map_err(|e| format!("Couldn't open the folder: {e}"))?;
     if let Some(from) = picture {
         flow::set(&mut flow, "picture", &json!(name_of(&bring(&from, &root)?)))?;
+    } else if let Some(p) = pasted {
+        flow::set(&mut flow, "picture", &json!(name_of(&p.keep(&root)?)))?;
+    }
+    if let Some(words) = words.as_deref().map(str::trim).filter(|w| !w.is_empty()) {
+        flow::set(&mut flow, "prompt", &json!(words))?;
     }
     let full = write_new(&root, r.name, &flow)?;
     Ok(slashes(full.strip_prefix(&root).unwrap_or(&full)))
+}
+
+/// A picture from the message box, which has no file yet.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pasted {
+    media_type: String,
+    /// Base64.
+    data: String,
+}
+
+impl Pasted {
+    fn keep(&self, root: &Path) -> Result<PathBuf, String> {
+        use base64::Engine;
+        let ending = match self.media_type.as_str() {
+            "image/png" => "png",
+            "image/jpeg" => "jpg",
+            "image/webp" => "webp",
+            _ => return Err("That picture is of a kind ComfyUI can't read.".into()),
+        };
+        let bytes = base64::engine::general_purpose::STANDARD.decode(&self.data).map_err(|e| format!("Couldn't read the picture: {e}"))?;
+        crate::make::beside(&root.join(format!("photo.{ending}")), ending, &bytes)
+    }
 }
 
 /// Copy a picture or sound the user chose beside a workflow. Returns its name.
@@ -1212,6 +1378,32 @@ pub fn comfy_open(app: AppHandle, core: CoreState<'_>, url: Option<String>) -> R
         Some(_) => return Err("That link doesn't open from here.".into()),
     };
     app.opener().open_url(to, None::<&str>).map_err(|e| format!("Couldn't open the browser: {e}"))
+}
+
+/// Start the ComfyUI in the folder from Settings. Only ever on the user's press.
+#[tauri::command]
+pub async fn comfy_start(core: CoreState<'_>) -> Result<(), String> {
+    let s = core.settings();
+    let url = address(&s.comfy_url)?;
+    tauri::async_runtime::spawn_blocking(move || comfy_home::start(&s.comfy_folder, &url)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn comfy_quit() -> Result<(), String> {
+    comfy_home::quit()
+}
+
+/// Where a model file of this kind goes. With `open`, also shows that folder.
+#[tauri::command]
+pub fn comfy_folder(app: AppHandle, core: CoreState<'_>, kind: String, open: bool) -> Result<String, String> {
+    use tauri_plugin_opener::OpenerExt;
+    let home = comfy_home::home(&core.settings().comfy_folder)?;
+    let dir = comfy_home::goes_in(&home, &kind).ok_or("That isn't a models folder.")?;
+    if open {
+        let there = dir.ancestors().find(|d| d.is_dir()).unwrap_or(&home.comfy);
+        app.opener().open_path(there.to_string_lossy(), None::<&str>).map_err(|e| format!("Couldn't open the folder: {e}"))?;
+    }
+    Ok(dir.display().to_string())
 }
 
 #[cfg(test)]

@@ -24,6 +24,7 @@ import { ContextPanel } from "./components/ContextPanel";
 import { ScreenAsk } from "./components/ScreenAsk";
 import { FindBox, askingYes, type Action } from "./components/FindBox";
 import { startCompanion, stopCompanion, useCompanionOn } from "./companion";
+import { nudge } from "./nudge";
 import { CommandPill } from "./components/CommandPill";
 import { startVoiceCommands } from "./commands";
 import { offerActions, WHAT } from "./hear";
@@ -257,7 +258,7 @@ export default function App() {
   const act = (what: () => Promise<unknown>) => () => void what().catch((e) => setQuickError(String(e)));
   // What a page or dialog answers to by voice, and whether it's the one open.
   const says = (name: DialogName, ...say: string[]) => ({ say, on: dialog === name, close: () => setDialog(null) });
-  const page = (p: "library" | "runs" | "learn", ...say: string[]) => ({ say, on: methodsAt?.page === p, close: closeMethods });
+  const page = (p: "library" | "runs" | "learn" | "skills", ...say: string[]) => ({ say, on: methodsAt?.page === p, close: closeMethods });
   const actions = useMemo<Action[]>(() => {
     const list: (Action | false | undefined)[] = [
       task?.role !== "main" && { id: "main", label: "Open the main session", words: "coordinator", icon: <Network />, keys: shortcut("M"), say: ["main session"], run: () => void openMain() },
@@ -301,6 +302,7 @@ export default function App() {
       { id: "methods", label: "Methods", words: "workflow agentic process spec plan test loop critics takes stages practice graph branch parallel side by side join harness cost limit", icon: <Route />, ...page("library", "methods"), run: () => openMethods() },
       { id: "runs", label: "Method runs", words: "workflow progress stages waiting", icon: <Route />, ...page("runs", "method runs", "runs"), run: () => openMethods({ page: "runs" }) },
       { id: "learn", label: "Learn how to work with agents", words: "methods practices agentic context brief guide help", icon: <Route />, ...page("learn", "learn page", "learning page"), run: () => openMethods({ page: "learn" }) },
+      { id: "skills", label: "Skills", words: "reuse repeat slash command claude teach kept habit draft", icon: <Route />, ...page("skills", "skills", "skills page"), run: () => openMethods({ page: "skills" }) },
       { id: "screen", label: "Screen reading", words: "look windows buttons accessibility routines", icon: <ScanEye />, say: ["screen reading"], on: screenOpen, close: closeScreen, run: () => openScreen() },
       { id: "agents", label: "Agents and sign-in", words: "login account claude codex gemini model", icon: <Blocks />, ...says("agents", "agents", "agents page", "sign in"), run: () => setDialog("agents") },
       { id: "settings", label: "Settings", words: "preferences options", icon: <Settings2 />, keys: shortcut(","), ...says("settings", "settings", "preferences", "options"), run: () => openSettings() },
@@ -324,6 +326,7 @@ export default function App() {
     const open = dialog || methodsAt || screenOpen || finding || studioOpen;
     const shut = () => (finding ? setFinding(false) : dialog ? setDialog(null) : screenOpen ? closeScreen() : methodsAt ? closeMethods() : closeStudio());
     return [
+      ...nudge(),
       ...actions,
       { label: "Search", say: ["search", "search box"], on: finding, run: () => setFinding(true), close: () => setFinding(false) },
       ...SECTIONS.map((x) => ({ label: x.title, say: [`${x.title.toLowerCase()} settings`], run: () => (clear(), openSettings(x.id)) })),

@@ -509,6 +509,7 @@ const PAGES: &[(&str, &[&str])] = &[
     ("methods", &["methods", "method library", "ways of working"]),
     ("runs", &["method runs", "runs"]),
     ("learn", &["learn page", "agent practices"]),
+    ("skills", &["skills", "skills page"]),
     ("studio", &["studio"]),
     (
         "creations",
@@ -1544,6 +1545,7 @@ mod tests {
         );
         for (said, page) in [
             ("open the studio", "studio"),
+            ("show my skills", "skills"),
             ("Show me what it made.", "creations"),
             ("show me the changes", "changes"),
             ("open my dev server", "site"),

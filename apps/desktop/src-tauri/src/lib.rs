@@ -15,13 +15,16 @@ mod checklist;
 mod claude;
 mod collections;
 mod comfy;
+mod comfy_home;
 mod companion;
 mod conn;
 mod correct;
 mod design;
+mod fit;
 mod flow;
 mod gpu_whisper;
 mod graph;
+mod habits;
 mod hands;
 mod instant;
 mod listen;
@@ -34,6 +37,7 @@ mod preview;
 mod pty;
 mod router;
 mod sites;
+mod skills;
 mod studio;
 mod style;
 mod teach;
@@ -892,6 +896,7 @@ pub fn run() {
             make::studio_export,
             comfy::comfy_status,
             comfy::comfy_look,
+            comfy::comfy_fit,
             comfy::comfy_run,
             comfy::comfy_stop,
             comfy::comfy_runs,
@@ -899,6 +904,9 @@ pub fn run() {
             comfy::comfy_new,
             comfy::comfy_bring,
             comfy::comfy_open,
+            comfy::comfy_start,
+            comfy::comfy_quit,
+            comfy::comfy_folder,
             collections::collections,
             collections::collection_put,
             collections::collection_take,
@@ -959,6 +967,12 @@ pub fn run() {
             methods::method_save,
             methods::method_delete,
             methods::method_export,
+            habits::habit_now,
+            habits::habit_settle,
+            habits::habits_forget,
+            skills::skills_list,
+            skills::skill_save,
+            skills::skill_remove,
             methods::runs_list,
             methods::run_start,
             methods::run_approve,

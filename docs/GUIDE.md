@@ -86,6 +86,18 @@ Or press **Write mine with the main session** and describe how you like to work.
 
 The main session knows them as well. Ask it to "run the three takes method on the pricing page" and it starts the run, tells you when it needs you, and passes your answer on.
 
+### Loops and skills it points out
+
+Some work is better done another way than one message at a time. {app} notices three kinds, with plain rules over your own words: no model reads along and nothing is sent anywhere.
+
+- **This needs a loop:** you write "keep going until the tests pass" or "go through every page". A line above the message box offers **Build the loop**. It opens drawn as a method, with a check by a second session and a limit on the rounds, and starts when you press Start. Write the same to the main session and it says so and builds it itself.
+- **This could be a skill:** you've asked for much the same thing three times or more, on two days or more, and each time it was real work and not just a question. **Make the skill** has the main session write a draft. It counts once you've read it and saved it.
+- **There's a better tool for this:** a picture, a song or a photo to 3D that your own ComfyUI can make, a small text job your local model can do for nothing, or a long conversation where a fresh start costs less.
+
+One line shows at a time. Close the loop line three times without using it and it stays quiet for a month. A better tool you closed twice doesn't come back, and a skill you turned down isn't offered again. **Settings > Replies > Point out loops, skills and better tools** turns them all off; off and on again starts over. With voice control on, say "build the loop" or "make the skill".
+
+**Methods > Skills** lists every skill Claude has here: yours, the project's, and the ones made from a method. You can change and remove the ones made in {app}; the others are only shown, with their folder. A removed skill is kept in {app}'s data folder, so it can come back.
+
 Methods run on Claude sessions, so they need Local-only mode off. If {app} closes in the middle of a stage, the run waits, and **Try again** goes on with that stage. When several stages were working, **Carry on with all** picks them all up.
 
 ## Sessions
@@ -216,6 +228,8 @@ The Studio is the space beside the chat for looking at what a session makes, and
 
 **Mark up.** On a page, model, video or picture, the camera button takes a picture you can draw on: arrow, box, pen, numbered points. **Add to message** attaches it with your note. Taking a picture of a page works on Windows.
 
+**What you change is saved in the file.** Beats, 3D scenes and workflows save a moment after each change, and the bar says so: **Saved in the file**. The arrows undo and redo, and the round arrow puts the file back to how it was when you opened it. By voice: "undo" and "undo everything".
+
 **Changes** shows the git diff of the session's folder: what isn't committed, or the whole branch. Click a line to leave a note, leave as many as you like, and send them in one message. The Studio only reads: it never stages, commits or undoes anything.
 
 **Site** shows dev servers running on this computer, like Vite or Next, and frames them beside the chat. A page that refuses to be framed has **Open in your browser**.
@@ -251,17 +265,30 @@ By voice: "make the scarf red", "light it like sunset", "make the backpack bigge
 
 ### Pictures, songs and photo to 3D: your own ComfyUI
 
-{app} runs workflows in the ComfyUI on your computer, on your own graphics card, with your own models and LoRAs. Start ComfyUI first. {app} looks for it at `http://127.0.0.1:8188`; change that in **Settings > Local model > ComfyUI address**.
+{app} runs workflows in the ComfyUI on your computer, on your own graphics card, with your own models and LoRAs. {app} looks for it at `http://127.0.0.1:8188`; change that in **Settings > Local model > ComfyUI address**.
+
+**Give its folder once**, in **Settings > Local model > ComfyUI folder** or on the page that says ComfyUI isn't running. The portable folder works, and so does the ComfyUI folder inside it, on any drive. With it you get:
+
+- **Start ComfyUI**, only when you press it or say "start ComfyUI". It opens in a window of its own and stays open when {app} closes. If one already answers, no second one starts.
+- The exact folder for a missing model file, with a button that opens it.
+- Your models and LoRAs while ComfyUI is off, and which of them belong together.
+
+{app} writes nothing in that folder. A drive that's unplugged is named as the reason, and when it comes back with another letter, one press uses it there. Two copies of ComfyUI beside each other work too: choose the one to start. Models they share through `extra_model_paths.yaml` are found in both, also with a relative `base_path`.
 
 **Start one** with the **+** in Files, from **Ctrl+K** ("Make a picture", "Make a song"), from a picture's menu (**Change it with ComfyUI**, **Make it 3D**), or by asking the main session. Each one is a file, `name.comfy.json`, and what it makes is saved beside it.
 
-- **Picture, fast** and **Picture with your LoRAs**, **Change a picture**, **Photo to 3D** (two models to choose from) and **Song**, with your own lyrics or none.
-- **Run** makes it. **Another one** makes a different one from the same settings. Your card does one at a time, and a run goes on when you close the page.
+- **Picture, fast**, **Picture with your LoRAs** (SDXL), **Picture with FLUX**, **Change a picture**, **Photo to 3D** (two models to choose from) and **Song**, with your own lyrics or none.
+- **Run** makes it, and the result says how long it took, so you can compare models. **Another one** makes a different one from the same settings. Your card does one at a time, and a run goes on when you close the page.
 - **Model files to download first** lists what your ComfyUI doesn't have, with the size and the folder each goes in. {app} never downloads them by itself.
+- **Add a LoRA** puts the ones made for your model first. A LoRA for another kind of model stays choosable, with a warning, because it does nothing useful there. One that's damaged or never finished downloading can't be chosen, and the page says how much of it is there. {app} reads this from the start of each file, so it needs the ComfyUI folder.
 - **Nodes** shows the workflow itself, from top to bottom, and lights up the node that's working. Click a node to change its values.
 - **Your own workflows** work too: in ComfyUI, export one with **Export (API)**, save it in the project as `name.comfy.json`, and open it here.
 
 By voice, with one open: "set the prompt to a fox in the snow", "make it wider", "run it", "another one", "undo", "show the nodes". These cost nothing.
+
+**FLUX or SDXL?** FLUX follows a long description closely and draws hands and lettering better, and takes several times as long. SDXL is quick and has a box for what to leave out. For FLUX, write whole sentences: what is where, the light, the camera. If you already have a checkpoint of the same kind, a new workflow uses yours instead of asking for a download. FLUX.1 dev's own licence is for non-commercial use of the model; read it before you sell what you build on it.
+
+**Versions.** Songs need ComfyUI 0.49 or newer, and the page says so when yours is older. With PyTorch before 2.8, or CUDA before 13, ComfyUI leaves its faster code off: the page then says **Slower than it could be** at the bottom.
 
 For a photo to 3D, use one object, all of it inside the picture. The result opens in the Studio and exports as `.glb`; it has no skeleton, so it can't be animated as it is. Songs are made with ACE Music, whose licence asks for the credit you see under them and allows selling what you make below a yearly revenue of USD 500,000.
 
@@ -541,7 +568,8 @@ Hold a key, say something, let go. It works from any app, not just {app}.
 | "what can I say?" | Shows a list of what works right now, for what you have open |
 | "show them as thumbnails", "file this under games", "use the spec first method" | Works on the Files tab, your collections and your methods |
 | "louder drums", "make the scarf red" | Changes the beat or 3D scene that's open (see The Studio) |
-| "make it wider", "another one", "run it" | Works the ComfyUI workflow that's open (see The Studio) |
+| "build the loop", "make the skill" | Presses the button on the line above the message box |
+| "make it wider", "another one", "run it", "start ComfyUI" | Works the ComfyUI workflow that's open (see The Studio) |
 | "carry on with the list" | Picks up a list of parts that stopped before it was finished |
 | The words of a remembered step list ("turn Bluetooth off") | Runs those screen steps again, asking once on the card, with no model call (see Acting on the screen) |
 | "turn on Bluetooth", "click Sign in", "reply thanks to Mom on WhatsApp" | The hands planner does it on the screen, asking once before it starts (see Acting on the screen) |
@@ -755,9 +783,9 @@ Open it with **Ctrl+,** or the sliders button at the bottom of the session list.
 **Find a setting** (**Ctrl+F**) searches every section by name and by everyday words, like "mic", "wake" or "dark". Press Enter to go to the first match. **Ctrl+K** finds settings too, from anywhere in the app.
 
 - **General:** the theme (light, dark, or follow the system), the colour theme (see below), and **Send with Enter** (the default: Enter sends and Shift+Enter starts a new line; turn it off to send with Ctrl+Enter).
-- **Replies:** how long answers are, reactions, pushing back, and the preferences it keeps. See **How the AI talks to you**.
+- **Replies:** how long answers are, reactions, pushing back, what {app} points out, and the preferences it keeps. See **How the AI talks to you**.
 - **New sessions:** the agent and trust level a new session starts with, where sessions run (on Windows, natively or in WSL), and a way to **Agents** for sign-in.
-- **Local model:** the llama-server address and **Run everything locally**.
+- **Local model:** the llama-server address, ComfyUI's address and folder, and **Run everything locally**.
 - **Voice:** the voices, the speech model, and the app names it learnt.
 - **Voice commands:** the key you hold to talk, how it listens, and how it answers. The listening settings also apply to the companion.
 - **Companion:** when the orb listens and its wake words.

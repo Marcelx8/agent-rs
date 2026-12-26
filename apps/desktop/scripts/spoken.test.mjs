@@ -56,3 +56,13 @@ test("asking what there is to say, and words about what's open", () => {
   assert.ok(!asksWhat(toApp("What can I say to a customer who's angry").t));
   assert.ok(aboutThis("make it sadder") && !aboutThis("run the tests"));
 });
+
+test("what a line offers can be said as a whole sentence, and nothing more", () => {
+  const got = [];
+  const offers = [{ label: "The line above the message box", does: ["build the loop", "build a loop"], done: "The loop is drawn.", run: () => got.push("loop") }];
+  const h = hearAction(toApp("Build the loop, please.").t, offers);
+  assert.equal(h.say, "The loop is drawn.");
+  h.run();
+  assert.deepEqual(got, ["loop"]);
+  assert.equal(hearAction("build a loop that retries the upload", offers), null);
+});

@@ -12,6 +12,10 @@ export interface Spoken {
   say?: string[];
   /** Whether it's open or on now. Without this it only opens. */
   on?: boolean;
+  /** A whole sentence that presses it, for what isn't opened or closed: "build the loop". */
+  does?: string[];
+  /** What it says after that. */
+  done?: string;
   run: () => void;
   /** Closes it, when `run` doesn't switch it both ways. */
   close?: () => void;
@@ -30,6 +34,8 @@ export function toApp(text: string): { t: string; named: boolean } {
 }
 
 export function hearAction(t: string, list: Spoken[]): { say: string; run?: () => void } | null {
+  const whole = list.find((x) => x.does?.includes(t));
+  if (whole) return { say: whole.done ?? `${whole.label}.`, run: whole.run };
   const want = ON.test(t) ? true : OFF.test(t) ? false : null;
   if (want === null) return null;
   const name = bare(t.replace(want ? ON : OFF, "").replace(/\s+(on|off)$/, ""));

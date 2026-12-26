@@ -12,6 +12,7 @@ import {
   type Live,
   type LogEntry,
   type LoginCheck,
+  type Method,
   type ModelOption,
   type ScreenLook,
   type Settings,
@@ -69,7 +70,10 @@ interface State {
   ready: boolean;
 }
 
-export type MethodsAt = { page: "library" | "learn"; id?: string } | { page: "runs"; id?: string };
+export type MethodsAt =
+  | { page: "library" | "learn" | "runs" | "skills"; id?: string }
+  /** One that isn't saved, ready to start: `from` is the session whose message it came from. */
+  | { page: "try"; id?: undefined; method: Method; idea: string; folder: string; from: string };
 
 export type FeedKind = "started" | "finished" | "needs_you" | "error" | "ended" | "new";
 export interface FeedItem {
