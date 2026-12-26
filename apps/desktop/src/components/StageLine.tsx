@@ -1,6 +1,6 @@
 import { Hand, RotateCcw } from "lucide-react";
 import type { Run, Stage } from "../api";
-import { draw, isGraph } from "../graph";
+import { chooses, draw, isGraph } from "../graph";
 import { stageStates, type StageState } from "../methods";
 
 export const FILL: Record<StageState, string> = {
@@ -15,20 +15,23 @@ export const FILL: Record<StageState, string> = {
 /** A stage as a bar: three thin ones when several sessions do it at once. */
 export function Bar({ stage, state, plain }: { stage: Stage; state: StageState; plain?: boolean }) {
   const n = Math.min(Math.max(stage.angles.length, 1), 4);
+  const working = !plain && state === "running";
   const fill = plain ? "bg-accent/70" : FILL[state];
   return (
     <span className={`flex flex-col justify-center h-3 w-full ${n > 1 ? "gap-[2px]" : ""}`}>
       {Array.from({ length: n }, (_, i) => (
-        <span key={i} className={`block w-full rounded-full ${n > 1 ? "h-[2.5px]" : "h-[6px]"} ${fill} ${!plain && state === "running" ? "animate-pulse" : ""}`} />
+        <span key={i} className={`block w-full rounded-full overflow-hidden ${n > 1 ? "h-[2.5px]" : "h-[6px]"} ${working ? "bg-accent/25" : fill}`}>
+          {working && <span className="working block h-full w-2/5 rounded-full bg-accent" style={{ animationDelay: `${i * -0.5}s` }} />}
+        </span>
       ))}
     </span>
   );
 }
 
-/** Where your yes or a check sits after a stage. */
-export function Mark({ stage, size = "size-3" }: { stage: Stage; size?: string }) {
-  if (stage.gate === "you") return <Hand className={`${size} shrink-0 text-wait`} aria-label="Waits for your yes" />;
-  if (stage.gate === "check") return <RotateCcw className={`${size} shrink-0 text-run`} aria-label="Checked, and sent back if it isn't right" />;
+/** Where your yes or a check sits after a stage. Quiet in a run, until it's that stage's turn. */
+export function Mark({ stage, size = "size-3", quiet }: { stage: Stage; size?: string; quiet?: boolean }) {
+  if (stage.gate === "you") return <Hand className={`${size} shrink-0 ${quiet ? "text-muted" : "text-wait"}`} aria-label="Waits for your yes" />;
+  if (stage.gate === "check") return <RotateCcw className={`${size} shrink-0 ${quiet ? "text-muted" : "text-run"}`} aria-label="Checked, and sent back if it isn't right" />;
   return null;
 }
 
@@ -41,7 +44,7 @@ export function StageBars({ stages, run }: { stages: Stage[]; run?: Run }) {
       {stages.map((s, i) => (
         <span key={s.id || i} className="flex items-center gap-1 flex-1 min-w-3">
           <Bar stage={s} state={states?.[i] ?? "todo"} plain={!run} />
-          <Mark stage={s} />
+          <Mark stage={s} quiet={!!states && states[i] !== "waiting" && states[i] !== "done"} />
         </span>
       ))}
     </span>
@@ -87,13 +90,15 @@ function SmallGraph({ stages, states }: { stages: Stage[]; states?: StageState[]
         const n = Math.min(Math.max(s.angles.length, 1), 3);
         const mark = s.gate !== "none" && wide > 16;
         const w = mark ? wide - 11 : wide;
+        const quiet = !!states && states[i] !== "waiting" && states[i] !== "done";
         return (
           <g key={s.id || i}>
             {mark && <path d={`M${x(i) + w} ${y(i)}h11`} className="stroke-transparent" />}
             {Array.from({ length: n }, (_, k) => (
               <rect key={k} x={x(i)} y={y(i) - (n > 1 ? 5 : 2.5) + k * 4} width={w} height={n > 1 ? 2.2 : 5} rx={n > 1 ? 1.1 : 2.5} className={states ? SVG_FILL[states[i]] : "fill-accent/70"} />
             ))}
-            {mark && (s.gate === "you" ? <Hand x={x(i) + w + 1} y={y(i) - 4.5} width={9} height={9} className="text-wait" /> : <RotateCcw x={x(i) + w + 1} y={y(i) - 4.5} width={9} height={9} className="text-run" />)}
+            {mark && (s.gate === "you" ? <Hand x={x(i) + w + 1} y={y(i) - 4.5} width={9} height={9} className={quiet ? "text-muted" : "text-wait"} /> : <RotateCcw x={x(i) + w + 1} y={y(i) - 4.5} width={9} height={9} className={quiet ? "text-muted" : "text-run"} />)}
+            {chooses(s) && <path d={`M${x(i) + wide - 1} ${y(i)}l3.5 -3.5 3.5 3.5 -3.5 3.5z`} className="fill-muted" />}
           </g>
         );
       })}

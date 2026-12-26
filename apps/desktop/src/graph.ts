@@ -206,7 +206,8 @@ export function draw(stages: Stage[]): Drawing {
   };
   best.forEach((c) => settle(c, (s) => prev[s]));
   [...best].reverse().forEach((c) => settle(c, (s) => (next[s].length ? next[s] : prev[s])));
-  best.forEach((c) => settle(c, (s) => [...prev[s], ...next[s]]));
+  // A line that only passes by stays level with where it came from, and bends once.
+  best.forEach((c) => settle(c, (s) => (spots[s].kind === "pass" ? prev[s] : [...prev[s], ...next[s]])));
 
   // The way back from a check runs just above the two stages it joins, or above everything between them if something is in the way.
   const loops: Loop[] = [];
@@ -242,6 +243,12 @@ function together(stages: Stage[], a: number, b: number): boolean {
   return stages.some((s, f) => !chooses(s) && after(stages, f).some((x) => leads(x, a) && after(stages, f).some((y) => y !== x && leads(y, b))));
 }
 
+/** Does it wait for all the stages that lead here, or come next after whichever ran? */
+export function waitsForAll(stages: Stage[], i: number): boolean {
+  const from = before(stages, i);
+  return from.length > 1 && from.every((a, k) => from.slice(k + 1).every((b) => together(stages, a, b)));
+}
+
 /** What happens at each stage, in plain words: when it starts, who does it, and where it goes from there. */
 export function explain(stages: Stage[]): { at: number; say: string }[] {
   const name = (i: number) => stages[i].name.trim() || `Stage ${i + 1}`;
@@ -252,8 +259,7 @@ export function explain(stages: Stage[]): { at: number; say: string }[] {
       const way = waysOf(stages, from[0]).find((w) => w.to === s.id)!;
       say.push(isOtherwise(way) ? `Only when no other path after ${name(from[0])} fits.` : `Only when ${way.when?.trim() || "its path is taken"}.`);
     } else if (from.length > 1) {
-      const all = from.every((a, k) => from.slice(k + 1).every((b) => together(stages, a, b)));
-      say.push(all ? `Waits for ${list(from.map(name), "and")}, then works with what each of them made.` : `Comes next whichever path was taken, after ${list(from.map(name), "or")}.`);
+      say.push(waitsForAll(stages, i) ? `Waits for ${list(from.map(name), "and")}, then works with what each of them made.` : `Comes next whichever path was taken, after ${list(from.map(name), "or")}.`);
     }
     const beside = from.length === 1 && !chooses(stages[from[0]]) ? after(stages, from[0]).filter((x) => x !== i) : [];
     if (beside.length) say.push(`Runs at the same time as ${list(beside.map(name), "and")}.`);
@@ -457,6 +463,12 @@ export function setWaysToNew(stages: Stage[], i: number, fresh: Stage, ways: Way
   return tidy(all);
 }
 
+/** Can this line be taken away? A choice keeps one path. */
+export const canCut = (stages: Stage[], i: number) => !chooses(stages[i]) || waysOf(stages, i).length > 1;
+
+/** Take one of a stage's lines away, by its place among them. */
+export const cut = (stages: Stage[], i: number, way: number): Stage[] => (canCut(stages, i) ? setWays(stages, i, waysOf(stages, i).filter((_, k) => k !== way)) : stages);
+
 /** A line from one stage to another, next to the ones it has. */
 export function connect(stages: Stage[], from: number, to: number): Stage[] {
   if (!targets(stages, from).includes(to) || after(stages, from).includes(to)) return stages;
@@ -488,6 +500,13 @@ export function removeStage(stages: Stage[], i: number): Stage[] {
   }
   return tidy(all.filter((s) => s !== gone));
 }
+
+/** The stages and lines as they were, with the words each stage has now. */
+export const restore = (now: Stage[], was: Stage[]): Stage[] =>
+  was.map((s) => {
+    const same = now.find((x) => x.id === s.id);
+    return same ? { ...same, next: s.next, gate: s.gate, backTo: s.backTo, rounds: s.rounds, session: s.session } : s;
+  });
 
 /** What still has to be settled before it can be saved, by stage. */
 export function gaps(stages: Stage[]): Record<number, string> {

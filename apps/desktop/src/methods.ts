@@ -20,6 +20,12 @@ export const goodForLabel = (v: string) => GOOD_FOR.find((g) => g.value === v)?.
 export const waitingSteps = (run: Run): number[] =>
   run.state === "waiting" ? run.steps.map((_, i) => i).filter((i) => run.steps[i].open && run.steps[i].why && !run.steps[i].copies.some((c) => c.state === "running")) : [];
 
+/** Several steps the closing app cut off, and nothing else to answer: one press carries on with all of them. */
+export const cutOff = (run: Run): boolean => {
+  const w = waitingSteps(run);
+  return w.length > 1 && w.every((i) => run.steps[i].why === "closed");
+};
+
 /** The steps at work. */
 export const workingSteps = (run: Run): number[] => run.steps.map((_, i) => i).filter((i) => run.steps[i].open && (!run.steps[i].why || run.steps[i].copies.some((c) => c.state === "running")));
 
@@ -80,6 +86,12 @@ export function stepLine(run: Run, at: number): string {
   }
 }
 
+/** "Page, Posts and Demo script" */
+function inWords(run: Run, steps: number[]): string {
+  const names = steps.map((i) => stageOf(run, i).name);
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
 /** One line on where a run stands. */
 export function runLine(run: Run): string {
   if (run.state === "done") return "Finished";
@@ -87,11 +99,11 @@ export function runLine(run: Run): string {
   const waiting = waitingSteps(run);
   if (run.state === "waiting") {
     if (!waiting.length) return run.why === "cost" ? "It reached the cost limit" : run.why === "closed" ? "agent-rs was closed between two stages" : `${stageNow(run).name} waits for you`;
+    if (cutOff(run)) return `agent-rs was closed during ${inWords(run, waiting)}`;
     return waiting.length > 1 ? `${waiting.length} stages wait for you: ${waiting.map((i) => stageOf(run, i).name).join(", ")}` : stepLine(run, waiting[0]);
   }
   const work = workingSteps(run);
-  const names = work.map((i) => stageOf(run, i).name);
-  if (work.length > 1) return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}, working`;
+  if (work.length > 1) return `${inWords(run, work)}, working`;
   const step = run.steps[stepNow(run)];
   const busy = step?.copies.filter((c) => c.state === "running").length ?? 0;
   const round = step && step.round > 1 ? `, round ${step.round}` : "";

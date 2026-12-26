@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { choices, costLine, moveStage, nextLimit, runLine, spokenApproval, stageStates, tidyChecks, waitingSteps } from "../src/methods.ts";
+import { choices, costLine, cutOff, moveStage, nextLimit, runLine, spokenApproval, stageStates, tidyChecks, waitingSteps } from "../src/methods.ts";
 import { PRACTICES } from "../src/practices.ts";
 
 const builtin = JSON.parse(readFileSync(new URL("../src-tauri/methods/builtin.json", import.meta.url), "utf8"));
@@ -91,6 +91,16 @@ test("two stages can wait at once, and each has its own answer", () => {
   assert.equal(spokenApproval([r], null, null).step, 1);
   const twice = run(both, { steps: [{ stage: 0, took: [1, 2] }, { stage: 1, open: true, why: "gate", from: [0] }, { stage: 2, open: true, why: "gate", from: [0] }] });
   assert.match(spokenApproval([twice], null, null).say, /2 stages of that run/);
+});
+
+test("stages cut off together when the app closed carry on with one press", () => {
+  const at = (stage, why) => ({ stage, open: true, why, from: [0] });
+  const cut = run(both, { steps: [{ stage: 0, took: [1, 2] }, at(1, "closed"), at(2, "closed")] });
+  assert.equal(cutOff(cut), true);
+  assert.match(runLine(cut), /closed during Words and Looks/);
+  // One with a real question still has to be answered by itself.
+  assert.equal(cutOff(run(both, { steps: [{ stage: 0, took: [1, 2] }, at(1, "closed"), at(2, "gate")] })), false);
+  assert.equal(cutOff(run(both, { steps: [{ stage: 0, took: [1, 2] }, at(1, "closed")] })), false);
 });
 
 test("a run at its cost limit offers a higher one", () => {

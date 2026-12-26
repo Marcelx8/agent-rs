@@ -229,7 +229,7 @@ function Ways({ stages, at, onWays, onStages, onNew }: { stages: Stage[]; at: nu
   const rest = ways.find(isOtherwise);
 
   return (
-    <div className="rounded-xl border border-line px-4 pt-3 pb-3.5 space-y-3">
+    <div className="border-y border-line py-3.5 space-y-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <p className="text-[13px] font-medium">Where it goes next</p>
         <Segments
@@ -256,13 +256,14 @@ function Ways({ stages, at, onWays, onStages, onNew }: { stages: Stage[]; at: nu
           </div>
           {named.map((w, k) => (
             <div key={k} className="grid grid-cols-[130px_minmax(0,1fr)_170px_28px] gap-2 items-center">
-              <input aria-label="Name of the path" value={w.name ?? ""} onChange={(e) => change(w, { name: e.target.value })} className={inputClass} placeholder="Small fix" />
+              <input aria-label="Name of the path" value={w.name ?? ""} onChange={(e) => change(w, { name: e.target.value })} data-way={ways.indexOf(w)} className={inputClass} placeholder="e.g. Small fix" />
               <input
                 aria-label="Taken when"
                 value={w.when ?? ""}
                 onChange={(e) => change(w, { when: e.target.value, asks: true })}
                 className={`${inputClass} ${w.when?.trim() ? "" : "!border-wait/70"}`}
-                placeholder="the change touches one file"
+                data-when={ways.indexOf(w)}
+                placeholder="e.g. the change touches one file"
               />
               {leads(w, `Where ${w.name || "this path"} leads`, (to) => change(w, { to }))}
               <IconButton label="Remove this path" disabled={ways.length < 2} onClick={() => onWays(ways.filter((x) => x !== w))}>
@@ -272,7 +273,7 @@ function Ways({ stages, at, onWays, onStages, onNew }: { stages: Stage[]; at: nu
           ))}
           {rest && (
             <div className="grid grid-cols-[130px_minmax(0,1fr)_170px_28px] gap-2 items-center">
-              <input aria-label="Name of the path for everything else" value={rest.name ?? ""} onChange={(e) => change(rest, { name: e.target.value })} className={inputClass} placeholder="Otherwise" />
+              <input aria-label="Name of the path for everything else" data-way={ways.indexOf(rest)} value={rest.name ?? "Otherwise"} onChange={(e) => change(rest, { name: e.target.value })} className={inputClass} placeholder="Otherwise" />
               <span className="text-[13px] text-muted">none of the others fits</span>
               {leads(rest, "Where it goes when none of the others fits", (to) => change(rest, { to }))}
               <IconButton label="Remove this path" onClick={() => onWays(ways.filter((x) => x !== rest))}>

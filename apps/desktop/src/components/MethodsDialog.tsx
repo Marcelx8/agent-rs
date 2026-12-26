@@ -7,7 +7,7 @@ import { folderName, shortPath } from "../format";
 import { cents, choices, costLine, GOOD_FOR, goodForLabel, runLine, shortIdea, stageOf, stepLine, stepNow, waitingRuns, waitingSteps, workingSteps, emptyMethod } from "../methods";
 import { PRACTICES } from "../practices";
 import { closeMethods, getState, openMethods, selectTask, useApp, type MethodsAt } from "../state";
-import { choicesMade, chooses, isGraph, isOtherwise, standing } from "../graph";
+import { chooses, isGraph, isOtherwise, standing } from "../graph";
 import { ownSettings } from "../stageSettings";
 import { CostLimit } from "./CostLimit";
 import { HowItRuns } from "./HowItRuns";
@@ -63,7 +63,7 @@ export function MethodsDialog({ at }: { at: MethodsAt }) {
   const tab = (page: MethodsAt["page"], icon: ReactNode, label: string, badge?: ReactNode) => (
     <button
       type="button"
-      aria-current={at.page === page ? "page" : undefined}
+      aria-current={at.page === page && !editing ? "page" : undefined}
       onClick={() => go({ page })}
       className="flex items-center gap-2 rounded-lg px-2.5 h-8 text-[13px] text-muted hover:text-text hover:bg-raised aria-[current=page]:bg-raised aria-[current=page]:text-text aria-[current=page]:font-medium [&_svg]:size-4"
     >
@@ -211,19 +211,26 @@ function LibraryPage({ methods }: { methods: Method[] | null }) {
           <StageBarsKey gate="check" /> checked, and sent back if it isn't right
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <StageBarsKey gate="none" several /> several sessions at once
+          <StageBarsKey gate="none" several /> one stage, several sessions
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <svg width="30" height="12" viewBox="0 0 30 12" aria-hidden>
-            <path d="M0 6h5C9 6 9 2 13 2M5 6c4 0 4 4 8 4" className="fill-none stroke-muted/60" strokeWidth={1.25} />
-            <path d="M14 2h14M14 10h14" className="stroke-accent/70" strokeWidth={3} strokeLinecap="round" />
-          </svg>
-          more than one path
+          <ForkKey choice /> takes one of the paths
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <ForkKey /> stages side by side
         </span>
       </p>
     </Page>
   );
 }
+
+const ForkKey = ({ choice }: { choice?: boolean }) => (
+  <svg width="32" height="12" viewBox="0 0 32 12" aria-hidden>
+    <path d="M2 6h5C11 6 11 2 15 2M4 6h3c4 0 4 4 8 4" className="fill-none stroke-muted/60" strokeWidth={1.25} />
+    <path d="M16 2h14M16 10h14" className="stroke-accent/70" strokeWidth={3} strokeLinecap="round" />
+    {choice && <path d="M1 6l3.5 -3.5 3.5 3.5 -3.5 3.5z" className="fill-muted" />}
+  </svg>
+);
 
 function StageBarsKey({ gate, several }: { gate: "none" | "you" | "check"; several?: boolean }) {
   return (
@@ -485,7 +492,6 @@ function RunPage({ run }: { run: Run }) {
   const can = choices(run, at);
   const over = run.state === "done" || run.state === "stopped";
   const graph = isGraph(run.method.stages);
-  const took = choicesMade(run);
 
   /** From the drawing to what that stage did, and to answering it if it waits. */
   const show = (stage: number) => {
@@ -523,23 +529,9 @@ function RunPage({ run }: { run: Run }) {
         {run.idea !== title && (
           <p className="text-[13.5px] mt-3 whitespace-pre-wrap max-w-[70ch] border-l-2 border-line pl-3">{run.idea.length > 400 ? shortIdea(run.idea, 400) : run.idea}</p>
         )}
-        <div className={graph ? "mt-5 mb-3" : "mt-5 mb-9"}>
+        <div className={"mt-5 mb-6"}>
           <GraphMap stages={run.method.stages} run={run} onPick={graph ? show : undefined} />
         </div>
-        {took.length > 0 && (
-          <ul className="text-[13px] mb-6 space-y-0.5">
-            {took.map((t) => (
-              <li key={t.step}>
-                <span className="font-medium">{t.way}</span>
-                <span className="text-muted">
-                  {" "}
-                  after {t.stage}
-                  {t.because && `: ${t.because}`}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
         <RunSteps run={run} at={at} pick={pick} onPick={setPick} />
       </div>
       {run.state === "waiting" ? (

@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, Check, ChevronsRight, CircleStop, Coins, Columns3, Hand, MessageCircleQuestion, RotateCcw, Route, Split, TriangleAlert, Undo2 } from "lucide-react";
 import { api, type Live, type Run, type RunWhy, type Task } from "../api";
-import { cents, choices, firstWords, letter, nextLimit, runLine, saidBy, stageNow, stageOf, stepLine, stepNow, waitingSteps } from "../methods";
+import { cents, choices, cutOff, firstWords, letter, nextLimit, runLine, saidBy, stageNow, stageOf, stepLine, stepNow, waitingSteps } from "../methods";
 import { closeMethods, openMethods, openStudio, selectTask, useApp, type StudioFile } from "../state";
+import { after } from "../graph";
 import { bestTakes, nameOf } from "../studio";
 import { AgentMark } from "./AgentMark";
 import { Md } from "./Rich";
@@ -22,6 +23,7 @@ export function RunAnswer({ run, at = stepNow(run), pick, onPick, small }: { run
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const step = run.steps[at];
+  const last = !!step && !after(run.method.stages, step.stage).length;
   if (run.state !== "waiting") return null;
 
   const act = async (f: () => Promise<unknown>) => {
@@ -89,8 +91,8 @@ export function RunAnswer({ run, at = stepNow(run), pick, onPick, small }: { run
               setChanging(false);
             }
           }}
-          aria-label={changing ? "What should change" : "A note for the next stage"}
-          placeholder={changing ? (can.changeNeedsNote ? "What should change?" : "Anything to add for whoever fixes it?") : "A note for the next stage, if you have one"}
+          aria-label={changing ? "What should change" : last ? "A note to keep with it" : "A note for the next stage"}
+          placeholder={changing ? (can.changeNeedsNote ? "What should change?" : "Anything to add for whoever fixes it?") : last ? "A note to keep with it, if you have one" : "A note for the next stage, if you have one"}
           className={inputClass}
         />
       )}
@@ -145,6 +147,12 @@ export function RunAnswer({ run, at = stepNow(run), pick, onPick, small }: { run
                 {run.why === "closed" && !waitingSteps(run).length ? "Carry on" : "Try again"}
               </Button>
             )}
+            {cutOff(run) && !small && (
+              <Button small disabled={busy} title="Every stage that was cut off goes on where it stopped" onClick={() => void act(() => api.runRetry(run.id))}>
+                <RotateCcw />
+                Carry on with all {waitingSteps(run).length}
+              </Button>
+            )}
             {can.skip && (
               <Button small tone="quiet" disabled={busy} title="The rest of the run carries on without this stage" onClick={() => void act(() => api.runSkip(run.id, at))}>
                 <ChevronsRight />
@@ -173,6 +181,8 @@ export function RunCard({ run }: { run: Run }) {
   const at = stepNow(run);
   const step = run.steps[at];
   const several = choices(run).picks.length > 1;
+  const all = cutOff(run);
+  const [error, setError] = useState<string | null>(null);
   const open = () => openMethods({ page: "runs", id: run.id });
   return (
     <div className="rounded-xl border border-wait/45 bg-[var(--c-wait-wash)] px-3 py-2.5 text-[13px]">
@@ -181,7 +191,7 @@ export function RunCard({ run }: { run: Run }) {
           <Route className="size-3.5 shrink-0" />
           <span className="truncate">{run.name}</span>
         </span>
-        {(waiting.length ? waiting : [-1]).map((i) => (
+        {(waiting.length && !all ? waiting : [-1]).map((i) => (
           <span key={i} className="flex items-start gap-1.5 mt-0.5 font-medium [&_svg]:size-3.5 [&_svg]:mt-[3px] [&_svg]:shrink-0 [&_svg]:text-wait">
             <WhyIcon why={i < 0 ? run.why : run.steps[i].why} />
             {i < 0 ? runLine(run) : stepLine(run, i)}
@@ -189,7 +199,12 @@ export function RunCard({ run }: { run: Run }) {
         ))}
       </button>
       <div className="mt-2">
-        {waiting.length > 1 ? (
+        {all ? (
+          <Button small tone="wait" onClick={() => void api.runRetry(run.id).then(() => setError(null), (e) => setError(String(e)))}>
+            <RotateCcw />
+            Carry on with all {waiting.length}
+          </Button>
+        ) : waiting.length > 1 ? (
           <Button small tone="wait" onClick={open}>
             Answer each
             <ArrowRight />
@@ -202,6 +217,7 @@ export function RunCard({ run }: { run: Run }) {
         ) : (
           <RunAnswer key={at} run={run} at={at} pick={0} small />
         )}
+        {error && <p className="mt-1.5 text-[12.5px] text-err">{error}</p>}
       </div>
     </div>
   );
@@ -260,7 +276,18 @@ const when = (ts: number) => new Date(ts).toLocaleString(undefined, { weekday: "
 export function RunSteps({ run, at, pick, onPick }: { run: Run; at: number; pick: number | null; onPick: (i: number) => void }) {
   const tasks = useApp((s) => s.tasks);
   const live = useApp((s) => s.live);
-  const steps = run.steps.map((s, i) => ({ s, i })).reverse();
+  // Newest first, but stages that started together stay in the method's order.
+  const steps = run.steps
+    .map((s, i) => ({ s, i }))
+    .reduce<{ s: Run["steps"][number]; i: number }[][]>((all, x) => {
+      const near = all.at(-1);
+      const beside = near && x.s.from?.length && near.every((n) => n.s.stage !== x.s.stage && String(n.s.from) === String(x.s.from));
+      if (beside) near.push(x);
+      else all.push([x]);
+      return all;
+    }, [])
+    .reverse()
+    .flat();
   return (
     <ol className="space-y-3">
       {steps.map(({ s, i }) => {

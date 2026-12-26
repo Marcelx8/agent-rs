@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addAfter, addBeside, addLoop, addPath, after, backs, before, canBeside, canLoop, chooses, clean, connect, draw, due, explain, gaps, isGraph, lineState, reaches, removeStage, setMode, setWays, setWaysToNew, states, targets, tidy, waysOf } from "../src/graph.ts";
+import { addAfter, addBeside, addLoop, addPath, after, backs, before, canBeside, canCut, canLoop, chooses, clean, connect, cut, draw, due, explain, gaps, isGraph, lineState, reaches, removeStage, restore, setMode, setWays, setWaysToNew, states, targets, tidy, waitsForAll, waysOf } from "../src/graph.ts";
 import { tidyChecks } from "../src/methods.ts";
 
 const stage = (id, next, over = {}) => ({ id, name: id, why: "", brief: "Do it", session: "fresh", angles: [], gate: "none", backTo: null, rounds: 0, readsOnly: false, newEachRound: false, model: null, ...(next ? { next } : {}), ...over });
@@ -49,6 +49,34 @@ test("a stage beside another starts and joins with it", () => {
   assert.equal(chooses(stages[0]), false);
   // On a path that's only sometimes taken there is no "at the same time".
   assert.equal(canBeside(paths(), 1), false);
+});
+
+test("a line can be cut, but a choice keeps one path", () => {
+  const two = both();
+  const one = cut(two, 0, 0);
+  assert.deepEqual(to(one, "ask"), ["looks"]);
+  assert.equal(gaps(one)[at(one, "words")], "nothing leads here");
+  // Drawn again, it's whole again.
+  assert.deepEqual(gaps(connect(one, at(one, "ask"), at(one, "words"))), {});
+  const only = setWays(paths(), 0, paths()[0].next.slice(0, 1));
+  assert.equal(canCut(only, 0), false);
+  assert.equal(cut(only, 0, 0), only);
+});
+
+test("undo brings the stages and lines back, and keeps what was typed since", () => {
+  const was = both();
+  const now = removeStage(was, 1).map((s) => (s.id === "ask" ? { ...s, brief: "Ask nicely" } : s));
+  const back = restore(now, was);
+  assert.deepEqual(back.map((s) => s.next), was.map((s) => s.next));
+  assert.equal(back[0].brief, "Ask nicely");
+  assert.equal(back[1].id, "words");
+});
+
+test("a stage after stages side by side waits for all, one after a choice doesn't", () => {
+  assert.equal(waitsForAll(both(), 3), true);
+  const p = paths();
+  assert.equal(waitsForAll(p, at(p, "end")), false);
+  assert.equal(waitsForAll(line(), 1), false);
 });
 
 test("nothing can be led back to itself, and taking a stage out joins up its sides", () => {
