@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Boxes, ChevronDown, Dices, Download, ExternalLink, FolderOpen, ImagePlus, Play, Plus, Square, TriangleAlert, WandSparkles, Workflow, X } from "lucide-react";
+import { Boxes, ChevronDown, Dices, Download, ExternalLink, FolderOpen, ImagePlus, Play, Plus, Square, ThermometerSun, TriangleAlert, WandSparkles, Workflow, X } from "lucide-react";
 import { api, type ComfyInfo, type Creation, type FileLook, type Fit, type FlowLook, type FlowRun, type ModelNeed, type Opened } from "../../api";
 import { newFlow, pickPicture } from "../../comfy/make";
 import { knob, madeBy, newSeed, plainValue, readFlow, setInput, setKnob, SHAPES, usesAceMusic, valueOf, wholeNumber, writeFlow, type Flow } from "../../comfy/flow";
@@ -89,7 +89,7 @@ export function FlowView({ opened, version }: { opened: Opened; version: number 
   const run = runs.find((r) => r.state === "running") ?? runs.filter(busy).at(-1) ?? runs[0];
   const running = busy(run);
   const results = useResults(opened, runs);
-  const took = useMemo(() => new Map(runs.filter((r) => r.state === "done" && r.began && r.ended).flatMap((r) => r.made.map((m) => [m.path, tookWords(r.ended - r.began)] as const))), [runs]);
+  const took = useMemo(() => new Map(runs.filter((r) => r.state === "done" && r.began && r.ended).flatMap((r) => r.made.map((m) => [m.path, { time: tookWords(r.ended - r.began), slow: r.slow }] as const))), [runs]);
 
   // The card, asked again after a run and when you come back from closing something.
   const [card, setCard] = useState<ComfyInfo | null>(null);
@@ -359,7 +359,18 @@ function Progress({ run }: { run: FlowRun }) {
       <div className="h-1 rounded-full bg-raised overflow-hidden" role="progressbar" aria-label="How far it is" aria-valuenow={Math.round(run.done * 100)} aria-valuemin={0} aria-valuemax={100}>
         <div className={`h-full rounded-full bg-accent transition-[width] duration-300 ${run.done ? "" : "animate-pulse"}`} style={{ width: `${Math.max(2, run.done * 100)}%` }} />
       </div>
+      {run.slow && <Hot>{run.slow}</Hot>}
     </div>
+  );
+}
+
+/** The card holds itself back: the time says little about the model. */
+function Hot({ children }: { children: string }) {
+  return (
+    <p className="flex items-start gap-1.5 mt-1.5 text-[12.5px]">
+      <ThermometerSun className="size-3.5 shrink-0 mt-[3px] text-wait" aria-hidden />
+      {children}
+    </p>
   );
 }
 
@@ -385,12 +396,13 @@ function useResults(opened: Opened, runs: FlowRun[]): Found[] {
   }, [files, runs, taskId]);
 }
 
-function Results({ results, took, running, waiting, recipeKind, onChange, onShape }: { results: Found[]; took: Map<string, string>; running: boolean; waiting: boolean; recipeKind: "image" | "audio" | "model"; onChange: (c: Found) => void; onShape: (c: Found) => void }) {
+function Results({ results, took, running, waiting, recipeKind, onChange, onShape }: { results: Found[]; took: Map<string, { time: string; slow: string | null }>; running: boolean; waiting: boolean; recipeKind: "image" | "audio" | "model"; onChange: (c: Found) => void; onShape: (c: Found) => void }) {
   const [at, setAt] = useState<string | null>(null);
   // Something new is what you look at.
   const top = results[0] && idOf(results[0]);
   useEffect(() => setAt(null), [top]);
   const c = results.find((r) => idOf(r) === at) ?? results[0];
+  const run = c && took.get(c.path);
   if (!c)
     return (
       <div className={`${waiting ? "hidden @3xl:grid" : "grid"} place-items-center rounded-lg border border-dashed border-line text-muted text-[13px] h-[150px] @3xl:h-auto @3xl:aspect-[4/3] @3xl:max-h-[62vh] w-full`}>
@@ -403,7 +415,7 @@ function Results({ results, took, running, waiting, recipeKind, onChange, onShap
       <div className="flex flex-wrap items-center gap-1.5 mt-2">
         <p className="text-[12.5px] truncate flex-1 min-w-[80px]" title={c.path}>
           {c.name}
-          {took.has(c.path) && <span className="text-muted ml-2 tabular-nums">{`took ${took.get(c.path)}`}</span>}
+          {run && <span className="text-muted ml-2 tabular-nums">{`took ${run.time}`}</span>}
         </p>
         {c.kind === "image" && (
           <>
@@ -419,6 +431,7 @@ function Results({ results, took, running, waiting, recipeKind, onChange, onShap
         )}
         <Button small onClick={() => openFile({ taskId: c.taskId, path: c.path, name: c.name })}>Open</Button>
       </div>
+      {run?.slow && <Hot>{run.slow}</Hot>}
       {results.length > 1 && (
         <div className="flex gap-1.5 mt-2.5 overflow-x-auto pb-1" role="group" aria-label="What it made before">
           {results.slice(0, 40).map((r) => (

@@ -26,6 +26,7 @@ mod gpu_whisper;
 mod graph;
 mod habits;
 mod hands;
+mod heat;
 mod instant;
 mod listen;
 mod local;

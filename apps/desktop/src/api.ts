@@ -706,6 +706,8 @@ export interface FlowRun {
   /** When it got the graphics card and when it let go, 0 while it hasn't. */
   began: number;
   ended: number;
+  /** The graphics card holding itself back, which the time alone hides. */
+  slow: string | null;
 }
 /** What a model file is for, read from the file itself. */
 export interface FileLook {

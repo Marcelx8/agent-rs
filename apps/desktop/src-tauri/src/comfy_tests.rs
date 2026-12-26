@@ -91,6 +91,7 @@ fn a_run() -> Run {
         started: 0,
         began: 0,
         ended: 0,
+        slow: None,
     }
 }
 

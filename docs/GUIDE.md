@@ -290,6 +290,8 @@ By voice, with one open: "set the prompt to a fox in the snow", "make it wider",
 
 **Versions.** Songs need ComfyUI 0.49 or newer, and the page says so when yours is older. With PyTorch before 2.8, or CUDA before 13, ComfyUI leaves its faster code off: the page then says **Slower than it could be** at the bottom.
 
+**A hot card.** A graphics card that gets too hot slows itself down, sometimes to a quarter of its speed. With an NVIDIA card, {app} says so under the progress bar and beside the time a run took, so a slow run on a hot laptop isn't mistaken for a slow model.
+
 For a photo to 3D, use one object, all of it inside the picture. The result opens in the Studio and exports as `.glb`; it has no skeleton, so it can't be animated as it is. Songs are made with ACE Music, whose licence asks for the credit you see under them and allows selling what you make below a yearly revenue of USD 500,000.
 
 If {app} and your local language model share one graphics card, stop that model before a big workflow.

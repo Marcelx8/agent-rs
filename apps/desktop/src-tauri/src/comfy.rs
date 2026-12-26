@@ -530,6 +530,8 @@ pub struct Run {
     /// When its turn came, and when it ended. 0: not yet.
     pub began: u64,
     pub ended: u64,
+    /// The graphics card holding itself back, which the time alone hides.
+    pub slow: Option<String>,
 }
 
 impl Run {
@@ -867,6 +869,7 @@ async fn start(app: &AppHandle, core: &Arc<Core>, s: Start) -> Result<Run, Strin
         started: agent_store::now_ms(),
         began: 0,
         ended: 0,
+        slow: None,
     };
     let stop = Arc::new(AtomicBool::new(false));
     app.state::<Comfy>().put(run.clone(), stop.clone());
@@ -875,13 +878,20 @@ async fn start(app: &AppHandle, core: &Arc<Core>, s: Start) -> Result<Run, Strin
     tauri::async_runtime::spawn(async move {
         let flow = s.flow.clone();
         let mut run = shown;
+        let mut heat = None;
         let ended = follow(&server, &flow, &mut run, hears, &stop, |r| {
-            app.state::<Comfy>().set(r);
-            let _ = app.emit("comfy-run", r);
+            let mut r = r.clone();
+            if r.state == RunState::Running {
+                // ComfyUI is on this computer, so its card is this one's.
+                r.slow = heat.get_or_insert_with(|| crate::heat::watch(end.clone())).lock().unwrap().now();
+            }
+            app.state::<Comfy>().set(&r);
+            let _ = app.emit("comfy-run", &r);
         })
         .await;
         end.store(true, Ordering::Relaxed);
         run.ended = agent_store::now_ms();
+        run.slow = heat.and_then(|h| h.lock().unwrap().after());
         finish(&app, &server, &s, &mut run, ended).await;
         app.state::<Comfy>().set(&run);
         let _ = app.emit("comfy-run", &run);
@@ -1088,9 +1098,10 @@ fn report(app: &AppHandle, core: &Arc<Core>, s: &Start, run: &Run) {
         RunState::Done => {
             let made: Vec<_> = run.made.iter().map(|m| m.path.as_str()).collect();
             format!(
-                "[agent-rs] ComfyUI finished {name}{}. It made: {}. The user sees it in the Studio; look at a picture yourself only if you need to judge it.",
+                "[agent-rs] ComfyUI finished {name}{}. It made: {}.{} The user sees it in the Studio; look at a picture yourself only if you need to judge it.",
                 run.took().map_or(String::new(), |t| format!(" in {t}")),
-                if made.is_empty() { "nothing".into() } else { made.join(", ") }
+                if made.is_empty() { "nothing".into() } else { made.join(", ") },
+                run.slow.as_ref().map_or(String::new(), |s| format!(" {s}"))
             )
         }
         RunState::Stopped => format!("[agent-rs] The user stopped the ComfyUI run of {name}."),
