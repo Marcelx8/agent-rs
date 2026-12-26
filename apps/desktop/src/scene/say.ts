@@ -3,7 +3,7 @@
 import { nameIn, plain } from "../controls.ts";
 import { dropPart, LIGHTS, paint, recolour, withPart, FINISHES, type Finish, type Scene } from "./scene.ts";
 
-export const SAYS = ["make the scarf red", "light it like sunset", "brighter", "make the backpack bigger", "hide the leaf", "make the boots glossy", "play the wave", "show it from the side", "undo", "export it"];
+export const SAYS = ["make the scarf red", "light it like sunset", "brighter", "make the backpack bigger", "hide the leaf", "make the boots glossy", "play the wave", "show it from the side", "undo", "undo everything", "export it"];
 
 const COLOURS: Record<string, string> = {
   red: "#d23b34", orange: "#ec7f2a", yellow: "#f2c335", gold: "#d6a441", green: "#4f9d4a", mint: "#8fd8b4", teal: "#2a9d8f", blue: "#3a74d8", navy: "#22356b", purple: "#7b4fc4", violet: "#7b4fc4", pink: "#ee7fae", brown: "#7a4e2d", black: "#1d1e22", white: "#f4f2ec", grey: "#8b9099", gray: "#8b9099", silver: "#c3c8d0", cream: "#f1e4c8", beige: "#d9c4a0", turquoise: "#3cc8c0", maroon: "#7a2432", olive: "#7a7f35", copper: "#b8693d",
@@ -21,11 +21,12 @@ export type Heard =
   | { scene: Scene; said: string }
   | { view: "front" | "side" | "top" | "fit" | "spin" | "wire" | "grid"; said: string }
   | { play: string | null; said: string }
-  | { act: "undo" | "redo" | "glb" | "png" | "pick"; name?: string; said: string };
+  | { act: "undo" | "redo" | "restore" | "glb" | "png" | "pick"; name?: string; said: string };
 
 export function hearScene(s: Scene, text: string, picked: string | null): Heard | null {
   const t = plain(text);
   if (!t || t.split(" ").length > 14) return null;
+  if (/^(undo (everything|it all|all( of)?( it| that)?)|take back all my changes|put (it|everything) (all )?back (to )?(how|the way) it was)$/.test(t)) return { act: "restore", said: "Back to how it was" };
   if (/^(undo|go back|put (it|that) back)( that| it)?$/.test(t)) return { act: "undo", said: "Undone" };
   if (/^redo( that| it)?$/.test(t)) return { act: "redo", said: "Done again" };
   if (/\b(export|save)\b/.test(t) && !/\bas a? ?(png|picture|image)\b/.test(t)) return { act: "glb", said: "Exporting it as a GLB file" };

@@ -3,9 +3,9 @@
 import { numberIn, plain } from "../controls.ts";
 import { knob, setKnob, shapeAt, SHAPES, valueOf, type Flow, type Knob } from "./flow.ts";
 
-export const SAYS = ["run it", "another one", "stop", "set the prompt to a fox in the snow", "add soft fog to the prompt", "make it wider", "make it square", "30 steps", "show the nodes", "undo", "open ComfyUI"];
+export const SAYS = ["run it", "another one", "stop", "set the prompt to a fox in the snow", "add soft fog to the prompt", "make it wider", "make it square", "30 steps", "show the nodes", "undo", "undo everything", "open ComfyUI"];
 
-export type Heard = { flow: Flow; said: string } | { act: "run" | "another" | "stop" | "undo" | "redo" | "nodes" | "simple" | "comfy"; said: string };
+export type Heard = { flow: Flow; said: string } | { act: "run" | "another" | "stop" | "undo" | "redo" | "restore" | "nodes" | "simple" | "comfy"; said: string };
 
 export function hearFlow(f: Flow, knobs: Knob[], text: string): Heard | null {
   const has = (name: string) => !!knob(knobs, name);
@@ -21,6 +21,7 @@ export function hearFlow(f: Flow, knobs: Knob[], text: string): Heard | null {
 
   const t = plain(text);
   if (!t || t.split(" ").length > 10) return null;
+  if (/^(undo (everything|it all|all( of)?( it| that)?)|take back all my changes|put (it|everything) (all )?back (to )?(how|the way) it was)$/.test(t)) return { act: "restore", said: "Back to how it was" };
   if (/^(undo|go back|put (it|that) back)( that| it)?$/.test(t)) return { act: "undo", said: "Undone" };
   if (/^redo( that| it)?$/.test(t)) return { act: "redo", said: "Done again" };
   if (/^(stop|cancel|abort)( (it|that|this|the run|making it))?$/.test(t)) return { act: "stop", said: "Stopping" };

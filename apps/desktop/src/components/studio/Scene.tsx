@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Box, Camera, Download, Eye, EyeOff, Grid3x3, ImageDown, Maximize, Pause, PenLine, Play, Redo2, RotateCw, Trash2, Triangle, Undo2, X } from "lucide-react";
+import { Box, Camera, Download, Eye, EyeOff, Grid3x3, ImageDown, Maximize, Pause, PenLine, Play, RotateCw, Trash2, Triangle, X } from "lucide-react";
 import { api, type Opened } from "../../api";
 import { offer } from "../../controls";
 import { buildScene, toGlb, type Kept } from "../../scene/build";
@@ -10,7 +10,7 @@ import { clock, count, partNote, pictureNote, type ModelFacts } from "../../stud
 import { Button, IconButton, Segments } from "../ui";
 import { useDraft } from "./draft";
 import { Bar, css, Facts, Gap, Menu, Tool, useStudio, whereIs } from "./parts";
-import { Dial, Problems, Swatch } from "./pieces";
+import { Changes, Dial, Problems, Swatch } from "./pieces";
 import { Stage, type Look } from "./stage";
 
 const read = (text: string) => {
@@ -26,7 +26,7 @@ type Pane = "colours" | "light" | "parts";
 
 export function SceneView({ opened, version }: { opened: Opened; version: number }) {
   const { task, tell, shoot, fail } = useStudio();
-  const { value: scene, problems, change, undo, redo, canUndo, canRedo } = useDraft(opened, version, read, writeScene);
+  const { value: scene, problems, change, draft } = useDraft(opened, version, read, writeScene);
   const host = useRef<HTMLDivElement>(null);
   const stage = useRef<Stage | null>(null);
   const kept = useRef<Kept>(new Map());
@@ -108,7 +108,7 @@ export function SceneView({ opened, version }: { opened: Opened; version: number
       if (h.view === "fit") stage.current?.fit();
       else if (h.view === "spin" || h.view === "wire" || h.view === "grid") flip(h.view);
       else stage.current?.face(h.view);
-    } else if (h.act === "undo" || h.act === "redo") return (h.act === "undo" ? undo : redo)() ? h.said : `Nothing to ${h.act}`;
+    } else if (h.act === "undo" || h.act === "redo" || h.act === "restore") return draft[h.act]() ? h.said : h.act === "restore" ? "It is how it was" : `Nothing to ${h.act}`;
     else if (h.act === "pick") setPicked(h.name!);
     else void make(h.act);
     return h.said;
@@ -130,12 +130,7 @@ export function SceneView({ opened, version }: { opened: Opened; version: number
   return (
     <>
       <Bar>
-        <Tool label="Undo (Ctrl+Z)" onClick={undo} disabled={!canUndo}>
-          <Undo2 />
-        </Tool>
-        <Tool label="Redo (Ctrl+Y)" onClick={redo} disabled={!canRedo}>
-          <Redo2 />
-        </Tool>
+        <Changes draft={draft} />
         <span className="w-px h-5 bg-line mx-1" />
         <Tool label="Fit in view" onClick={() => (setPicked(null), stage.current?.fit())}>
           <Maximize />

@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AudioLines, ChevronLeft, ChevronRight, Copy, Download, FileMusic, Headphones, PenLine, Play, Plus, Redo2, Square, Trash2, Undo2, Volume2, VolumeX } from "lucide-react";
+import { AudioLines, ChevronLeft, ChevronRight, Copy, Download, FileMusic, Headphones, PenLine, Play, Plus, Square, Trash2, Volume2, VolumeX } from "lucide-react";
 import { api, type Opened } from "../../api";
 import { addTrack, BAR, copyPart, dropPart, dropTrack, DRUMS, harder, hold, isDrum, noteName, partOf, readBeat, rowsFor, shift, songTime, stepsOf, toggle, TONES, withBars, withHard, withTrack, writeBeat, type Beat, type Note, type Part, type Sound, type Track } from "../../beat/beat";
 import { Player, songAt, type Where } from "../../beat/player";
@@ -11,8 +11,8 @@ import { openFile } from "../../state";
 import { clock } from "../../studio";
 import { Button, IconButton, Segments, TextInput } from "../ui";
 import { useDraft } from "./draft";
-import { Bar, Facts, Gap, Menu, Tool, useStudio, whereIs } from "./parts";
-import { Dial, Problems } from "./pieces";
+import { Bar, Facts, Gap, Menu, useStudio, whereIs } from "./parts";
+import { Changes, Dial, Problems } from "./pieces";
 
 const read = (text: string) => {
   const { beat, problems } = readBeat(text);
@@ -34,7 +34,7 @@ const percent = (v: number) => `${Math.round(v * 100)}%`;
 
 export function BeatView({ opened, version }: { opened: Opened; version: number }) {
   const { task, tell, fail } = useStudio();
-  const { value: beat, problems, change, undo, redo, canUndo, canRedo } = useDraft(opened, version, read, writeBeat);
+  const { value: beat, problems, change, draft } = useDraft(opened, version, read, writeBeat);
   const [slot, setSlot] = useState(0);
   const [aside, setLoose] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
@@ -178,7 +178,7 @@ export function BeatView({ opened, version }: { opened: Opened; version: number 
       else if (h.play === "part") (show(h.part!), play("part", { part: h.part }));
       else play(mode);
     } else if ("only" in h) setOnly(h.only);
-    else if (h.act === "undo" || h.act === "redo") return (h.act === "undo" ? undo : redo)() ? h.said : `Nothing to ${h.act}`;
+    else if (h.act === "undo" || h.act === "redo" || h.act === "restore") return draft[h.act]() ? h.said : h.act === "restore" ? "It is how it was" : `Nothing to ${h.act}`;
     else if (h.act === "show") {
       if (h.part) show(h.part);
       if (h.track) setPicked(h.track);
@@ -253,12 +253,7 @@ export function BeatView({ opened, version }: { opened: Opened; version: number 
           {mode === "song" && beat && ` / ${clock(songTime(beat))}`}
         </span>
         <span className="w-px h-5 bg-line mx-1" />
-        <Tool label="Undo (Ctrl+Z)" onClick={undo} disabled={!canUndo}>
-          <Undo2 />
-        </Tool>
-        <Tool label="Redo (Ctrl+Y)" onClick={redo} disabled={!canRedo}>
-          <Redo2 />
-        </Tool>
+        <Changes draft={draft} />
         <Gap />
         {making && <span className="text-[12px] text-muted tabular-nums">{making}</span>}
         <Menu

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Boxes, ChevronDown, Dices, Download, ExternalLink, ImagePlus, Play, Plus, Redo2, Square, TriangleAlert, Undo2, WandSparkles, Workflow, X } from "lucide-react";
+import { Boxes, ChevronDown, Dices, Download, ExternalLink, ImagePlus, Play, Plus, Square, TriangleAlert, WandSparkles, Workflow, X } from "lucide-react";
 import { api, type ComfyInfo, type Creation, type FlowLook, type FlowRun, type ModelNeed, type Opened } from "../../api";
 import { newFlow, pickPicture } from "../../comfy/make";
 import { knob, madeBy, newSeed, plainValue, readFlow, setInput, setKnob, SHAPES, usesAceMusic, valueOf, wholeNumber, writeFlow, type Flow } from "../../comfy/flow";
@@ -14,8 +14,8 @@ import { Button, IconButton, inputClass, Segments, TextInput } from "../ui";
 import { useDraft } from "./draft";
 import { Still } from "./FileItem";
 import { NodeMap } from "./FlowNodes";
-import { Bar, Facts, Gap, Menu, Tool, useStudio, whereIs } from "./parts";
-import { Dial, Problems } from "./pieces";
+import { Bar, Facts, Gap, Menu, useStudio, whereIs } from "./parts";
+import { Changes, Dial, Problems } from "./pieces";
 import { useMedia } from "./Video";
 
 const read = (text: string) => {
@@ -35,7 +35,7 @@ const busy = (r: FlowRun | undefined) => r?.state === "waiting" || r?.state === 
 
 export function FlowView({ opened, version }: { opened: Opened; version: number }) {
   const { task, tell, fail } = useStudio();
-  const { value: flow, problems, change, undo, redo, canUndo, canRedo } = useDraft(opened, version, read, writeFlow);
+  const { value: flow, problems, change, draft } = useDraft(opened, version, read, writeFlow);
   const [page, setPage] = useState<Page>(lastPage);
   const [look, setLook] = useState<FlowLook | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
@@ -158,7 +158,7 @@ export function FlowView({ opened, version }: { opened: Opened; version: number 
     } else if (h.act === "run" || h.act === "another") {
       if (stop) return `${stop}.`.replace("..", ".");
       void start(h.act === "another");
-    } else if (h.act === "undo" || h.act === "redo") return (h.act === "undo" ? undo : redo)() ? h.said : `Nothing to ${h.act}`;
+    } else if (h.act === "undo" || h.act === "redo" || h.act === "restore") return draft[h.act]() ? h.said : h.act === "restore" ? "It is how it was" : `Nothing to ${h.act}`;
     else if (h.act === "comfy") void api.comfyOpen().catch(fail);
     else go(h.act);
     return h.said;
@@ -197,12 +197,7 @@ export function FlowView({ opened, version }: { opened: Opened; version: number 
           </Button>
         )}
         <span className="w-px h-5 bg-line mx-1" />
-        <Tool label="Undo (Ctrl+Z)" onClick={undo} disabled={!canUndo}>
-          <Undo2 />
-        </Tool>
-        <Tool label="Redo (Ctrl+Y)" onClick={redo} disabled={!canRedo}>
-          <Redo2 />
-        </Tool>
+        <Changes draft={draft} />
         <Gap />
         <Segments label="How it's shown" value={page} onChange={go} options={PAGES} />
         <Menu

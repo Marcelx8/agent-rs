@@ -1,6 +1,33 @@
 // Small controls the Studio's makers share: a slider on one line, a colour, and a list of mistakes.
-import { TriangleAlert } from "lucide-react";
+import { Check, Redo2, RotateCcw, TriangleAlert, Undo2 } from "lucide-react";
 import { Button } from "../ui";
+import type { Draft } from "./draft";
+import { Tool } from "./parts";
+
+/** Undo, redo, whether your change is in the file, and the way back. */
+export function Changes({ draft }: { draft: Draft }) {
+  const { saved, changed } = draft;
+  const done = saved === "saved" || (changed && !saved);
+  return (
+    <>
+      <Tool label="Undo (Ctrl+Z)" onClick={draft.undo} disabled={!draft.canUndo}>
+        <Undo2 />
+      </Tool>
+      <Tool label="Redo (Ctrl+Y)" onClick={draft.redo} disabled={!draft.canRedo}>
+        <Redo2 />
+      </Tool>
+      {changed && (
+        <Tool label="Put the file back to how it was before your changes" onClick={draft.restore}>
+          <RotateCcw />
+        </Tool>
+      )}
+      <span role="status" title="Your changes go into the file by themselves. Opening and looking changes nothing." className={`flex items-center gap-1 px-1 text-[12px] whitespace-nowrap ${saved === "failed" ? "text-err-ink" : "text-muted"}`}>
+        {done && <Check className="size-3.5" aria-hidden />}
+        {saved === "saving" ? "Saving…" : saved === "failed" ? "Not saved" : changed ? "Saved in the file" : done ? "As it was" : "Saves as you go"}
+      </span>
+    </>
+  );
+}
 
 export function Dial({ label, value, min, max, step, show, onChange }: { label: string; value: number; min: number; max: number; step: number; show: (v: number) => string; onChange: (v: number) => void }) {
   return (

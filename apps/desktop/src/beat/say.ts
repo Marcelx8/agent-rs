@@ -4,13 +4,13 @@
 import { nameIn, numberIn, plain } from "../controls.ts";
 import { addTrack, BAR, copyPart, dropPart, dropTrack, isDrum, partOf, stepsOf, transpose, withBars, withLine, withTrack, type Beat, type Sound, type Track } from "./beat.ts";
 
-export const SAYS = ["play", "loop the chorus", "faster", "set the tempo to 100", "more swing", "louder drums", "mute the bass", "only the drums", "bring everything back", "more echo on the melody", "add a cowbell", "put a clap on every fourth step", "copy the verse", "up two semitones", "undo", "export it"];
+export const SAYS = ["play", "loop the chorus", "faster", "set the tempo to 100", "more swing", "louder drums", "mute the bass", "only the drums", "bring everything back", "more echo on the melody", "add a cowbell", "put a clap on every fourth step", "copy the verse", "up two semitones", "undo", "undo everything", "export it"];
 
 export type Heard =
   | { beat: Beat; said: string; part?: string; track?: string }
   | { play: "part" | "song" | "stop" | "again"; part?: string; said: string }
   | { only: string[]; said: string }
-  | { act: "undo" | "redo" | "wav" | "mid" | "show"; part?: string; track?: string; said: string };
+  | { act: "undo" | "redo" | "restore" | "wav" | "mid" | "show"; part?: string; track?: string; said: string };
 
 const SOUNDS: [RegExp, Sound][] = [
   [/\bopen ?hats?\b/, "openhat"], [/\b(hi ?)?hats?\b/, "hat"], [/\bkicks?\b|\bbass drum\b/, "kick"], [/\bsnares?\b/, "snare"], [/\bclaps?\b/, "clap"], [/\brim(shots?)?\b/, "rim"], [/\btoms?\b/, "tom"], [/\bshakers?\b/, "shaker"], [/\bcrash|cymbals?\b/, "crash"], [/\bcow ?bells?\b/, "cowbell"], [/\bsub\b/, "sub"], [/\bbass(line)?\b/, "bass"], [/\bpianos?\b/, "piano"], [/\bkeys|rhodes\b/, "keys"], [/\bplucks?\b/, "pluck"], [/\bpads?\b/, "pad"], [/\bleads?|synth\b/, "lead"], [/\bbells?\b/, "bell"], [/\borgans?\b/, "organ"], [/\bstrings?|violins?\b/, "strings"],
@@ -36,6 +36,7 @@ function tracksIn(b: Beat, t: string, picked: string | null): Track[] {
 export function hearBeat(b: Beat, text: string, now: { part: string; track: string | null }): Heard | null {
   const t = plain(text);
   if (!t || t.split(" ").length > 14) return null;
+  if (/^(undo (everything|it all|all( of)?( it| that)?)|take back all my changes|put (it|everything) (all )?back (to )?(how|the way) it was)$/.test(t)) return { act: "restore", said: "Back to how it was" };
   if (/^(undo|go back|put (it|that) back)( that| it)?$/.test(t)) return { act: "undo", said: "Undone" };
   if (/^redo( that| it)?$/.test(t)) return { act: "redo", said: "Done again" };
   if (/\bmidi\b/.test(t)) return { act: "mid", said: "Exporting it as MIDI" };

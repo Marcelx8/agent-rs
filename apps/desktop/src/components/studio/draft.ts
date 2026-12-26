@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Opened } from "../../api";
+import { keepText } from "../../keep";
 import { useStudio } from "./parts";
 
 interface Read<T> {
@@ -12,20 +13,46 @@ interface State<T> {
   back: T[];
   ahead: T[];
 }
+/** What the app needs to say about your changes, and to take them back. */
+export interface Draft {
+  undo: () => boolean;
+  redo: () => boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  /** Null until you change something. */
+  saved: null | "saving" | "saved" | "failed";
+  /** Differs from how the file was before you changed it here. */
+  changed: boolean;
+  /** Back to that. It's a step of undo as well. */
+  restore: () => boolean;
+}
+/**
+ * The files changed here since the app started, as they were before that, and
+ * as they were saved last. Closing one and coming back keeps the way back.
+ */
+const before = new Map<string, { base: string; last: string }>();
 const MOST = 100;
 /** Changes this close together on the same thing are one step of undo: a drag. */
 const ONE_STEP = 900;
 
 /**
- * An open file you can change. It saves as you go, undo takes back a step at
- * a time, and when a session writes the file, its version comes in as one
+ * An open file you can change. It saves as you go, and only what you changed:
+ * opening and looking never writes. Undo takes back a step at a time, and when a session writes the file, its version comes in as one
  * more step, so nothing either of you did is lost.
  */
 export function useDraft<T>(opened: Opened, version: number, read: (text: string) => Read<T>, write: (value: T) => string) {
   const { fail } = useStudio();
   const [state, setState] = useState<State<T>>({ now: null, problems: [], back: [], ahead: [] });
-  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState<Draft["saved"]>(null);
   const { taskId, path, url } = opened;
+  const file = `${taskId} ${path}`;
+  const norm = useCallback(
+    (text: string) => {
+      const v = read(text).value;
+      return v == null ? null : write(v);
+    },
+    [read, write],
+  );
   const now = useRef(state);
   now.current = state;
   const disk = useRef({ text: "", seen: 0 });
@@ -40,18 +67,26 @@ export function useDraft<T>(opened: Opened, version: number, read: (text: string
     if (busy.current) await busy.current;
     const value = now.current.now;
     if (value == null) return;
-    const text = write(value);
-    if (text === disk.current.text) return;
+    const base = before.get(file)?.base ?? disk.current.text;
+    const text = keepText(base, write(value), norm);
+    if (text === disk.current.text) return void (live.current && setSaved("saved"));
+    if (live.current) setSaved("saving");
     const job = api.studioSave(taskId, path, text, disk.current.seen).then(
-      ({ at }) => void (disk.current = { text, seen: at[0] }),
-      (e) => void (live.current && fail(e)),
+      ({ at }) => {
+        disk.current = { text, seen: at[0] };
+        before.set(file, { base, last: text });
+        return "saved" as const;
+      },
+      (e) => {
+        if (live.current) fail(e);
+        return "failed" as const;
+      },
     );
-    busy.current = job;
-    if (live.current) setSaving(true);
-    await job;
+    busy.current = job.then(() => undefined);
+    const how = await job;
     busy.current = null;
-    if (live.current) setSaving(false);
-  }, [taskId, path, write, fail]);
+    if (live.current) setSaved(how);
+  }, [taskId, path, file, write, norm, fail]);
 
   useEffect(() => {
     let on = true;
@@ -62,6 +97,8 @@ export function useDraft<T>(opened: Opened, version: number, read: (text: string
       if (!on || text === disk.current.text) return;
       const got = read(text);
       disk.current = { text, seen };
+      // Someone else's version: that's the one to go back to from now on.
+      if (before.get(file)?.last !== text) before.set(file, { base: text, last: text });
       window.clearTimeout(timer.current);
       last.current.key = "";
       setState((s) => (got.value ? { now: got.value, problems: got.problems, back: s.now ? [...s.back, s.now].slice(-MOST) : [], ahead: [] } : { ...s, problems: got.problems }));
@@ -100,6 +137,7 @@ export function useDraft<T>(opened: Opened, version: number, read: (text: string
     },
     [later],
   );
+  /** One step, back or ahead. */
   const step = useCallback(
     (way: "back" | "ahead") => {
       const s = now.current;
@@ -114,6 +152,14 @@ export function useDraft<T>(opened: Opened, version: number, read: (text: string
     },
     [later],
   );
+  const restore = useCallback(() => {
+    const kept = before.get(file);
+    const old = kept && read(kept.base).value;
+    const value = now.current.now;
+    if (old == null || value == null || write(old) === write(value)) return false;
+    change(old);
+    return true;
+  }, [file, read, write, change]);
   const undo = useCallback(() => step("back"), [step]);
   const redo = useCallback(() => step("ahead"), [step]);
 
@@ -130,5 +176,7 @@ export function useDraft<T>(opened: Opened, version: number, read: (text: string
     return () => window.removeEventListener("keydown", f);
   }, [undo, redo]);
 
-  return { value: state.now, problems: state.problems, change, undo, redo, canUndo: state.back.length > 0, canRedo: state.ahead.length > 0, saving, save };
+  const kept = before.get(file);
+  const draft: Draft = { undo, redo, canUndo: state.back.length > 0, canRedo: state.ahead.length > 0, saved, changed: !!kept && kept.base !== kept.last, restore };
+  return { value: state.now, problems: state.problems, change, draft };
 }
