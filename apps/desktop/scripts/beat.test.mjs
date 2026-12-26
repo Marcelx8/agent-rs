@@ -25,6 +25,15 @@ test("notes and their names go both ways", () => {
   assert.equal(noteName(60), "C4");
 });
 
+test("loud and soft are read on either side of the length", () => {
+  const play = (line) => readBeat(JSON.stringify({ bpm: 90, tracks: [{ name: "keys", sound: "keys" }], parts: { A: { bars: 1, keys: line } }, song: ["A"] }));
+  const [end, middle] = ["C3+E3:4~ .:4 A2:8!", "C3+E3~:4 .:4 A2!:8"].map(play);
+  assert.deepEqual([end.problems, middle.problems], [[], []]);
+  assert.deepEqual(middle.beat, end.beat);
+  assert.deepEqual(end.beat.parts[0].lines.keys.map((n) => [n.at, n.long, n.hard]), [[0, 4, 0.5], [0, 4, 0.5], [8, 8, 1.25]]);
+  assert.match(writeBeat(middle.beat), /C3\+E3:4~ \.:4 A2:8!/);
+});
+
 test("a step goes on and off again", () => {
   const drum = beat.tracks.find((t) => t.sound === "kick").name;
   const part = beat.parts[0].name;

@@ -43,7 +43,7 @@ Write `<name>.beat.json` in the project. The Studio plays it, draws it as a grid
 
 - **Time:** 4/4, a bar is 16 steps. Spaces and `|` in a drum line are only for reading. A line shorter than its part repeats, so one bar of hats is enough.
 - **Drums:** kick, snare, clap, hat, openhat, rim, tom, shaker, crash, cowbell. `x` hit, `X` loud, `o` soft, `.` nothing.
-- **Notes:** bass, sub, keys, piano, pluck, pad, lead, bell, organ, strings. `A2:4` holds four steps, `C3+E3+G3:8` is a chord, `.:4` rests four steps, `!` after it is loud, `~` is soft. Sharps `C#3`, flats `Eb3`. C4 is middle C.
+- **Notes:** bass, sub, keys, piano, pluck, pad, lead, bell, organ, strings. `A2:4` holds four steps, `C3+E3+G3:8` is a chord, `.:4` rests four steps, a last `!` is loud and a last `~` soft: `A2:4!`, `C3+E3:8~`. Sharps `C#3`, flats `Eb3`. C4 is middle C.
 - **Per track:** `level`, `tone` (dark to bright), `space` (room), `echo` go from 0 to 1; `pan` from -1 to 1; `tune` in semitones; `mute`. `file` plays a sound file from beside the beat instead: `"file": "clap.wav"`.
 - **Limits:** 24 tracks, 24 parts of up to 32 bars, 40 to 240 bpm, `swing` 0 to 1.
 

@@ -24,6 +24,7 @@ test("says how long a run took", () => {
 
 test("knows an older PyTorch or CUDA that switches the fast code off", () => {
   assert.match(slowCard("2.7.1+cu118"), /PyTorch 2\.7 with CUDA 11\.8/);
+  assert.match(slowCard("2.7.1+cu118"), /only a little slower/);
   assert.match(slowCard("2.7.1+cu130"), /2\.7/);
   assert.match(slowCard("2.12.0+cu128"), /12\.8/);
   assert.equal(slowCard("2.12.0+cu130"), null);

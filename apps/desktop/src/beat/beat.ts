@@ -95,13 +95,15 @@ function readHits(text: string): Note[] | string {
   return Object.assign(out, { steps: at });
 }
 
-/** "A2:4 . . C3+E3:8" for notes: a name, how many steps after a colon, + for a chord. */
+/** "A2:4 . . C3+E3:8!" for notes: a name, how many steps after a colon, + for a
+ *  chord, then ! for loud or ~ for soft. That mark is also read before the colon. */
 function readNotes(text: string): Note[] | string {
   const out: Note[] = [];
   let at = 0;
   for (const word of text.split(/[\s|,]+/).filter(Boolean)) {
-    const m = /^(.+?)(?::(\d+))?([!~]?)$/.exec(word)!;
-    const long = Math.min(256, Math.max(1, Number(m[2] ?? 1)));
+    const m = /^(.+?)([!~]?)(?::(\d+))?([!~]?)$/.exec(word)!;
+    const long = Math.min(256, Math.max(1, Number(m[3] ?? 1)));
+    const how = m[4] || m[2];
     if (/^[.\-_]+$/.test(m[1])) {
       at += m[1].length > 1 ? m[1].length : long;
       continue;
@@ -109,7 +111,7 @@ function readNotes(text: string): Note[] | string {
     for (const n of m[1].split("+")) {
       const pitch = pitchOf(n);
       if (pitch == null) return `"${n}" isn't a note. Write notes like A2, C#3 or Eb4.`;
-      out.push({ at, long, pitch, hard: m[3] === "!" ? 1.25 : m[3] === "~" ? 0.5 : 1 });
+      out.push({ at, long, pitch, hard: how === "!" ? 1.25 : how === "~" ? 0.5 : 1 });
     }
     at += long;
   }

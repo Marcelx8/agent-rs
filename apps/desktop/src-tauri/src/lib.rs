@@ -17,6 +17,7 @@ mod chat;
 mod checklist;
 mod claude;
 mod collections;
+mod card_use;
 mod comfy;
 mod comfy_home;
 mod companion;
