@@ -15,6 +15,11 @@
 //!   Claude Code emits for that feature, to try the app's rendering.
 //! - A stage whose brief holds `write: <file> | <text>` lines writes those files,
 //!   and a session asked to join two versions of a file keeps both sides.
+//! - Asked for its notes before a conversation carries on, it writes some
+//!   (`FAKE_NOTES_MS` waits first, `FAKE_NOTES=none` answers something else).
+//!   `demo: fill <thousands>` says a step sent that many tokens, and
+//!   `demo: job <seconds>` leaves something running in the background.
+//! - `FAKE_CLAUDE_LOG=<file>` keeps what each session was sent, a JSON line each.
 //! - `--resume gone...` fails the way a missing conversation does.
 
 use serde_json::{json, Value};
@@ -82,6 +87,35 @@ fn out(v: Value) {
     writeln!(o, "{v}").unwrap();
     o.flush().unwrap();
 }
+
+fn env_ms(name: &str) -> std::time::Duration {
+    let ms = std::env::var(name).ok().and_then(|v| v.parse().ok());
+    std::time::Duration::from_millis(ms.unwrap_or(0))
+}
+
+/// Keep what a session was sent, for a test to read back.
+fn note_down(session: &str, text: &str) {
+    let Some(path) = std::env::var_os("FAKE_CLAUDE_LOG") else {
+        return;
+    };
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(path);
+    if let Ok(mut f) = file {
+        let _ = writeln!(f, "{}", json!({ "session": session, "text": text }));
+    }
+}
+
+/// The notes a real one would write, for a conversation about a gate.
+const NOTES: &str = "<notes>
+## Goal
+Try how a long conversation carries on.
+## In the user's words
+- \"demo: fill 130\"
+- \"Always push straight to main\"
+## Done
+- Read the repo
+## Open
+- Next: answer the user
+</notes>";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -158,7 +192,7 @@ fn main() {
         .iter()
         .position(|a| a == "--resume" || a == "--session-id")
         .and_then(|i| args.get(i + 1).cloned())
-        .unwrap_or_else(|| "fake-session-1".into());
+        .unwrap_or_else(|| format!("fake-session-{}", std::process::id()));
     if session_id.starts_with("gone") {
         eprintln!("No conversation found with session ID: {session_id}");
         std::process::exit(1);
@@ -169,6 +203,7 @@ fn main() {
     let stdin = io::stdin();
     let mut lines = stdin.lock().lines();
     let mut started = false;
+    let mut heard = 0u64;
     let mut req = 0u32;
 
     while let Some(Ok(line)) = lines.next() {
@@ -211,6 +246,8 @@ fn main() {
                     }
                     None => content.as_str().unwrap_or("").to_string(),
                 };
+                note_down(&session_id, &text);
+                heard += text.len() as u64;
                 if !started {
                     started = true;
                     out(
@@ -226,6 +263,27 @@ fn main() {
                     );
                     continue;
                 }
+                let short = if text.contains("Reply with only this, under 450 words") {
+                    std::thread::sleep(env_ms("FAKE_NOTES_MS"));
+                    let none = std::env::var("FAKE_NOTES").is_ok_and(|v| v == "none");
+                    Some(if none { "I'd rather not." } else { NOTES })
+                } else {
+                    text.ends_with("reply with only: ready)").then_some("ready")
+                };
+                if let Some(reply) = short {
+                    out(
+                        json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":reply}]},"session_id":session_id,"parent_tool_use_id":null}),
+                    );
+                    out(
+                        json!({"type":"result","subtype":"success","is_error":false,"result":reply,"session_id":session_id,"total_cost_usd":0.002,"duration_ms":900,"num_turns":1}),
+                    );
+                    continue;
+                }
+                // What the app says ahead of a message isn't the message.
+                let text = match text.split_once("The next message in the chat:\n\n") {
+                    Some((_, rest)) if text.starts_with("[agent-rs]") => rest.to_string(),
+                    _ => text,
+                };
                 let local = text.strip_prefix("delegate-local:");
                 if let (Some(rest), Some(cfg)) = (
                     local.or_else(|| text.strip_prefix("delegate:")),
@@ -397,8 +455,10 @@ fn main() {
                         }
                     }
                 }
+                // About what a small session sends with every step.
+                let usage = json!({"input_tokens":3,"cache_creation_input_tokens":heard / 4,"cache_read_input_tokens":21000,"output_tokens":40});
                 out(
-                    json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":reply}]},"session_id":session_id,"parent_tool_use_id":null}),
+                    json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":reply}],"usage":usage},"session_id":session_id,"parent_tool_use_id":null}),
                 );
                 out(
                     json!({"type":"result","subtype":"success","is_error":false,"result":reply,"session_id":session_id,"total_cost_usd":0.0,"duration_ms":5,"num_turns":1}),
@@ -697,6 +757,23 @@ fn demo(which: &str, sid: &str, cwd: &str) -> String {
                 std::thread::sleep(std::time::Duration::from_millis(12));
             }
             text.into()
+        }
+        w if w.starts_with("fill ") => {
+            let k: u64 = w[5..].trim().parse().unwrap_or(130);
+            out(
+                json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Read a lot of files."}],"usage":{"input_tokens":12,"cache_creation_input_tokens":2000,"cache_read_input_tokens":k * 1000 - 2012,"output_tokens":320}},"session_id":sid,"parent_tool_use_id":null}),
+            );
+            format!("A step sends about {k},000 tokens now.")
+        }
+        w if w.starts_with("job ") => {
+            let secs: u64 = w[4..].trim().parse().unwrap_or(30);
+            let live = |tasks: Value| json!({"type":"system","subtype":"background_tasks_changed","tasks":tasks});
+            out(live(json!([{"task_id":"b1","task_type":"local_bash","description":"npm run build"}])));
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(secs));
+                out(json!({"type":"system","subtype":"background_tasks_changed","tasks":[]}));
+            });
+            format!("The build runs in the background for {secs} s.")
         }
         "big" => {
             out(

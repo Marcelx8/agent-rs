@@ -47,7 +47,7 @@ pub fn args(data: &Path, backend: &Backend) -> Vec<String> {
 }
 
 /// Where WSL sees a Windows path: `C:\Users\me` is `/mnt/c/Users/me`.
-fn from_wsl(path: &str) -> Option<String> {
+pub(crate) fn from_wsl(path: &str) -> Option<String> {
     let path = path.strip_prefix(r"\\?\").unwrap_or(path);
     let (drive, rest) = path.split_once(':')?;
     let one = drive.len() == 1 && drive.chars().all(|c| c.is_ascii_alphabetic());

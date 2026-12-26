@@ -1,6 +1,6 @@
 //! Chat mode: headless Claude Code sessions with permission asks in the app.
 
-use crate::{spec_for, Core, CoreState};
+use crate::{carry, spec_for, Core, CoreState};
 use agent_cc::{Agent, ChatSession, Incoming, Mode, PermissionRequest, SessionEvent};
 use agent_core::tools::{verdict, Verdict};
 use serde::Deserialize;
@@ -20,6 +20,8 @@ pub struct ChatRun {
     pub generation: u64,
     /// The person ended it with End session, so its exit isn't a crash.
     pub user_stop: bool,
+    /// Carrying a long conversation on in a fresh session.
+    pub carry: carry::Track,
 }
 
 #[derive(Clone)]
@@ -104,6 +106,7 @@ pub fn ensure_session(
             .args
             .extend(crate::teach::args(&data, &task.backend));
     }
+    launch.env.extend(carry::env(core, &task));
     core.set_live(app, task_id, |l| {
         l.state = "starting".into();
         l.error = None;
@@ -131,6 +134,7 @@ pub fn ensure_session(
             pending: HashMap::new(),
             generation,
             user_stop: false,
+            carry: carry::Track::new(),
         },
     );
     core.record(
@@ -182,6 +186,19 @@ fn turn_cost(seen: f64, total: f64) -> f64 {
     }
 }
 
+/// Add what a turn used to its task.
+pub fn count_cost(app: &AppHandle, core: &Core, id: &str, r: &agent_cc::TurnResult) -> f64 {
+    let mut spent = 0.0;
+    if let Some(total) = r.total_cost_usd.filter(|c| *c > 0.0) {
+        core.update_task(app, id, false, |t| {
+            spent = turn_cost(t.cost_seen, total);
+            t.cost_seen = total;
+            t.total_cost_usd += spent;
+        });
+    }
+    spent
+}
+
 /// Does a stage let this command run without asking? Only a single plain
 /// command that starts with one of its words, never something joined on.
 fn allowed_start(tool: &str, input: &Value, allow: &[String]) -> bool {
@@ -222,6 +239,11 @@ async fn pump(
     // What the left panel says it is doing; only sent when it changes.
     let mut activity: Option<String> = None;
     while let Some(ev) = events.recv().await {
+        if let SessionEvent::Message(m) = &ev {
+            if carry::seen(&app, &core, &task_id, generation, m) {
+                continue;
+            }
+        }
         match ev {
             SessionEvent::Message(Incoming::Init {
                 session_id, model, ..
@@ -307,13 +329,8 @@ async fn pump(
                         json!({ "kind": "net_error", "text": text, "retry": last_prompt(&core, &task_id) }),
                     );
                 }
-                let mut spent = 0.0;
+                let spent = count_cost(&app, &core, &task_id, &r);
                 core.update_task(&app, &task_id, true, |t| {
-                    if let Some(total) = r.total_cost_usd.filter(|c| *c > 0.0) {
-                        spent = turn_cost(t.cost_seen, total);
-                        t.cost_seen = total;
-                        t.total_cost_usd += spent;
-                    }
                     if let Some(text) = &r.result {
                         t.last_result = Some(crate::style::clean(text).chars().take(280).collect());
                     }
@@ -377,15 +394,14 @@ async fn pump(
                     .map(|l| l.state.clone())
                     .unwrap_or_default();
                 let mid_turn = matches!(was.as_str(), "running" | "waiting" | "starting");
-                let (mine, user_stop) = {
+                let (mine, user_stop, carrying) = {
                     let mut chats = core.chats.lock().unwrap();
                     match chats.get(&task_id) {
                         Some(r) if r.generation == generation => {
-                            let stop = r.user_stop;
-                            chats.remove(&task_id);
-                            (true, stop)
+                            let r = chats.remove(&task_id).expect("just seen");
+                            (true, r.user_stop, r.carry)
                         }
-                        _ => (false, false),
+                        _ => (false, false, carry::Track::new()),
                     }
                 };
                 // A process that was already replaced ends quietly: the session goes on.
@@ -395,6 +411,9 @@ async fn pump(
                         &task_id,
                         json!({ "kind": "session_end", "code": code }),
                     );
+                }
+                if carry::died(&app, &core, &task_id, carrying, user_stop) {
+                    break;
                 }
                 if mine && user_stop {
                     // End session: a stop the person asked for, not a crash.
@@ -421,6 +440,7 @@ async fn pump(
                     // Start the next message as a new conversation, so the user isn't
                     // stuck retrying a session Claude can't open. The history stays in the log.
                     core.update_task(&app, &task_id, false, |t| t.session_id = None);
+                    carry::lost(&app, &core, &task_id);
                     core.record(
                         &app,
                         &task_id,
@@ -917,15 +937,39 @@ pub fn send_content(
     if core.task(task_id)?.agent == Agent::Local {
         return crate::local::send(app, core, task_id, entry);
     }
-    let session = ensure_session(app, core, task_id)?;
+    carry::before_send(app, core, task_id);
+    ensure_session(app, core, task_id)?;
     core.record(app, task_id, entry);
-    session
-        .send_prompt_with_images(text, images)
-        .map_err(|e| e.to_string())?;
+    pass_on(app, core, task_id, text, images, 1)?;
     core.update_task(app, task_id, true, |_| {});
     core.set_live(app, task_id, |l| l.auth_error = false);
     refresh_live(app, core, task_id, Some("running"));
     Ok(())
+}
+
+/// Hand a message that's already in the log to the session, with what a fresh
+/// one has to know first. `unsent` messages in the log haven't gone out yet,
+/// this one included.
+pub fn pass_on(
+    app: &AppHandle,
+    core: &Arc<Core>,
+    task_id: &str,
+    text: &str,
+    images: &[Value],
+    unsent: usize,
+) -> Result<(), String> {
+    let session = ensure_session(app, core, task_id)?;
+    if carry::hold(core, task_id, text, images) {
+        return Ok(());
+    }
+    let sent = match carry::ahead(core, task_id, unsent) {
+        Some(first) if text.starts_with('/') => {
+            return carry::seed_first(core, task_id, &session, &first, text, images);
+        }
+        Some(first) => session.send_prompt_with_images(&format!("{first}{text}"), images),
+        None => session.send_prompt_with_images(text, images),
+    };
+    sent.map_err(|e| e.to_string())
 }
 
 /// The plain text of an assistant message.
@@ -966,6 +1010,7 @@ pub fn restart_idle(app: &AppHandle, core: &Core) {
             .iter()
             .filter(|(id, run)| {
                 run.pending.is_empty()
+                    && run.carry.hidden.is_none()
                     && !live
                         .get(*id)
                         .is_some_and(|l| l.state == "running" || l.state == "starting")
@@ -1029,9 +1074,14 @@ pub async fn new_conversation(
             core.chats.lock().unwrap().insert(task_id, run);
             return Err("Answer the waiting question first.".into());
         }
+        if run.carry.hidden.is_some() {
+            core.chats.lock().unwrap().insert(task_id, run);
+            return Err("It's just saving its notes. Try again in a moment.".into());
+        }
         run.session.kill().await;
     }
     core.update_task(&app, &task_id, false, |t| t.session_id = None);
+    carry::cleared(&app, &core, &task_id);
     core.record(
         &app,
         &task_id,
@@ -1135,6 +1185,9 @@ pub fn interrupt(app: &AppHandle, core: &Core, task_id: &str) -> Result<(), Stri
         .map(|r| r.session.clone());
     if let Some(s) = session {
         s.interrupt().map_err(|e| e.to_string())?;
+        if carry::interrupted(app, core, task_id) {
+            return Ok(());
+        }
         core.record(
             app,
             task_id,
@@ -1158,56 +1211,6 @@ pub async fn stop_task(core: CoreState<'_>, task_id: String) -> Result<(), Strin
         s.kill().await;
     }
     Ok(())
-}
-
-/// Set the main session's long conversation aside and start a new one that
-/// picks up from its notes and the session list, so it stays fast and never
-/// has to compact. The old conversation stays in the log above.
-#[tauri::command]
-pub async fn fresh_start(
-    app: AppHandle,
-    core: CoreState<'_>,
-    task_id: String,
-) -> Result<(), String> {
-    let core = core.inner().clone();
-    let task = core.task(&task_id)?;
-    if task.role.as_deref() != Some("main") {
-        return Err("Only the main session starts fresh.".into());
-    }
-    if core
-        .live
-        .lock()
-        .unwrap()
-        .get(&task_id)
-        .is_some_and(|l| matches!(l.state.as_str(), "running" | "starting" | "waiting"))
-    {
-        return Err(
-            "Wait for the main session to finish its turn, or answer what it's waiting on, first."
-                .into(),
-        );
-    }
-    let old = core.chats.lock().unwrap().remove(&task_id);
-    if let Some(run) = old {
-        run.session.kill().await;
-    }
-    core.set_live(&app, &task_id, |l| {
-        l.state = "stopped".into();
-        l.error = None;
-    });
-    core.update_task(&app, &task_id, false, |t| t.session_id = None);
-    core.record(
-        &app,
-        &task_id,
-        json!({ "kind": "notice", "text": "Fresh start. The main session picks up from its notes and the session list.", "reset": true }),
-    );
-    let text = "[agent-rs] Fresh start. The user set the earlier conversation aside to keep you fast. Read NOTES.md (your Sessions index and decisions) and call list_sessions to see where each session stands. Then reply with one line saying you're caught up.";
-    send_text(
-        &app,
-        &core,
-        &task_id,
-        text,
-        json!({ "kind": "update", "text": text, "fresh": true }),
-    )
 }
 
 /// System lines worth keeping in the log: compaction and background work.

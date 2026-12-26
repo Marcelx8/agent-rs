@@ -1,5 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
+  ListRestart,
+  Undo2,
   ArrowUpRight,
   Bot,
   Check,
@@ -22,6 +24,7 @@ import {
   Zap,
   Route,
 } from "lucide-react";
+import { tokens } from "../context";
 import { api, type Ask, type LogEntry, type Task } from "../api";
 import { AGENT_INFO } from "../agents";
 import { money, took, toolSummary, toolTitle } from "../format";
@@ -791,6 +794,8 @@ const EntryRow = memo(function EntryRow({ e, ctx, current, quiet }: { e: LogEntr
       return e.code === 0 || e.code == null ? null : <SystemLine text={`The session ended with exit code ${e.code}.`} tone="err" />;
     case "notice":
       return e.reset ? <Divider icon={<RotateCcw />} text={e.text || "New conversation"} /> : <SystemLine text={e.text} tone={e.tone === "err" ? "err" : undefined} icon={e.tone === "err" ? <CircleAlert /> : undefined} />;
+    case "carry":
+      return <CarriedOn e={e} />;
     case "system":
       if (e.subtype === "compact_boundary")
         return (
@@ -845,6 +850,24 @@ function UserLine({ text }: { text: string }) {
     );
   const name = /<command-name>(.*?)<\/command-name>/.exec(text)?.[1];
   return name ? <SystemLine text={`Ran ${name}`} /> : null;
+}
+
+/** Where the conversation went on in a fresh session: a quiet line, with the notes it took along. */
+function CarriedOn({ e }: { e: LogEntry }) {
+  const from = e.tokens ? ` from ${tokens(e.tokens)} tokens` : "";
+  if (e.back) return <Divider icon={<Undo2 />} text={`Back in the session before${e.tokens ? `, at ${tokens(e.tokens)} tokens` : ""}`} />;
+  return (
+    <details className="group">
+      <summary className="cursor-pointer select-none list-none [&::-webkit-details-marker]:hidden" title="Show the notes it took along">
+        <Divider icon={<ListRestart />} text={`Carried on fresh${from}, with its notes and your latest messages`} />
+      </summary>
+      {e.text && (
+        <div className="rounded-lg border border-line bg-panel px-3.5 py-2.5 mt-1 text-[13px]">
+          <Md text={e.text} />
+        </div>
+      )}
+    </details>
+  );
 }
 
 function Divider({ icon, text }: { icon: ReactNode; text: string }) {

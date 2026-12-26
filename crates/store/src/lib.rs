@@ -110,8 +110,34 @@ pub struct Task {
     /// What was typed in the message box and not sent yet.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub draft: String,
+    /// What its session has to hear before the next message: "fresh" (it
+    /// carries on from the kept notes), "back" (the user returned to an
+    /// earlier one) or "notes" (the user changed them).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tell: Option<String>,
+    /// The sessions this conversation was in before, newest last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<Earlier>,
+    /// Don't carry on in a fresh session before it's this many tokens long.
+    #[serde(default, skip_serializing_if = "none_yet")]
+    pub carry_after: u64,
     pub created_at: u64,
     pub updated_at: u64,
+}
+
+/// A session a conversation was in before it carried on in a fresh one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Earlier {
+    pub session: String,
+    pub at: u64,
+    /// What a step sent by then.
+    #[serde(default)]
+    pub tokens: u64,
+}
+
+fn none_yet(n: &u64) -> bool {
+    *n == 0
 }
 
 fn default_floor() -> Gate {
@@ -238,6 +264,13 @@ pub struct Settings {
     /// a cheaper way to make something. Noticed on this computer.
     #[serde(default = "yes")]
     pub notices: bool,
+    /// A long conversation carries on in a fresh session with kept notes:
+    /// "auto", "ask" (only a tip) or "off".
+    #[serde(default = "default_carry")]
+    pub carry: String,
+    /// How long it may get before that, in thousands of tokens a step.
+    #[serde(default = "default_carry_at")]
+    pub carry_at: u32,
     /// Preferences the user chose to keep, shown and editable in Settings.
     #[serde(default)]
     pub learned: Vec<Learned>,
@@ -428,6 +461,14 @@ pub fn default_comfy_url() -> String {
     "http://127.0.0.1:8188".into()
 }
 
+fn default_carry() -> String {
+    "auto".into()
+}
+
+fn default_carry_at() -> u32 {
+    120
+}
+
 pub fn default_local_url() -> String {
     "http://127.0.0.1:8080".into()
 }
@@ -475,6 +516,8 @@ impl Default for Settings {
             studio_auto: true,
             studio_skills: true,
             notices: true,
+            carry: default_carry(),
+            carry_at: default_carry_at(),
             learned: Vec::new(),
             voice: VoiceSettings::default(),
             images: ImageSettings::default(),
@@ -846,6 +889,9 @@ impl Store {
             cost_seen: 0.0,
             color: Some(least_used(&self.tasks)),
             draft: String::new(),
+            tell: None,
+            earlier: Vec::new(),
+            carry_after: 0,
             created_at: now,
             updated_at: now,
         };

@@ -8,7 +8,7 @@ import { getImages } from "../compose";
 import { setNudge } from "../nudge";
 import { askForSkill, betterTool, closed, loopMethod, may, needsLoop, said, subject, used, type Loop, type Memory, type Tip } from "../notice";
 import { getState, openMethods, selectTask, useApp } from "../state";
-import { contextUse } from "./ContextPanel";
+import { canCarry, contextUse } from "../context";
 import { Button, IconButton } from "./ui";
 
 const KEY = "agentrs.notices";
@@ -53,7 +53,7 @@ async function look(taskId: string, text: string): Promise<Card | null> {
     comfy: true,
     local: !!connections?.local.running,
     tokens: contextUse(log, task.model)?.used ?? 0,
-    quietMs: log.length ? Date.now() - log[log.length - 1].ts : 0,
+    carryAt: settings?.carry === "ask" && canCarry(task) ? settings.carryAt * 1000 : null,
   });
   if (tip && tip.kind in RECIPE) {
     const ready = await comfyReady();
@@ -206,7 +206,7 @@ export function Nudge({ taskId, text, pictures, onError }: { taskId: string; tex
 
 async function go(kind: Tip["kind"], taskId: string, text: string) {
   const task = getState().tasks[taskId];
-  if (kind === "fresh") return task.role === "main" ? api.freshStart(taskId) : api.newConversation(taskId);
+  if (kind === "fresh") return api.carryOn(taskId);
   if (kind === "local") {
     const t = await api.createTask({ name: `${task.name}, local`, cwd: task.cwd, agent: "local", mode: "chat", backend: { kind: "native" }, model: null, level: task.level });
     await api.send(t.id, text);

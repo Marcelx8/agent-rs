@@ -36,9 +36,9 @@ If the main session and its side sessions keep passing updates back and forth wi
 
 Updates also only go to the main session for turns it asked for. If you talk to a side session directly, that conversation stays between you and that session.
 
-### Start fresh
+### Carrying on
 
-When the main session's context passes 70%, the details panel offers **Start fresh** next to **Compact now**. It sets the long conversation aside (it stays in the log above) and starts a new one that reads `NOTES.md` and the session list, then tells you it's caught up. It keeps the main session quick without a compaction.
+You can keep one chat with the main session for weeks. When it gets long, {app} carries it on in a fresh session by itself: see **Context and memory**. The main session then also has its `NOTES.md` and the session list, so it knows what it handed out.
 
 ## Methods
 
@@ -718,9 +718,24 @@ Open sessions pick up a change with your next message: idle sessions restart qui
 
 ## Context and memory
 
-Each Claude session's details panel shows **Context**: how much of the conversation window is in use (200k tokens, or 1M for a `[1m]` model), read from Claude's latest reply. The bar turns amber at 70% and red at 85%. From 70% you get **Compact now** (and, on the main session, **Start fresh**), which sends `/compact` so Claude summarises older turns at a good stopping point instead of mid-task. Claude also compacts by itself near the limit; either way a divider marks the spot.
+Claude sends the whole conversation again with every step it takes: every command it runs and every file it reads. In a chat of days that is most of what you use. So when a Claude chat gets long, {app} carries it on in a fresh session. It stays one chat: a line marks the spot, and nothing you said has to be said again.
 
-What carries across sessions: the preferences it keeps (above), the main session's notes on what it handed out, and each folder's own `CLAUDE.md`. Each session's own conversation is saved and resumed when you reopen the app.
+**What goes along:** short notes (the goal, what you decided in your own words, what's done and open, files, and facts that took work to find) and your latest messages, word for word. Everything said before stays in this chat, and Claude can search a copy of it when it needs an old detail.
+
+**When it happens:** once a step sends about 120k tokens, or from 90k when you've been away for so long that the next message would pay for all of it again. Never during a turn, while something waits for your answer, while a job runs in the background or while Claude has planned to wake itself up. If you type while it writes its notes, your message goes to the fresh session, once.
+
+The details panel shows it all:
+
+- **Context:** what each step sends, how much of that came from the cache (which costs about a tenth), and how far it is from carrying on.
+- **Carry on fresh** does it now, for example when you start on something else. **Compact now** (from 70%) sends `/compact` instead: Claude sums up the older turns and stays in the same session.
+- **Go back to the session before** undoes it. Claude then has everything in mind again, at the old size, and hears what was said since. This works for up to ten sessions back, for as long as Claude Code keeps them (30 days, unless you changed that).
+- **Kept notes** are yours to read, change and clear. What you write under **Always keep** goes along every time, and only you change it.
+
+A line only counts as your words when you typed it. Anything else Claude puts there is moved under "Not in the user's exact words", so text from a page or a file can't become a rule of yours. The notes stay in the app's data folder on this computer, never in your project. Keys and passwords that look like one are taken out, but don't write them there.
+
+**Settings > Sessions > When a conversation gets long** can offer it instead of doing it, or leave it to you, and **Long means** sets the size. This is for Claude's chats. Codex, Gemini, local and terminal sessions, and the stages of a method, work as before.
+
+What carries across different sessions: the preferences it keeps (above), the main session's notes on what it handed out, and each folder's own `CLAUDE.md`. Each session's own conversation is saved and resumed when you reopen the app.
 
 ## Security
 
@@ -799,7 +814,7 @@ Open it with **Ctrl+,** or the sliders button at the bottom of the session list.
 
 - **General:** the theme (light, dark, or follow the system), the colour theme (see below), and **Send with Enter** (the default: Enter sends and Shift+Enter starts a new line; turn it off to send with Ctrl+Enter).
 - **Replies:** how long answers are, reactions, pushing back, what {app} points out, and the preferences it keeps. See **How the AI talks to you**.
-- **New sessions:** the agent and trust level a new session starts with, where sessions run (on Windows, natively or in WSL), and a way to **Agents** for sign-in.
+- **Sessions:** the agent and trust level a new session starts with, what happens when a conversation gets long, where sessions run (on Windows, natively or in WSL), and a way to **Agents** for sign-in.
 - **Local model:** the llama-server address, ComfyUI's address and folder, and **Run everything locally**.
 - **Voice:** the voices, the speech model, and the app names it learnt.
 - **Voice commands:** the key you hold to talk, how it listens, and how it answers. The listening settings also apply to the companion.

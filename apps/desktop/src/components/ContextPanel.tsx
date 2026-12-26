@@ -1,13 +1,14 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { Bot, Check, Circle, CircleDot, Folder, Network, PanelRightClose } from "lucide-react";
-import { api, type LogEntry, type Task } from "../api";
+import { api, type KeptNotes as Kept, type LogEntry, type Task } from "../api";
 import { AGENT_INFO } from "../agents";
+import { canCarry, carryLimit, contextUse, tokens } from "../context";
 import { selectTask, openFile, openStudio, toggleContext, timed, useApp, useNow, useRenderTimer } from "../state";
 import { BUSY, sessionLine } from "../status";
 import { fileOf, folderOf, kindOf, nameOf } from "../studio";
 import { localModelName, PALETTE_SIZE, scVar } from "../session";
 import { serviceFor, ServiceIcon, type Service } from "../services";
-import { shortPath, toolTitle } from "../format";
+import { ago, shortPath, toolTitle } from "../format";
 import { Resizer, useStoredWidth } from "./Panels";
 import { KindIcon } from "./studio/parts";
 import { Place } from "./Place";
@@ -78,6 +79,7 @@ export function ContextPanel({ task }: { task: Task }) {
         <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-5 text-[13px]">
           <About task={task} />
           {task.agent === "claude" && <ContextMeter task={task} entries={entries} />}
+          {canCarry(task) && <KeptNotes task={task} entries={entries} />}
           {task.role === "main" ? <MainContext task={task} entries={entries} /> : <ChildContext task={task} brief={d.brief} />}
           {d.todos && d.todos.length > 0 && (
             <Section title="To-dos" aside={`${d.todos.filter((t) => t.status === "completed").length} of ${d.todos.length}`}>
@@ -147,89 +149,148 @@ export function ContextPanel({ task }: { task: Task }) {
   );
 }
 
-/** How full the conversation is, from the token counts on Claude's latest reply. */
-export function contextUse(entries: LogEntry[], model: string | null | undefined) {
-  let used: number | null = null;
-  let window = /\[1m\]/i.test(model ?? "") ? 1_000_000 : 200_000;
-  let compacted = false;
-  let replied = false;
-  for (let i = entries.length - 1; i >= 0; i--) {
-    const e = entries[i];
-    if (e.kind === "init" && typeof e.model === "string" && /\[1m\]/i.test(e.model)) window = 1_000_000;
-    if (used != null) continue;
-    if (e.kind === "notice" && e.reset) return null; // a new conversation, no counts yet
-    if (e.kind === "system" && e.subtype === "compact_boundary") {
-      if (replied) return null; // replies since, but none carried counts
-      compacted = true;
-      used = 0;
-      continue;
-    }
-    const top = e.kind === "assistant" && !e.parent;
-    const u = top ? e.message?.usage : null;
-    if (top && !u) replied = true;
-    if (u) {
-      used =
-        (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0);
-    }
-  }
-  return used == null ? null : { used, window, compacted, share: Math.min(1, used / window) };
-}
-
-function tokens(n: number) {
-  return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
-}
-
+/** What every step sends, and what happens when that gets a lot. */
 function ContextMeter({ task, entries }: { task: Task; entries: LogEntry[] }) {
   const use = useMemo(() => contextUse(entries, task.model), [entries, task.model]);
-  const busy = useApp((s) => s.live[task.id]?.state === "running");
-  if (!use) return null;
-  const pct = Math.round(use.share * 100);
-  const tone = use.share >= 0.85 ? "bg-err" : use.share >= 0.7 ? "bg-wait" : "bg-accent";
+  const state = useApp((s) => s.live[task.id]?.state);
+  const noting = useApp((s) => s.live[task.id]?.noting ?? false);
+  const limit = useApp((s) => carryLimit(task, s.settings));
+  const [error, setError] = useState("");
+  const busy = noting || (state != null && BUSY.includes(state));
+  const mayCarry = canCarry(task);
+  const back = mayCarry ? task.earlier?.at(-1) : undefined;
+  if (!use && !back && !noting) return null;
+
+  const room = limit ?? use?.window ?? 0;
+  const share = use && room ? Math.min(1, use.used / room) : 0;
+  const pct = Math.round(share * 100);
+  // On its way to a fresh session is no reason for alarm; a full window is.
+  const tone = limit ? "bg-accent" : share >= 0.85 ? "bg-err" : share >= 0.7 ? "bg-wait" : "bg-accent";
+  const run = (what: Promise<void>) => {
+    setError("");
+    what.catch((e) => setError(String(e)));
+  };
   return (
-    <Section title="Context" aside={use.compacted ? "just compacted" : `${tokens(use.used)} of ${tokens(use.window)}`}>
-      <div
-        className="h-1.5 rounded-full bg-line overflow-hidden"
-        role="meter"
-        aria-label="Context used"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={pct}
-      >
-        <div className={`h-full rounded-full ${tone} transition-[width] duration-500`} style={{ width: `${Math.max(pct, use.used > 0 ? 2 : 0)}%` }} />
-      </div>
-      {use.compacted ? (
-        <p className="text-muted mt-1.5">Older turns were summarised. The count comes back with the next reply.</p>
-      ) : use.share >= 0.7 ? (
-        <div className="mt-1.5">
-          <p className="text-muted">
-            {pct}% used.{" "}
-            {task.role === "main"
-              ? "Start fresh keeps the main session quick; it keeps notes on every session."
-              : "Compact at a good stopping point, or Claude does it near the limit."}
-          </p>
-          <div className="flex justify-end gap-2 mt-1.5">
-            {task.role === "main" && (
-              <button
-                type="button"
-                disabled={busy}
-                title="Set this conversation aside. The main session reads its notes and the session list and carries on."
-                onClick={() => void api.freshStart(task.id)}
-                className="shrink-0 rounded-md border border-line px-2 py-0.5 hover:bg-raised disabled:opacity-50"
-              >
-                Start fresh
-              </button>
-            )}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void api.send(task.id, "/compact")}
-              className="shrink-0 rounded-md border border-line px-2 py-0.5 hover:bg-raised disabled:opacity-50"
-            >
+    <Section title="Context" aside={!use ? undefined : use.compacted ? "just compacted" : `${tokens(use.used)} of ${tokens(room)}`}>
+      {use && (
+        <div className="h-1.5 rounded-full bg-line overflow-hidden" role="meter" aria-label="Context used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+          <div className={`h-full rounded-full ${tone} transition-[width] duration-500`} style={{ width: `${Math.max(pct, use.used > 0 ? 2 : 0)}%` }} />
+        </div>
+      )}
+      <p className="text-muted mt-1.5" role="status">
+        {noting
+          ? "Writing its notes, then it carries on fresh."
+          : !use
+            ? "In a fresh session. The count comes with the next reply."
+            : use.compacted
+              ? "Older turns were summarised. The count comes back with the next reply."
+              : `Each step sends ${tokens(use.sent)} tokens${use.cached > 0 ? `, ${Math.round(use.cached * 100)}% from the cache` : ""}.${
+                  limit ? ` At ${tokens(limit)} it carries on fresh by itself.` : ""
+                }`}
+      </p>
+      {use && !use.compacted && !noting && (mayCarry || share >= 0.7) && (
+        <div className="flex flex-wrap gap-2 mt-2">
+          {mayCarry && (
+            <SmallButton disabled={busy} title="Same chat, in a fresh session with its notes and your latest messages." onClick={() => run(api.carryOn(task.id))}>
+              Carry on fresh
+            </SmallButton>
+          )}
+          {share >= 0.7 && (
+            <SmallButton disabled={busy} title="Claude summarises the older turns itself, in the same session." onClick={() => run(api.send(task.id, "/compact"))}>
               Compact now
-            </button>
+            </SmallButton>
+          )}
+        </div>
+      )}
+      {back && !noting && (
+        <button
+          type="button"
+          disabled={busy}
+          title="Everything Claude read there is in its memory again, at the old size. What was said since stays in this chat."
+          onClick={() => run(api.goBack(task.id))}
+          className="mt-2 text-[12.5px] text-accent hover:underline disabled:opacity-50"
+        >
+          Go back to the session before{back.tokens ? ` (${tokens(back.tokens)})` : ""}
+        </button>
+      )}
+      {error && <p className="text-err-ink mt-1.5">{error}</p>}
+    </Section>
+  );
+}
+
+function SmallButton(props: ButtonHTMLAttributes<HTMLButtonElement>) {
+  return <button type="button" {...props} className="shrink-0 rounded-md border border-line px-2 py-0.5 hover:bg-raised disabled:opacity-50" />;
+}
+
+const BY: Record<string, string> = { claude: "Written by Claude", log: "Taken from the log", you: "Changed by you" };
+
+/** What the conversation takes along into a fresh session: yours to read, change and clear. */
+function KeptNotes({ task, entries }: { task: Task; entries: LogEntry[] }) {
+  const [notes, setNotes] = useState<Kept | null>(null);
+  const [draft, setDraft] = useState<{ yours: string; kept: string } | null>(null);
+  const [error, setError] = useState("");
+  const times = useMemo(() => entries.filter((e) => e.kind === "carry" || (e.kind === "notice" && e.reset)).length, [entries]);
+  useEffect(() => {
+    let on = true;
+    api.keptNotes(task.id).then((n) => on && setNotes(n), () => on && setNotes(null));
+    return () => {
+      on = false;
+    };
+  }, [task.id, times]);
+  useEffect(() => setDraft(null), [task.id]);
+  if (!notes) return null;
+
+  const save = () => {
+    if (!draft) return;
+    setError("");
+    api.saveKeptNotes(task.id, draft.yours, draft.kept).then(
+      (n) => {
+        setNotes(n);
+        setDraft(null);
+      },
+      (e) => setError(String(e)),
+    );
+  };
+  const box = "w-full rounded-lg border border-line bg-base px-2.5 py-2 text-[12.5px] leading-normal resize-y";
+  const empty = !notes.yours.trim() && !notes.kept.trim();
+  return (
+    <Section title="Kept notes" aside={!draft && notes.kept.trim() && notes.at ? `${BY[notes.by] ?? "Saved"} ${ago(notes.at)}` : undefined}>
+      {draft ? (
+        <div className="space-y-2">
+          <label className="block">
+            <span className="block mb-1">Always keep</span>
+            <textarea rows={4} className={box} value={draft.yours} onChange={(e) => setDraft({ ...draft, yours: e.target.value })} placeholder="What it should never lose, in your words. No passwords or keys." />
+          </label>
+          <label className="block">
+            <span className="block mb-1">What it noted</span>
+            <textarea rows={12} className={box} value={draft.kept} onChange={(e) => setDraft({ ...draft, kept: e.target.value })} placeholder="Filled in when the conversation carries on in a fresh session." />
+          </label>
+          <div className="flex justify-end gap-2">
+            <SmallButton onClick={() => setDraft(null)}>Cancel</SmallButton>
+            <SmallButton onClick={save}>Save</SmallButton>
           </div>
         </div>
-      ) : null}
+      ) : (
+        <>
+          {empty ? (
+            <p className="text-muted">Goals, decisions and open work it takes along when it carries on in a fresh session. Nothing yet.</p>
+          ) : (
+            <div className="rounded-lg border border-line bg-base px-3 py-2 max-h-[320px] overflow-y-auto text-[12.5px] space-y-2">
+              {notes.yours.trim() && (
+                <div>
+                  <p className="text-muted">Always keep</p>
+                  <Md text={notes.yours} />
+                </div>
+              )}
+              {notes.kept.trim() && <Md text={notes.kept} />}
+            </div>
+          )}
+          <button type="button" className="mt-1.5 text-[12.5px] text-accent hover:underline" onClick={() => setDraft({ yours: notes.yours, kept: notes.kept })}>
+            {empty ? "Write something to keep" : "Change them"}
+          </button>
+        </>
+      )}
+      {error && <p className="text-err-ink mt-1.5">{error}</p>}
     </Section>
   );
 }
