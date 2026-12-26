@@ -62,12 +62,22 @@ interface State {
   runs: Record<string, Run>;
   /** The Methods window: which page is open, or null. */
   methods: MethodsAt | null;
+  /** The window that makes things in 3D, or null. */
+  build: BuildAt | null;
   feed: FeedItem[];
   /** The screen-reading panel: open, with the latest look if there is one. */
   screen: { open: boolean; look: ScreenLook | null };
   /** When the activity list was last opened. */
   feedSeen: number;
   ready: boolean;
+}
+
+export interface BuildAt {
+  taskId: string;
+  /** A drawing to work from. */
+  picture?: { url: string; name: string };
+  /** Opens on a new builder with this in it. */
+  own?: { name: string; makes: "character" | "scene"; start: string };
 }
 
 export type MethodsAt =
@@ -152,6 +162,7 @@ let state: State = {
   screen: { open: false, look: null },
   runs: {},
   methods: null,
+  build: null,
   feed: loadFeed(),
   feedSeen: Number(localStorage.getItem("agentrs.feedSeen") ?? 0),
   ready: false,
@@ -360,6 +371,9 @@ export function openMethods(at: MethodsAt = { page: "library" }) {
 export function closeMethods() {
   set({ methods: null });
 }
+
+export const openBuild = (at: BuildAt) => set({ build: at });
+export const closeBuild = () => set({ build: null });
 
 export function openScreen(look?: ScreenLook) {
   set((s) => ({ screen: { open: true, look: look ?? s.screen.look } }));

@@ -1,9 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Boxes, ExternalLink, FileDiff, Files, FolderOpen, Globe, Maximize2, Minimize2, Palette, RefreshCw, WandSparkles, X } from "lucide-react";
+import { ArrowLeft, Blocks, Boxes, ExternalLink, FileDiff, Files, FolderOpen, Globe, Maximize2, Minimize2, Palette, PersonStanding, RefreshCw, WandSparkles, X } from "lucide-react";
 import { api, type Task } from "../../api";
 import { parseChart } from "../../chartSpec";
 import { isWindows, shortcut } from "../../platform";
-import { closeStudio, openStudio, studioFull, useApp, type Snippet, type StudioFile } from "../../state";
+import { closeStudio, openBuild, openStudio, studioFull, useApp, type Snippet, type StudioFile } from "../../state";
 import { folderOf, kindOf } from "../../studio";
 import { Chart } from "../Chart";
 import { Resizer, useStoredWidth } from "../Panels";
@@ -36,6 +36,7 @@ function FileView({ file }: { file: StudioFile }) {
   const kind = opened?.kind ?? kindOf(file.path);
   const outside = (folder: boolean) => void api.studioOutside(file.taskId, file.path, folder).catch(fail);
   const into = (recipe: string) => void import("../../comfy/make").then((m) => m.newFlow(task.id, recipe, { picture: opened!.full })).catch(fail);
+  const own = async (makes: "character" | "scene") => openBuild({ taskId: task.id, own: { name: opened!.name.replace(/\.(character|scene)$/, ""), makes, start: await (await fetch(opened!.url)).text() } });
   const folder = opened && file.taskId ? folderOf(opened.path) : opened ? folderOf(opened.full) : "";
   return (
     <>
@@ -55,6 +56,8 @@ function FileView({ file }: { file: StudioFile }) {
             { label: isWindows ? "Show in File Explorer" : "Show in its folder", icon: <FolderOpen />, run: () => outside(true) },
             kind === "image" && !!opened && { label: "Change it with ComfyUI", icon: <WandSparkles />, run: () => into("change-picture") },
             kind === "image" && !!opened && { label: "Make it 3D", icon: <Boxes />, run: () => into("photo-3d") },
+            kind === "image" && !!opened && { label: "Build a character from it", icon: <PersonStanding />, run: () => openBuild({ taskId: task.id, picture: { url: opened.url, name: file.name } }) },
+            (kind === "character" || kind === "scene") && !!opened && { label: "Make a builder from it", icon: <Blocks />, run: () => void own(kind).catch(fail) },
             { label: "Read it again", icon: <RefreshCw />, run: reload },
           ]}
         />

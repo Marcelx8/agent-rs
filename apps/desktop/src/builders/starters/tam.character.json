@@ -1,0 +1,18 @@
+{
+  "character": 1,
+  "name": "Tam",
+  "tall": 1.82,
+  "heads": 7.4,
+  "colors": {"skin": "#d9a27c", "hair": "#23232b", "eye": "#c9782a", "jacket": "#39454f", "clay": "#b8573a", "sand": "#e3d6bd", "dark": "#24272e", "steel": "#b9c2c9"},
+  "body": {"shoulders": 1.2, "waist": 1.1, "hips": 0.9, "bust": 0},
+  "face": {"eyes": {"tall": 0.72, "tilt": 5}, "brows": {"thick": 1.5, "tilt": 6}, "mouth": "flat", "blush": 0, "chin": 0.85, "marks": [{"kind": "line", "at": [0.2, 0.3], "to": [0.28, 0.2], "color": "#b06a4c"}]},
+  "hair": {"color": "hair", "tips": "#4a5262", "fringe": "spiky", "back": "short", "sides": 0.5, "messy": 0.7},
+  "wear": [
+    {"kind": "trousers", "color": "dark", "loose": 0.5, "long": 0.95},
+    {"kind": "shoes", "color": "#5a4333", "style": "boots", "high": 0.3, "trim": "#33261d"},
+    {"kind": "top", "color": "sand", "neck": "high", "sleeve": 1, "loose": 0.35, "long": 0.45},
+    {"kind": "coat", "color": "jacket", "trim": "clay", "inside": "clay", "neck": "round", "sleeve": 0.95, "loose": 0.3, "long": 0.35, "open": 0.14},
+    {"kind": "belt", "color": "#5a4333", "trim": "steel"},
+    {"kind": "scarf", "color": "clay", "long": 0.6}
+  ]
+}

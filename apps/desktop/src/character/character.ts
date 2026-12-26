@@ -134,6 +134,12 @@ export function readCharacter(source: string): { character: Character; problems:
   } catch (e) {
     throw new Error(`This isn't a character file yet: ${e instanceof Error && e.message ? e.message : "it should be one { … } block"}`);
   }
+  for (const k of ["colors", "body", "face", "hair"]) if (raw[k] != null && (typeof raw[k] !== "object" || Array.isArray(raw[k]))) say(`${k} should be a { … } block.`);
+  for (const k of ["wear", "extras", "moves"]) if (raw[k] != null && !Array.isArray(raw[k])) say(`${k} should be a [ … ] list.`);
+  /** A word it doesn't know does nothing, and whoever wrote it should hear so. */
+  const only = (o: Record<string, unknown>, known: string[], where: string) => {
+    for (const k of Object.keys(o)) if (!known.includes(k)) say(`${where} has ${k}, which it doesn't know. It takes ${known.join(", ")}.`);
+  };
   const num = (v: unknown, r: Range, where: string) => {
     if (v == null) return r[0];
     if (typeof v !== "number" || !Number.isFinite(v)) return say(`${where} should be a number from ${r[1]} to ${r[2]}.`), r[0];
@@ -147,6 +153,7 @@ export function readCharacter(source: string): { character: Character; problems:
   };
   const all = <K extends string>(v: unknown, of: Record<K, Range>, where: string): Record<K, number> => {
     const o = obj(v);
+    if (v != null && !where.startsWith("Face") && !where.startsWith("Hair") && !where.startsWith("Lock")) only(o, Object.keys(of), where.replace(/:$/, ""));
     return Object.fromEntries(Object.entries<Range>(of).map(([k, r]) => [k, num(o[k], r, `${where} ${k}`)])) as Record<K, number>;
   };
   const colors: Record<string, string> = { skin: "#fbe3d6", hair: "#2f3a5f", eye: "#3f86d6" };
@@ -160,6 +167,7 @@ export function readCharacter(source: string): { character: Character; problems:
   const maybe = (v: unknown, where: string) => (v == null ? undefined : colour(v, "", where) || undefined);
 
   const f = obj(raw.face);
+  only(f, ["eyes", "brows", "mouth", "ears", "marks", ...Object.keys(FACE)], "The face");
   const face: Face = {
     eyes: all(f.eyes, EYES, "Eyes:"),
     brows: all(f.brows, BROWS, "Brows:"),
@@ -175,6 +183,7 @@ export function readCharacter(source: string): { character: Character; problems:
     }),
   };
   const h = obj(raw.hair);
+  only(h, ["color", "tips", "fringe", "back", "locks", ...Object.keys(HAIR)], "The hair");
   const hair: Hair = {
     color: colour(h.color, "hair", "The hair"),
     ...(maybe(h.tips, "The hair") && { tips: maybe(h.tips, "The hair") }),

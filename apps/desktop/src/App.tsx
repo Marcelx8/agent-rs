@@ -1,10 +1,12 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   boot,
+  closeBuild,
   closeMethods,
   closeScreen,
   freshSettings,
   getState,
+  openBuild,
   openMethods,
   openScreen,
   requestSignIn,
@@ -35,7 +37,7 @@ import { Button, Dialog } from "./components/ui";
 import { SECTIONS, type SectionId } from "./components/settingsIndex";
 import { AGENTS, api, type Method } from "./api";
 import { AGENT_INFO, statusLine } from "./agents";
-import { Archive, ArchiveRestore, Blocks, BookOpen, CircleStop, FileDiff, Files, FolderTree, Globe, Keyboard, LayoutGrid, Mic, Network, Orbit, Palette, PanelLeft, PanelRight, Plus, Route, ScanEye, Settings2, Shapes, WandSparkles } from "lucide-react";
+import { Archive, ArchiveRestore, Blocks, BookOpen, Boxes, CircleStop, FileDiff, Files, FolderTree, Globe, Keyboard, LayoutGrid, Mic, Network, Orbit, Palette, PanelLeft, PanelRight, Plus, Route, ScanEye, Settings2, Shapes, WandSparkles } from "lucide-react";
 import { MOD, hasMod, isMac, shortcut } from "./platform";
 import { paletteOf } from "./themes";
 import { APP } from "./name";
@@ -47,6 +49,7 @@ const NewTask = lazy(() => import("./components/NewTask").then((m) => ({ default
 const AgentsDialog = lazy(() => import("./components/AgentsDialog").then((m) => ({ default: m.AgentsDialog })));
 const Studio = lazy(() => import("./components/studio/Studio").then((m) => ({ default: m.Studio })));
 const ScreenDialog = lazy(() => import("./components/ScreenDialog").then((m) => ({ default: m.ScreenDialog })));
+const BuilderDialog = lazy(() => import("./components/BuilderDialog").then((m) => ({ default: m.BuilderDialog })));
 const MethodsDialog = lazy(() => import("./components/MethodsDialog").then((m) => ({ default: m.MethodsDialog })));
 const SayDialog = lazy(() => import("./components/SayDialog").then((m) => ({ default: m.SayDialog })));
 const GuideDialog = lazy(() => import("./components/GuideDialog").then((m) => ({ default: m.GuideDialog })));
@@ -113,6 +116,7 @@ export default function App() {
   const palette = useApp((s) => s.settings?.palette);
   const screenOpen = useApp((s) => s.screen.open);
   const methodsAt = useApp((s) => s.methods);
+  const buildAt = useApp((s) => s.build);
   const theme = useTheme(pref, palette);
   const [dialog, setDialog] = useState<DialogName | null>(null);
   const [finding, setFinding] = useState(false);
@@ -158,7 +162,7 @@ export default function App() {
         return;
       }
       // What you're looking at in front comes first: the others act on what's behind it.
-      if (dialog === "settings" || finding || methodsAt) return;
+      if (dialog === "settings" || finding || methodsAt || buildAt) return;
       if (e.key.toLowerCase() === "t") {
         e.preventDefault();
         void quickSession();
@@ -195,7 +199,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [order, dialog, finding, methodsAt]);
+  }, [order, dialog, finding, methodsAt, buildAt]);
 
   /** Like a new terminal tab: a Claude chat in the last folder, no questions. */
   async function quickSession() {
@@ -246,6 +250,7 @@ export default function App() {
   const clear = () => {
     studioFull(false);
     closeMethods();
+    closeBuild();
     closeScreen();
   };
 
@@ -284,6 +289,7 @@ export default function App() {
       task && { id: "changes", label: "Go through the code changes", words: "git diff review commit branch studio", icon: <FileDiff />, say: ["changes", "code changes"], run: () => openStudio({ tab: "changes" }) },
       task && { id: "site", label: "Show a dev server", words: "localhost site web preview browser vite next studio", icon: <Globe />, say: ["dev server"], run: () => openStudio({ tab: "site" }) },
       task && { id: "design", label: "Show the design system", words: "colors fonts type spacing tokens theme palette contrast components css tailwind design.md studio", icon: <Palette />, say: ["design system"], run: () => openStudio({ tab: "design" }) },
+      task && { id: "build", label: "Make something in 3D", words: "builder character anime person figure prop object photo model blender glb studio", icon: <Boxes />, say: ["builders", "the builders"], on: !!buildAt, close: closeBuild, run: () => openBuild({ taskId: task.id }) },
       ...(task ? RECIPES.filter((r) => r.ask).map((r) => ({
         id: `make-${r.id}`,
         label: r.ask!,
@@ -319,13 +325,13 @@ export default function App() {
       })),
     ];
     return list.filter((a): a is Action => !!a);
-  }, [task, state, railOpen, contextOpen, studioOpen, companionOn, methodList, dialog, methodsAt, screenOpen]);
+  }, [task, state, railOpen, contextOpen, studioOpen, companionOn, methodList, dialog, methodsAt, buildAt, screenOpen]);
 
   // The same list by voice, with what has no button of its own.
   const spoken = useRef<() => Spoken[]>(() => []);
   spoken.current = () => {
-    const open = dialog || methodsAt || screenOpen || finding || studioOpen;
-    const shut = () => (finding ? setFinding(false) : dialog ? setDialog(null) : screenOpen ? closeScreen() : methodsAt ? closeMethods() : closeStudio());
+    const open = dialog || methodsAt || buildAt || screenOpen || finding || studioOpen;
+    const shut = () => (finding ? setFinding(false) : dialog ? setDialog(null) : screenOpen ? closeScreen() : methodsAt ? closeMethods() : buildAt ? closeBuild() : closeStudio());
     return [
       ...nudge(),
       ...actions,
@@ -431,6 +437,7 @@ export default function App() {
         {dialog === "guide" && <GuideDialog onClose={() => setDialog(null)} />}
         {dialog === "say" && <SayDialog onClose={() => setDialog(null)} />}
         {screenOpen && <ScreenDialog />}
+        {buildAt && <BuilderDialog key={buildAt.taskId} at={buildAt} />}
         {methodsAt && <MethodsDialog at={methodsAt} />}
       </Suspense>
       {finding && (

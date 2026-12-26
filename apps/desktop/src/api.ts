@@ -94,6 +94,18 @@ export interface Stage {
 export type MethodSource = "builtin" | "mine" | "project";
 
 /** A way of working, written down so sessions can be run through it. */
+/** A way to make something in 3D that the user put together. */
+export interface Builder {
+  id: string;
+  name: string;
+  about: string;
+  makes: "character" | "scene";
+  /** The file to start from, as text. Empty starts from nothing. */
+  start: string;
+  rules: string;
+  source: MethodSource;
+}
+
 export interface Method {
   id: string;
   name: string;
@@ -893,6 +905,12 @@ export const api = {
   methodDelete: (id: string, source: MethodSource, folder?: string | null) => invoke<void>("method_delete", { id, source, folder: folder || null }),
   /** Writes it as a Claude skill and returns where. */
   methodExport: (method: Method, folder?: string | null) => invoke<string>("method_export", { method, folder: folder || null }),
+  buildersList: (taskId: string) => invoke<Builder[]>("builders_list", { taskId }),
+  /** `was` is the id it had before, when it's being changed. */
+  builderSave: (taskId: string, builder: Builder, was?: string | null) => invoke<Builder>("builder_save", { taskId, builder, was: was ?? null }),
+  builderDelete: (taskId: string, id: string, source: MethodSource) => invoke<void>("builder_delete", { taskId, id, source }),
+  /** A new character or scene in the session's folder. Gives its path. */
+  studioNew: (taskId: string, name: string, makes: Builder["makes"], text: string) => invoke<string>("studio_new", { taskId, name, makes, text }),
   habitNow: () => invoke<Habit | null>("habit_now"),
   /** Answered either way: it isn't brought up again. */
   habitSettle: (id: string) => invoke<void>("habit_settle", { id }),

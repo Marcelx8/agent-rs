@@ -17,11 +17,12 @@ export async function pickPicture(): Promise<string | null> {
   return typeof p === "string" ? p : null;
 }
 
-/** One that works on a picture asks for it first. */
+/** One that works on a picture asks for it first. False when you closed that window. */
 export async function startRecipe(taskId: string, id: string) {
-  if (!RECIPES.find((r) => r.id === id)?.picture) return newFlow(taskId, id);
-  const p = await pickPicture();
-  if (p) await newFlow(taskId, id, { picture: p });
+  const p = RECIPES.find((r) => r.id === id)?.picture ? await pickPicture() : undefined;
+  if (p === null) return false;
+  await newFlow(taskId, id, p ? { picture: p } : undefined);
+  return true;
 }
 
 /** Where ComfyUI is, or nothing when you closed the window. */

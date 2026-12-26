@@ -6,7 +6,7 @@ import { RECIPES } from "../../comfy/recipes";
 import { offer } from "../../controls";
 import { ago } from "../../format";
 import { arrowTo, FILES_SAYS, groupFiles, hearFiles, idOf, newest, setFilesLook, useFilesLook, VIEW_NAMES, VIEWS, type Found, type View } from "../../files";
-import { getState, openFile, openStudio, useApp } from "../../state";
+import { getState, openBuild, openFile, openStudio, useApp } from "../../state";
 import { filterFiles, filtersOf } from "../../studio";
 import { FileItem } from "./FileItem";
 import { Bar, Empty, Gap, KindIcon, Menu, Tool, useStudio } from "./parts";
@@ -232,9 +232,9 @@ export function FilesTab({ task }: { task: Task }) {
           ]}
         />
         <Menu
-          label="New with ComfyUI"
+          label="Make something new"
           icon={<Plus />}
-          items={RECIPES.map((r) => ({ label: r.label, icon: <KindIcon kind={r.id === "song" ? "audio" : r.id.startsWith("photo") ? "model" : "image"} />, run: () => void import("../../comfy/make").then((m) => m.startRecipe(task.id, r.id)).catch(fail) }))}
+          items={[{ label: "Make something in 3D", icon: <KindIcon kind="character" />, run: () => openBuild({ taskId: task.id }) }, ...RECIPES.map((r) => ({ label: r.label, icon: <KindIcon kind={r.id === "song" ? "audio" : r.id.startsWith("photo") ? "model" : "image"} />, run: () => void import("../../comfy/make").then((m) => m.startRecipe(task.id, r.id)).catch(fail) }))]}
         />
         <Tool label="Open a file" onClick={pick}>
           <FolderOpen />

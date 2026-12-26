@@ -7,7 +7,7 @@ import { colourIn, hearScene } from "../src/scene/say.ts";
 import { buildScene } from "../src/scene/build.ts";
 import { colourOf, readScene, writeScene } from "../src/scene/scene.ts";
 
-const { scene, problems } = readScene(readFileSync(new URL("./samples/moss.scene.json", import.meta.url), "utf8"));
+const { scene, problems } = readScene(readFileSync(new URL("../src/builders/starters/moss.scene.json", import.meta.url), "utf8"));
 const one = (part, extra = {}) => readScene(JSON.stringify({ name: "T", parts: [part], ...extra }));
 
 test("a good file reads clean and writes back the same", () => {

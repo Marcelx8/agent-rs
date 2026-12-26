@@ -7,7 +7,7 @@ import { readFlow, writeFlow, setInput } from "../src/comfy/flow.ts";
 import { keepText } from "../src/keep.ts";
 import { dropPart, LIGHTS, paint, readScene, recolour, withPart, writeScene } from "../src/scene/scene.ts";
 
-const moss = readFileSync(new URL("./samples/moss.scene.json", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const moss = readFileSync(new URL("../src/builders/starters/moss.scene.json", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const normScene = (t) => writeScene(readScene(t).scene);
 const scene = readScene(moss).scene;
 const lines = (a, b) => {

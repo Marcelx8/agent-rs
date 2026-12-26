@@ -5,7 +5,7 @@ description: Make or change an anime or cartoon style person as a .character.jso
 
 # A character is one text file
 
-Write `<name>.character.json` in the project. The Studio builds the body, face, hair, clothes, 65 bones and an Idle, Walk, Run and Wave from it. No code and no libraries.
+Write `<name>.character.json` in the project. The Studio builds the body, face, hair, clothes, bones and an Idle, Walk, Run and Wave from it. No code and no libraries.
 
 ```json
 {

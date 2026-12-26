@@ -1,0 +1,17 @@
+{
+  "character": 1,
+  "name": "Wren",
+  "tall": 1.62,
+  "heads": 6.4,
+  "colors": {"skin": "#fbe0d2", "hair": "#8c3b3f", "eye": "#2f9e8f", "coat": "#e9e2d2", "teal": "#1f5f66", "gold": "#d9a441", "dark": "#2b2d3a", "red": "#c8553d"},
+  "face": {"eyes": {"tilt": 5}, "brows": {"tilt": -2}, "mouth": "smile"},
+  "hair": {"color": "hair", "fringe": "swept", "back": "bob", "long": 1.35, "sides": 0.75},
+  "wear": [
+    {"kind": "socks", "color": "dark", "long": 0.72},
+    {"kind": "top", "color": "dark", "neck": "high", "sleeve": 1, "loose": 0.1, "long": 0.6},
+    {"kind": "skirt", "color": "teal", "trim": "gold", "long": 0.42, "pleats": 18, "flare": 0.7},
+    {"kind": "shoes", "color": "#6b3f2a", "style": "boots", "high": 0.4, "trim": "#3a2418"},
+    {"kind": "coat", "color": "coat", "trim": "gold", "inside": "red", "neck": "collar", "long": 0.9, "loose": 0.7, "flare": 0.3, "open": 0.12},
+    {"kind": "belt", "color": "#6b3f2a", "trim": "gold", "high": 0.4}
+  ]
+}

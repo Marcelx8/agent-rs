@@ -1,0 +1,17 @@
+{
+  "character": 1,
+  "name": "Pip",
+  "tall": 1.05,
+  "heads": 3.2,
+  "colors": {"skin": "#ffe3d3", "hair": "#e8b04a", "eye": "#5a6fd0", "leaf": "#5f8f5a", "cream": "#f6efdf", "berry": "#c94f5d", "bark": "#6d4a35"},
+  "body": {"bust": 0},
+  "face": {"eyes": {"tall": 1.05}, "mouth": "open", "blush": 0.6, "chin": 0.75},
+  "hair": {"color": "hair", "fringe": "straight", "back": "twintails", "long": 1.3},
+  "wear": [
+    {"kind": "socks", "color": "cream", "long": 0.4},
+    {"kind": "shoes", "color": "bark", "style": "boots", "high": 0.3, "trim": "#4a3324"},
+    {"kind": "top", "color": "cream", "neck": "round", "sleeve": 1, "loose": 0.5, "flare": 0.3},
+    {"kind": "skirt", "color": "berry", "trim": "cream", "long": 0.45, "flare": 0.8, "pleats": 12},
+    {"kind": "coat", "color": "leaf", "trim": "cream", "neck": "hood", "sleeve": 0.6, "long": 0.55, "loose": 0.5, "flare": 0.5, "open": 0.14}
+  ]
+}
