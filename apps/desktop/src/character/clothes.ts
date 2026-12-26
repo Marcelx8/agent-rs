@@ -1,6 +1,6 @@
 // Clothes. What sits on the body is the body's own form, grown a little and
 // cut along clean lines. What hangs free is a thin sheet on swinging bones.
-import { paintOf, wearNumber, wearWord, type Wear } from "./character.ts";
+import { wearNumber, wearWord, type Wear } from "./character.ts";
 import type { Frame } from "./body.ts";
 import { clip, follow, hem, joined, lump, melted, mix, net, smooth, tidy, under, unit, type Field, type Form, type Skin, type V3 } from "./form.ts";
 import { hang, type Chain } from "./hair.ts";
@@ -63,7 +63,7 @@ export function dress(f: Frame, chains: Chain[]): Dressed {
   const fold = (x: number, yy: number, z: number, size: number) => (Math.sin((yy * 95 + x * 38 + z * 22) / U) * 0.6 + Math.sin((yy * 61 - x * 50 + z * 47) / U) * 0.4) * size * U;
 
   const put = (i: number, name: string, skin: Skin, color: string) => {
-    if (skin.i.length) pieces.push({ name, skin, color: paintOf(c, color), from: i });
+    if (skin.i.length) pieces.push({ name, skin, color, from: i });
   };
   /** Cloth from forms: grown, cut, hemmed, and following the same bones as the body under it. */
   const cloth = (w: Wear, i: number, name: string, follows: Form[], field: Field, keep: Field, box: [V3, V3], cell: number, band: number, stripes?: Field, edge = keep) => {

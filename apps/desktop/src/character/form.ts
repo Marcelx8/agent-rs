@@ -141,8 +141,19 @@ export interface Skin {
 }
 export const points = (s: Skin) => s.p.length / 3;
 
+let grain = 1;
+/** Everything `net` makes inside `run` comes from cells this much bigger. */
+export function withGrain<T>(by: number, run: () => T): T {
+  grain = by;
+  try {
+    return run();
+  } finally {
+    grain = 1;
+  }
+}
 /** The surface of a field inside a box, one point per cell it crosses. */
 export function net(at: Field, low: V3, high: V3, cell: number): Skin {
+  cell *= grain;
   const [nx, ny, nz] = low.map((l, k) => Math.ceil((high[k] - l) / cell) + 3);
   const [ox, oy, oz] = low.map((l) => l - cell);
   const grid = new Float32Array(nx * ny * nz).fill(NaN);
