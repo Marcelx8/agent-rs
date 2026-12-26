@@ -135,12 +135,13 @@ export function buildScene(s: Scene, kept: Kept = new Map()): { root: THREE.Grou
       // A node to move, and what's drawn inside it: turning a part never bends what sits on it.
       const node = new THREE.Group();
       node.name = name;
-      node.position.set(...p.at);
+      const [hx, hy, hz] = p.hinge ?? [0, 0, 0];
+      node.position.set(p.at[0] + hx, p.at[1] + hy, p.at[2] + hz);
       node.quaternion.copy(turned(p.turn));
       for (const [k, g] of geometries.entries()) {
         const mesh = new THREE.Mesh(g, paintOf(p));
         mesh.name = k ? `${name} end ${k}` : `${name} shape`;
-        if (p.hinge) mesh.position.set(-p.hinge[0], -p.hinge[1], -p.hinge[2]);
+        mesh.position.set(-hx, -hy, -hz);
         mesh.castShadow = mesh.receiveShadow = p.finish !== "glass" && p.finish !== "glow";
         node.add(mesh);
       }
@@ -165,7 +166,10 @@ export function buildScene(s: Scene, kept: Kept = new Map()): { root: THREE.Grou
       // Two eyes on two arms: the left one goes on the left.
       const side = p.on && names.length > 1 ? nodes.get(`${p.on} ${p.mirror ? ["left", "right"][i] : i + 1}`) : undefined;
       const on = p.on ? (side ?? nodes.get(p.on) ?? nodes.get(`${p.on} left`) ?? nodes.get(`${p.on} 1`)) : undefined;
-      (on ?? root).add(nodes.get(name)!);
+      const node = nodes.get(name)!;
+      // Its shape sits off the joint, so what sits on it has to as well.
+      if (on) node.position.add(on.children[0].position);
+      (on ?? root).add(node);
     });
   }
   const clips = s.moves.map((m) => {

@@ -97,6 +97,13 @@ pub fn ensure_session(
             .args
             .extend(["--append-system-prompt".to_string(), style]);
     }
+    if task.agent == Agent::Claude && task.role.as_deref() != Some("quick") && settings.studio_skills
+    {
+        let data = core.store.lock().unwrap().dir().to_path_buf();
+        launch
+            .args
+            .extend(crate::teach::args(&data, &task.backend));
+    }
     core.set_live(app, task_id, |l| {
         l.state = "starting".into();
         l.error = None;

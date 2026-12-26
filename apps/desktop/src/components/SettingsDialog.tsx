@@ -176,7 +176,7 @@ export function SettingsDialog({
       onClose={() => void leave(onClose)}
       footer={
         <>
-          <p role="status" className={`flex-1 min-w-0 flex items-center gap-1.5 text-[12.5px] ${save.status.phase === "failed" ? "text-err" : "text-muted"}`}>
+          <p role="status" className={`flex-1 min-w-0 flex items-center gap-1.5 text-[12.5px] ${save.status.phase === "failed" ? "text-err-ink" : "text-muted"}`}>
             {save.status.phase === "failed" ? (
               `Couldn't save, so it's back to how it was: ${save.status.error}`
             ) : save.status.phase === "saved" ? (
@@ -243,7 +243,7 @@ export function SettingsDialog({
                 >
                   {ICONS[x.id]}
                   <span className="flex-1 truncate">{x.title}</span>
-                  {x.id === "commands" && keyError && <TriangleAlert className="!text-err" aria-label="Needs a look" />}
+                  {x.id === "commands" && keyError && <TriangleAlert className="!text-err-ink" aria-label="Needs a look" />}
                 </button>
               );
             })}
@@ -312,6 +312,12 @@ export function SettingsDialog({
                     onChange={(studioAuto) => set({ studioAuto })}
                     label="Open new work beside the chat"
                     hint="A page, model, video or sound a session just made opens in the Studio by itself. Off: it waits on a card under the reply."
+                  />
+                  <Toggle
+                    checked={s.studioSkills}
+                    onChange={(studioSkills) => set({ studioSkills })}
+                    label="Teach Claude the Studio's beats and 3D"
+                    hint="Two short skills, only in the sessions started here, so “make me a beat” or “make a robot” gives something you can play, turn and change. Sessions pick it up when they next start."
                   />
                   <Kept learned={s.learned ?? []} onChange={(learned) => set({ learned })} />
                 </Group>

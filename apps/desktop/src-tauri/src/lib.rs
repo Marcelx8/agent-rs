@@ -34,6 +34,7 @@ mod router;
 mod sites;
 mod studio;
 mod style;
+mod teach;
 mod voice;
 mod voice_engine;
 mod wake_spot;

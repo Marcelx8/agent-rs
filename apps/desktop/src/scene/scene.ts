@@ -38,7 +38,8 @@ export interface PartOf3D extends Form {
   /** Clay: these forms melt into one smooth shape, `soft` metres at the joins. */
   of?: Form[];
   soft?: number;
-  /** Where the joint is, counted from the form's middle: `at` places it and turns go around it, like a shoulder. */
+  /** The joint that turns go around, like a shoulder, counted from the part's middle. It moves nothing by itself:
+   *  `at` stays the middle of a part that isn't turned, and what sits on the part counts from there too. */
   hinge?: Three;
   hide?: boolean;
 }

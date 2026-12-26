@@ -44,9 +44,20 @@ test("a limb turns about its joint", () => {
     return [box.min.toArray(), box.max.toArray()].map((v) => v.map((n) => Math.round(n * 100) / 100));
   };
   const [low, high] = at([0, 0, 0]);
-  assert.deepEqual([low[1], high[1]], [1, 2], "it hangs from its shoulder");
+  assert.deepEqual([low[1], high[1]], [1.5, 2.5], "a joint alone moves nothing");
   const [, up] = at([0, 0, 90]);
-  assert.equal(up[0], 1, "and lifts sideways from there");
+  assert.equal(up[0], 1, "and it lifts sideways from the shoulder");
+  // What it holds is placed from its middle, with a joint or without, on both sides.
+  const held = (hinge) => {
+    const parts = [
+      { name: "Arm", mirror: true, shape: "box", size: [0.1, 1, 0.1], at: [1, 2, 0], ...(hinge && { hinge }) },
+      { name: "Cup", on: "Arm", mirror: true, shape: "ball", at: [0.2, -0.5, 0] },
+    ];
+    const { root } = buildScene(readScene(JSON.stringify({ name: "T", parts })).scene);
+    root.updateMatrixWorld(true);
+    return ["Cup left", "Cup right"].map((n) => new THREE.Box3().setFromObject(root.getObjectByName(n)).getCenter(new THREE.Vector3()).toArray().map((v) => Math.round(v * 100) / 100));
+  };
+  assert.deepEqual(held([0.05, 0.5, 0]), held());
 });
 
 test("words change the scene the way the buttons do", () => {

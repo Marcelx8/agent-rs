@@ -256,6 +256,7 @@ export interface Settings {
   reactInsteadOfRepeating: boolean;
   pushback: boolean;
   studioAuto: boolean;
+  studioSkills: boolean;
   learned: Learned[];
   voice: VoiceSettings;
   images: ImageSettings;

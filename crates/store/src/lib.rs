@@ -224,6 +224,10 @@ pub struct Settings {
     /// Open what a session just made (its `show:` lines) beside the chat.
     #[serde(default = "yes")]
     pub studio_auto: bool,
+    /// Tell Claude sessions about the Studio's beat and 3D scene files, so
+    /// "make me a beat" gives one that can be played and edited.
+    #[serde(default = "yes")]
+    pub studio_skills: bool,
     /// Preferences the user chose to keep, shown and editable in Settings.
     #[serde(default)]
     pub learned: Vec<Learned>,
@@ -453,6 +457,7 @@ impl Default for Settings {
             react_instead_of_repeating: true,
             pushback: true,
             studio_auto: true,
+            studio_skills: true,
             learned: Vec::new(),
             voice: VoiceSettings::default(),
             images: ImageSettings::default(),
