@@ -94,6 +94,7 @@ Stages that work at the same time in one folder can write over each other. With 
 - **When it's done**, its changes go into your project as plain changes to files. Nothing is committed, and your branch and what you staged stay as they are. With several versions of one stage, only the one you pick goes in.
 - **When two changed the same lines**, nothing in your project is touched. The run's page names the files, and **Let its session join the two** has the session that made the change sort it out in its own copy first.
 - **What comes along:** `.env` files at the top of the project and in the run's folder, and `.claude/settings.local.json`. Other files that git ignores stay behind, `node_modules` too, so a session installs what it needs. List more in a file named `.worktreeinclude`, written like a `.gitignore`.
+- **Line endings** follow your git settings, as in any checkout, so they never count as a change.
 - **Clearing up:** a finished run shows how much room its copies take, and **Remove the copies** takes them away. Work that isn't in your project yet is named first.
 
 It needs a project in git, and git 2.40 or newer when your project changed meanwhile. In a folder without git the session works in the project itself and says so. The copies are in {app}'s data folder, and each session in one says **Own copy of** and the project's name.
@@ -734,7 +735,7 @@ What carries across sessions: the preferences it keeps (above), the main session
 
 ## Speed
 
-Long sessions open with their newest part; scroll up and earlier messages load in place. Only the last 3,000 log lines are read when a session opens, and they're read from the end of the file, so a session that ran for days opens as fast as a new one. The terminal and the larger dialogs load the first time you open them.
+Long sessions open with their newest part; scroll up and earlier messages load in place. Only the last 3,000 log lines are read when a session opens, and they're read from the end of the file, so a session that ran for days opens as fast as a new one. The terminal, the Studio, beats, 3D scenes, methods and the larger dialogs load the first time you open them, so they cost nothing until then. With nothing going on, {app} does nothing.
 
 If something feels slow, start the app with `AGENTRS_PERF=1` set (in PowerShell: `$env:AGENTRS_PERF=1; npm run tauri dev`) and it prints timings for start-up, opening a session and each new message.
 

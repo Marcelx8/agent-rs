@@ -143,7 +143,9 @@ struct Snap {
 fn snap(root: &Path) -> Result<Snap, String> {
     let g = git(root);
     let index = Index::like(&g)?;
-    text(&g, &["add", "-A"], Some(&index))?;
+    // Git's line ending settings hold for a copy too; only its refusal to
+    // take a file with the other kind is off, since nothing is committed.
+    text(&g, &["-c", "core.safecrlf=false", "add", "-A"], Some(&index))?;
     let tree = text(&g, &["write-tree"], Some(&index))?;
     let head = g
         .text(&["rev-parse", "--verify", "--quiet", "HEAD"])
@@ -514,7 +516,8 @@ mod tests {
         std::fs::write(f, text).unwrap();
     }
     fn read(root: &Path, name: &str) -> String {
-        std::fs::read_to_string(root.join(name)).unwrap_or_else(|_| "-".into())
+        // Git for Windows writes files with its own line endings.
+        std::fs::read_to_string(root.join(name)).map_or("-".into(), |t| t.replace("\r\n", "\n"))
     }
     fn run(root: &Path, args: &[&str]) -> String {
         let mut all = vec!["-c", "user.name=T", "-c", "user.email=t@localhost"];
@@ -616,6 +619,26 @@ mod tests {
         );
         // Twice does nothing more.
         assert_eq!(bring(&root, &mut tree), Ok(0));
+    }
+
+    #[test]
+    fn windows_line_endings_are_not_changes() {
+        let (_t, root, within) = project();
+        run(&root, &["config", "core.autocrlf", "true"]);
+        run(&root, &["config", "core.safecrlf", "true"]);
+        write(&root, "crlf.txt", "one\r\ntwo\r\n");
+        let mut a = make(&root, within.join("a")).unwrap();
+        let mut b = make(&root, within.join("b")).unwrap();
+        assert_eq!(run(&a.dir, &["status", "--porcelain"]), "");
+        // One tool saves with Windows endings, the other without.
+        write(&a.dir, "a.txt", "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n");
+        let all = "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\nSEVEN\r\n";
+        write(&b.dir, "a.txt", all);
+        assert_eq!(bring(&root, &mut a), Ok(1));
+        assert_eq!(bring(&root, &mut b), Ok(1));
+        assert_eq!(read(&root, "a.txt"), "ONE\ntwo\nthree\nfour\nfive\nsix\nSEVEN\n");
+        let diff = run(&root, &["diff", "--numstat", "a.txt"]);
+        assert_eq!(diff, "2\t2\ta.txt", "only the lines that changed");
     }
 
     #[test]
