@@ -44,7 +44,7 @@ When the main session's context passes 70%, the details panel offers **Start fre
 
 A method is a way of working, written down: stages, who does each one, and what has to be true before it goes on. You give it an idea, and it runs through real Claude sessions. Open it with the **Methods** button at the bottom of the list, from the box (`Ctrl+K`, then a method's name), or by saying "show me the methods".
 
-**Use one.** Pick a method, say what you want to make or find out, choose the folder and press **Start**. There are 18 to begin with, for building, design, 3D, video, audio, marketing, data and research. The bars next to each name show its shape:
+**Use one.** Pick a method, say what you want to make or find out, choose the folder and press **Start** (or Enter, as in the message box). What you wrote waits there if you close it first. There are 18 to begin with, for building, design, 3D, video, audio, marketing, data and research. The bars next to each name show its shape:
 
 - One bar is one stage. Three thin bars are three sessions working at once.
 - A hand is a stop for your yes.
@@ -492,11 +492,14 @@ The message box floats over the bottom of the conversation, and the conversation
 
 With the cursor at the very front of the box, **Up** brings back the last message you sent in this chat, and more presses go further back. **Down** comes forward again, ending at what you were typing. You can change a message before you send it again. Pictures aren't brought back, only the words.
 
+What you type while a message is on its way stays in the box for the next one, also when you go to another session meanwhile. **Ctrl+Z** undoes what the app put in the box too: a Tab in code, words you spoke, a message brought back with **Up**.
+
 The picture button and **Ctrl+V** end in the same place. Use whichever is closer: **Ctrl+V** for a screenshot you just took, the picture button for a file on disk.
 
 ### Pasting and dropping
 
 - Paste or drop a picture into the message box, or click the **picture** icon and pick one or more files. It's scaled so its longest side is **1280 px** (change it in **Settings > Pictures**). PNGs stay PNG when that's small enough; photos become JPEG.
+- Cells from Excel and text from Word paste as text, though Windows offers a picture of them as well.
 - Under each thumbnail is what it will cost, such as **≈ 790, was 2,750**. Click the thumbnail for its menu:
   - **Crop**: drag a box over the part that matters. Cropping is the biggest saving, since a window is usually a small part of the screen.
   - **Send original size**: skip the scaling for this one, for small print you need read exactly.
@@ -630,12 +633,13 @@ These run on your computer the moment Whisper has your words, with no Claude and
 
 ## Companion mode (Windows)
 
-A small round agent that floats over every other app and listens without a key, like Skydive. Turn it on with the **orbit** button at the top of the session list. {app} then minimises itself into the orb, in the bottom-right corner of your screen.
+A small round agent that floats over every other app and listens without a key, like Skydive. Turn it on with the **orbit** button at the top of the session list. {app} then minimises itself into the orb, in the bottom-right corner of your screen unless you give it another place.
 
 - Its colours follow the colour theme you picked in **Settings > General**. Amber for "needs you" and red for an error or a stop stay the same in every theme.
-- **Click the orb** to bring {app} back and end companion mode. **Drag it** to move it. Everything around the orb lets clicks through to the app underneath.
+- **Click the orb** to bring {app} back and end companion mode. **Drag it** to move it; let go over an edge, it comes back onto the screen. Everything around the orb lets clicks through to the app underneath.
 - The particles inside it show what it's doing. They drift slowly while it **waits for the wake words**, gather into a shell when it's **listening**, and ripple with your voice as you speak. They circle in tilted rings while it's **thinking** and run as a wave while it's **speaking**. One amber ring with a question mark means it **needs your yes**. Settled grey dust means **paused**, and a still red core means it **stopped acting on your screen**.
-- What it heard and what it's answering show in a bubble beside it.
+- **Where it starts:** pick a corner or a side in **Settings > Companion**, on the small picture of a screen. An orb that's open goes there at once. For any other place, drag it there, hover over it and click the **pin**, or say "start here from now on" after your wake words. A pinned place belongs to that screen; when the screen isn't connected, the orb takes the same place on the one {app} is on. Dragging without the pin lasts until you close it.
+- What it heard and what it's answering show in a bubble that keeps to the side with room: left of an orb on the right, right of one on the left, and above or below one in the middle. It changes sides as you drag.
 - It moves with fewer frames after a minute of waiting and stops drawing while it's paused. If Windows' **Animation effects** are off, each state is a still picture.
 - Hover over the orb for the **pause** button, which closes the mic until you click it again.
 - With the key held, everything you say is kept and typed out in one go, so pausing between words is fine. Start when the bar says **Hold the key and talk** (it says **Starting the mic…** until then). `companion.log` gets a line with the times and the number of words, never the words.
@@ -803,7 +807,7 @@ Open it with **Ctrl+,** or the sliders button at the bottom of the session list.
 - **Local model:** the llama-server address, ComfyUI's address and folder, and **Run everything locally**.
 - **Voice:** the voices, the speech model, and the app names it learnt.
 - **Voice commands:** the key you hold to talk, how it listens, and how it answers. The listening settings also apply to the companion.
-- **Companion:** when the orb listens and its wake words.
+- **Companion:** where the orb starts, when it listens, and its wake words.
 - **Pictures:** picture size, and reading the text in pictures.
 - **Screen:** what the main session may see and do in your other apps. Each switch waits for the one it depends on.
 - **About:** which build this is, and the folder with your tasks and logs.

@@ -26,8 +26,14 @@ export function AskCard({ ask, taskName, compact, onOpen }: { ask: Ask; taskName
 
   const onKey = (e: React.KeyboardEvent) => {
     if (denying || busy || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement) return;
+    // Ctrl+N and the like are the app's own.
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "y") answer("allow");
-    if (e.key === "n") setDenying(true);
+    if (e.key === "n") {
+      // The note opens before the letter lands, and would start with it.
+      e.preventDefault();
+      setDenying(true);
+    }
   };
 
   return (
@@ -74,7 +80,7 @@ export function AskCard({ ask, taskName, compact, onOpen }: { ask: Ask; taskName
             value={why}
             onChange={(e) => setWhy(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") answer("deny", why);
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) answer("deny", why);
               if (e.key === "Escape") setDenying(false);
             }}
           />

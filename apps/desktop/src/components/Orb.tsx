@@ -1,14 +1,17 @@
 // The companion orb: the only thing in its see-through, always-on-top window.
 // It shows the state the main window sends it and answers three things:
-// a click opens agent-rs again, a drag moves it, the small button pauses the mic.
+// a click opens agent-rs again, a drag moves it, the small buttons pause the mic
+// and keep the place it was dragged to. The orb is in the middle of the window,
+// and the caption goes to the side where the screen has room for it.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
-import { Mic, MicOff, OctagonX, Pause, TriangleAlert } from "lucide-react";
+import { Mic, MicOff, OctagonX, Pause, Pin, TriangleAlert } from "lucide-react";
 import { api } from "../api";
 import type { OrbState } from "../companion";
 import { OrbCanvas } from "../orb/OrbCanvas";
-import { BEAD, SIZE } from "../orb/paint";
+import { BEAD } from "../orb/paint";
+import { captionSpot, GAP, type CaptionSpot, type Room } from "../orbSpot";
 import { APP } from "../name";
 
 const START: OrbState = { phase: "starting", level: 0, caption: "", mode: "wake", wakeWord: "Hey Claude", theme: "dark", palette: "" };
@@ -26,17 +29,43 @@ const WORDS: Record<OrbState["phase"], string> = {
   error: "Something went wrong",
 };
 
+/** The caption's place in the window, and the corner that points at the orb. */
+function place(c: CaptionSpot): { style: CSSProperties; corner: string } {
+  const out = `calc(50% + ${GAP}px)`;
+  const level = "calc(50% - 28px)";
+  const max = { maxWidth: c.width };
+  if (c.side === "above") return { style: { ...max, left: "50%", transform: "translateX(-50%)", bottom: out }, corner: "" };
+  if (c.side === "below") return { style: { ...max, left: "50%", transform: "translateX(-50%)", top: out }, corner: "" };
+  const up = c.grow === "up";
+  return {
+    style: { ...max, [c.side === "left" ? "right" : "left"]: out, [up ? "bottom" : "top"]: level },
+    corner: c.side === "left" ? (up ? "rounded-br-md" : "rounded-tr-md") : up ? "rounded-bl-md" : "rounded-tl-md",
+  };
+}
+
 export function Orb() {
   const [s, setS] = useState<OrbState>(START);
+  const [at, setAt] = useState<CaptionSpot>({ side: "left", grow: "up", width: 254 });
+  const [home, setHome] = useState(true);
   const [shown, setShown] = useState("");
   const orb = useRef<HTMLDivElement>(null);
   const down = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
 
   useEffect(() => {
-    const off = listen<OrbState>("companion-state", ({ payload }) => setS(payload));
-    void emitTo("main", "companion-ready").catch(() => {});
-    void api.companionReport("ready", "the orb is drawn").catch(() => {});
-    return () => void off.then((f) => f());
+    const offs = [
+      listen<OrbState>("companion-state", ({ payload }) => setS(payload)),
+      listen<Room>("companion-room", ({ payload }) => {
+        const next = captionSpot(payload);
+        setAt((was) => (was.side === next.side && was.grow === next.grow && was.width === next.width ? was : next));
+        setHome(payload.home);
+      }),
+    ];
+    // Only once it can hear them: both are answered straight away.
+    void Promise.all(offs).then(() => {
+      void emitTo("main", "companion-ready").catch(() => {});
+      void api.companionReport("ready", "the orb is drawn").catch(() => {});
+    });
+    return () => offs.forEach((off) => void off.then((f) => f()));
   }, []);
 
   // Before the drawing below looks up its colours.
@@ -61,13 +90,15 @@ export function Orb() {
     return () => window.removeEventListener("resize", send);
   }, []);
 
+  const { style, corner } = place(at);
   const label = `${WORDS[s.phase]}. Click to open ${APP}, drag to move.`;
 
   return (
     <div className="h-full w-full relative select-none" style={{ fontFamily: "var(--font-sans)" }}>
       <div
         aria-live="polite"
-        className={`absolute right-[118px] bottom-[38px] max-w-[254px] text-balance rounded-2xl rounded-br-md bg-panel/95 border border-line px-3.5 py-2 text-[13px] leading-snug text-text shadow-[var(--c-shadow)] transition-opacity duration-500 ${
+        style={style}
+        className={`absolute text-balance rounded-2xl ${corner} bg-panel/95 border border-line px-3.5 py-2 text-[13px] leading-snug text-text shadow-[var(--c-shadow)] transition-opacity duration-500 ${
           s.caption ? "opacity-100" : "opacity-0"
         }`}
       >
@@ -75,11 +106,11 @@ export function Orb() {
       </div>
 
       {/* The drawing is bigger than the bead, for its glow. Only the bead takes clicks. */}
-      <div aria-hidden className="absolute right-0 bottom-0 pointer-events-none">
+      <div aria-hidden className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none">
         <OrbCanvas phase={s.phase} level={s.level} palette={s.palette} />
       </div>
 
-      <div ref={orb} className="group absolute" style={{ right: SIZE / 2 - BEAD, bottom: SIZE / 2 - BEAD, width: BEAD * 2, height: BEAD * 2 }}>
+      <div ref={orb} className="group absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" style={{ width: BEAD * 2, height: BEAD * 2 }}>
         <button
           type="button"
           aria-label={label}
@@ -116,6 +147,17 @@ export function Orb() {
             }`}
           >
             {s.phase === "paused" ? <Mic className="size-3.5" /> : <Pause className="size-3.5" />}
+          </button>
+        )}
+        {!home && (
+          <button
+            type="button"
+            aria-label="Start here from now on"
+            title="Start here from now on"
+            onClick={() => void emitTo("main", "companion-keep").catch(() => {})}
+            className="absolute top-0 right-0 grid place-items-center size-6 rounded-full bg-raised border border-line text-muted hover:text-text transition-opacity opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+          >
+            <Pin className="size-3.5" />
           </button>
         )}
       </div>

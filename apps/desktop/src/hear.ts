@@ -28,9 +28,9 @@ export async function hearHere(text: string, focused: boolean): Promise<string |
   const here = named || document.hasFocus();
   // An action's name is exact, and a view listens loosely: a beat with an
   // "Open hat" would take "open the guide" for itself.
-  const act = here ? hearAction(t, actions()) : null;
+  const act = hearAction(t, here ? actions() : actions().filter((a) => a.anywhere));
   if (act) {
-    if (act.run) await inFront();
+    if (act.run && !act.anywhere) await inFront();
     act.run?.();
     return act.say;
   }

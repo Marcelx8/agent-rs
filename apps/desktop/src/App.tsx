@@ -23,7 +23,7 @@ import { AgentMark } from "./components/AgentMark";
 import { ContextPanel } from "./components/ContextPanel";
 import { ScreenAsk } from "./components/ScreenAsk";
 import { FindBox, askingYes, type Action } from "./components/FindBox";
-import { startCompanion, stopCompanion, useCompanionOn } from "./companion";
+import { keepSpot, KEPT, startCompanion, stopCompanion, useCompanionOn } from "./companion";
 import { nudge } from "./nudge";
 import { homeOf } from "./methods";
 import { CommandPill } from "./components/CommandPill";
@@ -35,7 +35,7 @@ import { Button, Dialog } from "./components/ui";
 import { SECTIONS, type SectionId } from "./components/settingsIndex";
 import { AGENTS, api, type Method } from "./api";
 import { AGENT_INFO, statusLine } from "./agents";
-import { Archive, ArchiveRestore, Blocks, BookOpen, CircleStop, FileDiff, Files, FolderTree, Globe, Keyboard, LayoutGrid, Mic, Network, Orbit, Palette, PanelLeft, PanelRight, Plus, Route, ScanEye, Settings2, Shapes, WandSparkles } from "lucide-react";
+import { Archive, ArchiveRestore, Blocks, BookOpen, CircleStop, FileDiff, Files, FolderTree, Globe, Keyboard, LayoutGrid, Mic, Network, Orbit, Palette, PanelLeft, PanelRight, Pin, Plus, Route, ScanEye, Settings2, Shapes, WandSparkles } from "lucide-react";
 import { MOD, hasMod, isMac, shortcut } from "./platform";
 import { paletteOf } from "./themes";
 import { APP } from "./name";
@@ -241,6 +241,11 @@ export default function App() {
   const state = useApp((s) => (selected ? s.live[selected]?.state : undefined));
   const saving = useApp((s) => s.save.status);
   const companionOn = useCompanionOn();
+  // Another place picked in Settings, or undone there: the orb goes to it.
+  const orbSpot = useApp((s) => s.settings?.voice.companionSpot);
+  useEffect(() => {
+    if (companionOn && orbSpot) void api.companionPlace(orbSpot).catch(() => {});
+  }, [companionOn, orbSpot]);
 
   /** Close what is open over the sessions, before the Ctrl+K box goes somewhere else. */
   const clear = () => {
@@ -299,6 +304,16 @@ export default function App() {
         say: ["companion", "companion mode", "orb"],
         on: companionOn,
         run: act(async () => (companionOn ? stopCompanion() : startCompanion())),
+      },
+      companionOn && {
+        id: "orb-spot",
+        label: "Start the orb where it is now",
+        words: "companion position place default keep pin corner screen",
+        icon: <Pin />,
+        does: ["start here", "start here from now on", "start here next time", "always start here", "stay here", "keep this spot", "remember this spot"],
+        done: KEPT,
+        anywhere: true,
+        run: act(keepSpot),
       },
       { id: "methods", label: "Methods", words: "workflow agentic process spec plan test loop critics takes stages practice graph branch parallel side by side join harness cost limit", icon: <Route />, ...page("library", "methods"), run: () => openMethods() },
       { id: "runs", label: "Method runs", words: "workflow progress stages waiting", icon: <Route />, ...page("runs", "method runs", "runs"), run: () => openMethods({ page: "runs" }) },

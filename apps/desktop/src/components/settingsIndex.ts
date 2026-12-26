@@ -72,6 +72,7 @@ export const SETTINGS: { section: SectionId; label: string; words?: string }[] =
   { section: "commands", label: "Model for quick questions", words: "haiku sonnet fast" },
 
   { section: "companion", label: "When it listens", words: "orb wake hands-free always" },
+  { section: "companion", label: "Where the orb starts", words: "position place default corner screen monitor side pin spot" },
   { section: "companion", label: "Wake words", words: "hey claude orb phrase teach" },
 
   { section: "pictures", label: "Longest side of a picture you send", words: "image size tokens cost screenshot" },

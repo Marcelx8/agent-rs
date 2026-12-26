@@ -12,24 +12,33 @@ import { sentPrompts, step, type Recall } from "../recall";
 import { MOD, isWindows } from "../platform";
 import {
   DEFAULT_MAX_SIDE,
-  codeEnter,
-  codeTab,
   fromCapture,
   getImages,
-  inFence,
   readImage,
   readText,
   render,
   setImages,
   textIsEnough,
   withPictureText,
-  wrapInCode,
   type Attachment,
-  type Edit,
 } from "../compose";
+import {
+  codeEnter,
+  codeTab,
+  inFence,
+  leftAfter,
+  localCommand,
+  matching,
+  pasteIsText,
+  sends,
+  speakInto,
+  splice,
+  wrapInCode,
+  type Edit,
+} from "../typing";
 import { CapturePicker, CropDialog, PictureChip } from "./Pictures";
 import { onAttachWindow } from "../commands";
-import { onBox } from "../box";
+import { going, onBox, putInBox, refreshBox } from "../box";
 import { APP } from "../name";
 
 // Asked for once the window stands: a hint can wait.
@@ -57,20 +66,21 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
   const [caret, setCaret] = useState(0);
   const setImagesFor = (id: string, list: Attachment[]) => {
     setImages(id, list);
-    if (shown.current === id) setImagesState(list);
+    refreshBox(id);
   };
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [sending, setSending] = useState(false);
+  const [sending, setSending] = useState(() => going.has(taskId));
   const [menuIndex, setMenuIndex] = useState(0);
   const [menuClosed, setMenuClosed] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   /** Where the cursor was when the box lost focus, for speech typed in after. */
   const lastCaret = useRef<[number, number] | null>(null);
   /** Where Up has got to in the messages you sent here. */
   const recall = useRef<Recall | null>(null);
-  /** A recalled message just went in: the cursor belongs at its front. */
-  const toFront = useRef(false);
+  /** What to select once new text is on screen, when it couldn't go in as typing does. */
+  const select = useRef<[number, number] | null>(null);
   const warmed = useRef(false);
   const remote = useApp((s) => s.commands[taskId]);
   const busy = state === "running" || state === "waiting" || state === "starting";
@@ -99,22 +109,51 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
     return () => ro.disconnect();
   }, []);
 
-  // The box grows with what you type, up to 40% of the window.
-  useLayoutEffect(() => {
+  // The box grows with what you type, up to 40% of the window, and again when
+  // the lines wrap elsewhere: a narrower window, or code's own font.
+  const fit = () => {
     const el = ref.current;
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
-    // Straight away, not on the next frame: a quick second Up needs it there.
-    if (toFront.current) el.setSelectionRange(0, 0);
-    toFront.current = false;
-  }, [text, taskId]);
+  };
+  useLayoutEffect(fit, [text, taskId, coding]);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    let width = el.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fit();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    if (select.current) ref.current?.setSelectionRange(...select.current);
+    select.current = null;
+  }, [text]);
 
-  /** Apply an edit from the code helpers and put the caret where it belongs. */
+  /**
+   * Put an edit in the box the way typing does, so Ctrl+Z takes it back, with
+   * the cursor there straight away: the next key can come before the next frame.
+   */
   const apply = (edit: Edit) => {
+    const el = ref.current;
+    const sel: [number, number] = [edit.from ?? edit.caret, edit.caret];
+    if (el) {
+      el.focus();
+      const { from, to, put } = splice(el.value, edit.text);
+      if (put || from < to) {
+        el.setSelectionRange(from, to);
+        document.execCommand(put ? "insertText" : "delete", false, put);
+      }
+      if (el.value === edit.text) el.setSelectionRange(...sel);
+      else select.current = sel;
+    }
     setText(edit.text);
     setCaret(edit.caret);
-    requestAnimationFrame(() => ref.current?.setSelectionRange(edit.caret, edit.caret));
   };
 
   const addImages = async (files: File[]) => {
@@ -194,17 +233,25 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
     }
   };
 
-  // "Capture <app>" said aloud lands here.
-  // A viewer or a method put something in the box.
+  // A viewer or a method put something in the box, or a message sent from here
+  // went after you'd left and come back.
   useEffect(
     () =>
       onBox((id) => {
         if (id !== shown.current) return;
-        setTextState(getDraft(id));
+        const draft = getDraft(id);
+        // The cursor goes to the end of words it didn't type.
+        if (ref.current && ref.current.value !== draft) {
+          lastCaret.current = null;
+          setCaret(draft.length);
+        }
+        setTextState(draft);
         setImagesState(getImages(id));
+        setSending(going.has(id));
       }),
     [],
   );
+  // "Capture <app>" said aloud lands here.
   useEffect(() => onAttachWindow((target, windowId) => target === shown.current && void captureWindow(target, windowId)));
 
   useEffect(() => {
@@ -231,11 +278,7 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
     if (query === undefined) return [];
     const own = new Set(LOCAL.map((c) => c.name));
     const all: Item[] = [...LOCAL, ...(remote ?? []).filter((c) => !own.has(c.name))];
-    const q = query.toLowerCase();
-    return all
-      .filter((c) => c.name.toLowerCase().includes(q))
-      .sort((a, b) => Number(!a.name.toLowerCase().startsWith(q)) - Number(!b.name.toLowerCase().startsWith(q)))
-      .slice(0, 50);
+    return matching(all, query).slice(0, 50);
   }, [query, remote]);
   const menuOpen = items.length > 0 && !menuClosed;
 
@@ -244,24 +287,21 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
     if (query === undefined) setMenuClosed(false);
   }, [query]);
 
-  // What you said goes in where the cursor is, with a space either side as needed.
+  // The arrows can go past what the list shows.
+  useEffect(() => {
+    if (menuOpen) menu.current?.children[menuIndex]?.scrollIntoView({ block: "nearest" });
+  }, [menuOpen, menuIndex]);
+
+  // What you said goes in where the cursor is. The words come a while after
+  // you spoke, so it's the box as it is now that counts, not as it was.
   const insertSpoken = (spoken: string) => {
     const el = ref.current;
-    const sel = el && document.activeElement === el ? [el.selectionStart, el.selectionEnd] : lastCaret.current;
-    const at = Math.min(sel?.[0] ?? text.length, text.length);
-    const end = Math.min(sel?.[1] ?? text.length, text.length);
-    const before = text.slice(0, at);
-    const after = text.slice(end);
-    const lead = before && !/\s$/.test(before) ? " " : "";
-    const tail = after && !/^\s/.test(after) ? " " : "";
-    const next = before + lead + spoken + tail + after;
-    setText(next);
-    requestAnimationFrame(() => {
-      if (!el) return;
-      el.focus();
-      const caret = (before + lead + spoken).length;
-      el.setSelectionRange(caret, caret);
-    });
+    if (!el) {
+      putInBox(taskId, speakInto(getDraft(taskId), null, spoken).text);
+      return;
+    }
+    const sel = document.activeElement === el ? ([el.selectionStart, el.selectionEnd] as const) : lastCaret.current;
+    apply(speakInto(getDraft(taskId), sel, spoken));
   };
 
   const warm = () => {
@@ -274,38 +314,34 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
 
   /** Handle agent-rs's own commands. True when the text was one of them. */
   const runLocal = async (raw: string): Promise<boolean> => {
-    const m = /^\/(model|login|clear)\b\s*([\s\S]*)$/.exec(raw.trim());
-    if (!m) return false;
-    const [, cmd, arg] = m;
-    if (cmd === "login") {
+    const cmd = localCommand(raw);
+    if (!cmd) return false;
+    if (cmd.name === "login") {
       requestSignIn("claude");
-    } else if (cmd === "clear") {
+    } else if (cmd.name === "clear") {
       await api.newConversation(taskId);
-    } else if (!arg.trim()) {
+    } else if (!cmd.arg) {
       setNotice("Type a model after /model, such as opus, sonnet or haiku, or use the model menu above.");
       return true;
     } else {
-      const v = arg.trim();
-      await api.setModel(taskId, v === "default" ? null : v);
+      await api.setModel(taskId, cmd.arg === "default" ? null : cmd.arg);
     }
-    clearSent(taskId);
+    clearSent(taskId, raw);
     return true;
   };
 
-  /** Empty the box for a message that went, even if you've moved on. */
-  const clearSent = (id: string) => {
-    setDraft(id, "");
-    if (shown.current === id) setTextState("");
-  };
+  /** Take a message that went out of the box, even if you've moved on. What you typed since stays. */
+  const clearSent = (id: string, sent: string) => putInBox(id, leftAfter(sent, getDraft(id)));
 
   const send = async () => {
-    if ((!text.trim() && !images.length) || sending) return;
+    if ((!text.trim() && !images.length) || going.has(taskId)) return;
+    const id = taskId;
+    going.add(id);
     setSending(true);
     setError(null);
     setNotice(null);
     try {
       if (images.length || !(await runLocal(text))) {
-        const id = taskId;
         const sentImages = images;
         const pictures = sentImages.filter((a) => !a.textOnly);
         await api.send(
@@ -313,34 +349,39 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
           withPictureText(text, sentImages),
           pictures.map(({ mediaType, data, thumb }) => ({ mediaType, data, thumb })),
         );
-        clearSent(id);
+        clearSent(id, text);
         // Keep any pasted while this one was going.
         setImagesFor(id, getImages(id).filter((a) => !sentImages.includes(a)));
       }
     } catch (e) {
       setError(String(e));
     } finally {
-      setSending(false);
+      going.delete(id);
+      refreshBox(id);
     }
   };
 
   const pick = (c: Item) => {
-    setText(`/${c.name} `);
+    apply({ text: `/${c.name} `, caret: c.name.length + 2 });
     setMenuClosed(true);
-    ref.current?.focus();
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Keys that build a character (IME) are the keyboard's own.
+    if (e.nativeEvent.isComposing) return;
     if (menuOpen) {
+      const it = items[menuIndex];
+      // The whole name is typed and it takes nothing more: Enter sends it.
+      const whole = withEnter && it?.name.toLowerCase() === query?.toLowerCase() && !it.argumentHint;
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
         const n = items.length;
         setMenuIndex((i) => (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
         return;
       }
-      if (e.key === "Tab" || (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.shiftKey)) {
+      if (e.key === "Tab" || (e.key === "Enter" && !whole && !e.ctrlKey && !e.metaKey && !e.shiftKey)) {
         e.preventDefault();
-        pick(items[menuIndex]);
+        pick(it);
         return;
       }
       if (e.key === "Escape") {
@@ -354,15 +395,13 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
     const [from, to] = [el.selectionStart, el.selectionEnd];
     // Up with the cursor at the very front brings back what you sent here;
     // Down comes forward again. Anywhere else they move the cursor.
-    const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.nativeEvent.isComposing;
+    const plain = !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
     if ((e.key === "ArrowUp" || e.key === "ArrowDown") && plain && from === 0 && to === 0) {
       const next = step(recall.current, e.key === "ArrowUp" ? -1 : 1, text, () => sentPrompts(getState().logs[taskId] ?? []));
       if (next) {
         e.preventDefault();
         recall.current = next.now;
-        toFront.current = next.text !== text;
-        setText(next.text);
-        setCaret(0);
+        apply({ text: next.text, caret: 0 });
         // A recalled /command shouldn't open the menu, which takes the arrows.
         setMenuClosed(/^\/[\w:.-]*$/.test(next.text));
         return;
@@ -386,7 +425,7 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
         return;
       }
     }
-    if (e.key === "Enter" && !e.nativeEvent.isComposing && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+    if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
       const edit = codeEnter(text, from, to);
       if (edit) {
         e.preventDefault();
@@ -394,9 +433,7 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
         return;
       }
     }
-    // Ctrl+Enter (Cmd+Enter on a Mac) always sends. Plain Enter sends too unless that's turned off;
-    // Shift+Enter is always a new line. IME composition never sends.
-    if (e.key === "Enter" && !e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey || (withEnter && !e.shiftKey && !e.altKey))) {
+    if (sends(e, withEnter)) {
       e.preventDefault();
       void send();
     }
@@ -412,6 +449,7 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
         <div className="max-w-[860px] mx-auto px-6 relative pointer-events-auto">
           {menuOpen && (
             <div
+              ref={menu}
               role="listbox"
               aria-label="Commands and skills"
               className="absolute left-6 right-6 bottom-full mb-2 max-h-[300px] overflow-y-auto rounded-xl border border-line bg-panel shadow-xl py-1 z-10"
@@ -426,7 +464,8 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
                     e.preventDefault();
                     pick(c);
                   }}
-                  onMouseEnter={() => setMenuIndex(i)}
+                  // Not on enter: the list scrolling under a still mouse is no choice.
+                  onMouseMove={() => i !== menuIndex && setMenuIndex(i)}
                   className={`w-full text-left px-3 py-1.5 flex items-baseline gap-3 ${i === menuIndex ? "bg-raised" : ""}`}
                 >
                   <span className="font-mono text-[13px] shrink-0">
@@ -485,6 +524,16 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
             className={`rounded-2xl border bg-panel shadow-[0_10px_34px_-12px_rgba(0,0,0,0.55)] transition-colors ${
               focused ? "border-accent/60" : "border-line"
             }`}
+            onDragOver={(e) => e.dataTransfer.types.includes("Files") && e.preventDefault()}
+            onDrop={(e) => {
+              if (!e.dataTransfer.types.includes("Files")) return;
+              e.preventDefault();
+              const files = [...e.dataTransfer.files];
+              const pictures = files.filter((f) => f.type.startsWith("image/"));
+              if (pictures.length || !files.length) void addImages(pictures);
+              else if (takesImages) setError(`Only pictures can be dropped here. For another file, type its path and ${agentLabel} can open it.`);
+              else setError(`${agentLabel} sessions take words only.`);
+            }}
           >
             {images.length > 0 && (
               <ul className="flex flex-wrap gap-2 px-3 pt-3" aria-label="Pictures to send">
@@ -519,17 +568,8 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
               onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
               onPaste={(e) => {
                 const files = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
-                if (!files.length) return;
-                // A copied image can come with a file name or HTML too; the image is what's wanted.
-                e.preventDefault();
-                void addImages(files);
-              }}
-              onDragOver={(e) => {
-                if ([...e.dataTransfer.items].some((i) => i.kind === "file" && i.type.startsWith("image/"))) e.preventDefault();
-              }}
-              onDrop={(e) => {
-                const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith("image/"));
-                if (!files.length) return;
+                // Cells from Excel or words from Word bring a picture of themselves along.
+                if (!files.length || pasteIsText(e.clipboardData.getData("text/plain"), files.map((f) => f.name))) return;
                 e.preventDefault();
                 void addImages(files);
               }}

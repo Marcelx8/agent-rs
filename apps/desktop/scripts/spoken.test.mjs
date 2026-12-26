@@ -66,3 +66,17 @@ test("what a line offers can be said as a whole sentence, and nothing more", () 
   assert.deepEqual(got, ["loop"]);
   assert.equal(hearAction("build a loop that retries the upload", offers), null);
 });
+
+test("the orb's place is kept from any window, and by a whole sentence only", () => {
+  const offers = [{ label: "Start the orb where it is now", does: ["start here", "stay here"], done: "I'll start here from now on.", anywhere: true, run() {} }];
+  const h = hearAction(toApp("Start here.").t, offers);
+  assert.equal(h.say, "I'll start here from now on.");
+  assert.equal(h.anywhere, true);
+  assert.equal(hearAction("start here with the login page", offers), null);
+});
+
+test("a sentence with a small word in it, like now or please, is still heard", () => {
+  const offers = [{ label: "Start the orb where it is now", does: ["start here from now on"], anywhere: true, run() {} }];
+  assert.ok(hearAction(toApp("Start here from now on.").t, offers));
+  assert.ok(hearAction(toApp("Please start here from now on").t, offers));
+});
