@@ -120,7 +120,7 @@ fn gone(p: &Path) -> String {
     format!("{} isn't there any more.", name_of(p))
 }
 
-fn name_of(p: &Path) -> String {
+pub(crate) fn name_of(p: &Path) -> String {
     p.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
@@ -134,7 +134,7 @@ fn millis(m: &std::fs::Metadata) -> u64 {
         .unwrap_or(0)
 }
 
-fn slashes(rel: &Path) -> String {
+pub(crate) fn slashes(rel: &Path) -> String {
     rel.components()
         .map(|c| c.as_os_str().to_string_lossy())
         .collect::<Vec<_>>()
@@ -143,7 +143,7 @@ fn slashes(rel: &Path) -> String {
 
 /// A file of a session: its folder, its path in it, and the full path. Hidden
 /// files and folders stay out, since that's where keys and settings live.
-fn in_folder(cwd: &Path, path: &str) -> Result<(PathBuf, PathBuf), String> {
+pub(crate) fn in_folder(cwd: &Path, path: &str) -> Result<(PathBuf, PathBuf), String> {
     // An answer may write `./page.html`, "page.html" or a Windows path.
     let path = path.trim().trim_matches(['`', '"', '\'']);
     let p = Path::new(path);
@@ -271,7 +271,7 @@ fn newest_beside(root: &Path, page: &Path) -> u64 {
 }
 
 /// Folders that hold other people's code or a build's leftovers.
-fn skip(name: &str) -> bool {
+pub(crate) fn skip(name: &str) -> bool {
     name.starts_with('.')
         || matches!(
             name,

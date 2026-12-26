@@ -11,6 +11,7 @@ export const PAGE_NAMES: Record<AppPage, string> = {
   creations: "what this session made",
   changes: "the code changes",
   site: "your dev server",
+  design: "the design system",
 };
 
 const STUDIO: Partial<Record<AppPage, () => void>> = {
@@ -18,6 +19,7 @@ const STUDIO: Partial<Record<AppPage, () => void>> = {
   creations: () => openStudio({ tab: "files", file: null, snippet: null, takes: null }),
   changes: () => openStudio({ tab: "changes" }),
   site: () => openStudio({ tab: "site" }),
+  design: () => openStudio({ tab: "design" }),
 };
 
 /** False when it needs a session and none is open. */

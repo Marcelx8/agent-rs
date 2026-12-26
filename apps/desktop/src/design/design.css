@@ -1,0 +1,41 @@
+/* The Design tab only. It arrives with the tab. */
+.design-range {
+  appearance: none;
+  width: 100%;
+  height: 20px;
+  background: transparent;
+  cursor: pointer;
+}
+.design-range::-webkit-slider-runnable-track {
+  height: 12px;
+  border-radius: 6px;
+  background: var(--track, var(--c-raised));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c-text) 14%, transparent);
+}
+.design-range::-moz-range-track {
+  height: 12px;
+  border-radius: 6px;
+  background: var(--track, var(--c-raised));
+}
+.design-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -3px;
+  border-radius: 50%;
+  background: var(--thumb, var(--c-accent));
+  border: 3px solid #fff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.45), 0 1px 4px rgb(0 0 0 / 0.35);
+}
+.design-range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--thumb, var(--c-accent));
+  border: 3px solid #fff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.45);
+}
+/* On the sheet the ring is drawn in the system's own ink, which always shows there. */
+.design-sheet :focus-visible {
+  outline-color: var(--d-ink);
+}

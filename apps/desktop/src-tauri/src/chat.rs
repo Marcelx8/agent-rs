@@ -72,7 +72,11 @@ pub fn ensure_session(
         agent_cc::launch::build(&spec, settings.paths(task.agent)).map_err(|e| e.to_string())?;
     // Claude Code takes the app's style (reply length, reactions, pushback,
     // kept preferences) as an addition to its system prompt.
-    let style = crate::style::prompt(&settings);
+    let mut style = crate::style::prompt(&settings);
+    // A design system the user chose for this folder.
+    if let Some(d) = crate::design::prompt(core, &task.cwd) {
+        style = format!("{style}\n{d}");
+    }
     if task.role.as_deref() == Some("main") {
         let (args, env) = crate::mcp::main_args(app, core, &style)?;
         launch.args.extend(args);

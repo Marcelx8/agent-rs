@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, ExternalLink, FileDiff, Files, FolderOpen, Globe, Maximize2, Minimize2, RefreshCw, X } from "lucide-react";
+import { ArrowLeft, ExternalLink, FileDiff, Files, FolderOpen, Globe, Maximize2, Minimize2, Palette, RefreshCw, X } from "lucide-react";
 import { api, type Task } from "../../api";
 import { parseChart } from "../../chartSpec";
 import { isWindows, shortcut } from "../../platform";
@@ -23,6 +23,7 @@ const VideoView = lazy(() => import("./Video").then((m) => ({ default: m.VideoVi
 const SoundView = lazy(() => import("./Sound").then((m) => ({ default: m.SoundView })));
 const PictureView = lazy(() => import("./Picture").then((m) => ({ default: m.PictureView })));
 const TableView = lazy(() => import("./Table").then((m) => ({ default: m.TableView })));
+const DesignTab = lazy(() => import("./Design").then((m) => ({ default: m.DesignTab })));
 const TextView = lazy(() => import("./Text").then((m) => ({ default: m.TextView })));
 
 function FileView({ file }: { file: StudioFile }) {
@@ -133,6 +134,7 @@ const TABS = [
   { value: "files", label: "Files", icon: <Files /> },
   { value: "changes", label: "Changes", icon: <FileDiff /> },
   { value: "site", label: "Site", icon: <Globe /> },
+  { value: "design", label: "Design", icon: <Palette /> },
 ] as const;
 
 /**
@@ -144,7 +146,8 @@ export function Studio({ task }: { task: Task }) {
   const at = useApp((s) => s.studio.at[task.id]) ?? { tab: "files" as const };
   const full = useApp((s) => s.studio.full);
   const over = useApp((s) => s.narrow);
-  const [width, setWidth, initial] = useStoredWidth("studio", 560, 380, 1600);
+  const designOf = useApp((s) => s.tasks[at.designOf ?? ""]) ?? task;
+  const [width, setWidth, initial] = useStoredWidth("studio", 560, 400, 1600);
   const [shot, setShot] = useState<Shot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [added, setAdded] = useState(0);
@@ -212,6 +215,10 @@ export function Studio({ task }: { task: Task }) {
             <ChangesTab key={task.id} task={task} />
           ) : at.tab === "site" ? (
             <SiteTab key={task.id} task={task} />
+          ) : at.tab === "design" ? (
+            <Suspense fallback={<p className="p-4 text-[13px] text-muted">Opening…</p>}>
+              <DesignTab key={`${task.id} ${designOf.id}`} task={designOf} ask={at.design ?? null} />
+            </Suspense>
           ) : at.takes ? (
             <TakesView title={at.takes.title} files={at.takes.files} />
           ) : at.snippet ? (

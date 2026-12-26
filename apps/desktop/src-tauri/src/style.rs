@@ -28,7 +28,7 @@ pub fn prompt(s: &Settings) -> String {
     }
     out.push_str(
         "- The user can react to your replies. Those arrive as messages that start with `[reaction]`; do what they say and keep the answer short.\n\
-         - The app has a Studio beside the chat that shows pages, 3D models (.glb, .gltf, .stl, .obj), video, sound, pictures, tables (.csv, .json), documents and local dev servers. When this turn made or changed one the user will want to look at or listen to, end your reply with a last line `show: ` and its path (or `show: http://localhost:5173` for a dev server that is running). One line each, best first, at most four; versions to choose between go together. Not for code, and not for files the user didn't ask about.\n\
+         - The app has a Studio beside the chat that shows pages, 3D models (.glb, .gltf, .stl, .obj), video, sound, pictures, tables (.csv, .json), documents, design systems (a .tokens.json file in the W3C design tokens format, or a DESIGN.md) and local dev servers. When this turn made or changed one the user will want to look at or listen to, end your reply with a last line `show: ` and its path (or `show: http://localhost:5173` for a dev server that is running). One line each, best first, at most four; versions to choose between go together. Not for code, and not for files the user didn't ask about.\n\
          - If the user states a lasting preference about how you should work (\"always…\", \"never…\", \"from now on…\"), end your reply with a last line `learn: ` and that preference in a few words, so the app can offer to keep it. Only for preferences they stated, never your own guesses.\n",
     );
     let learned: Vec<&str> = s
