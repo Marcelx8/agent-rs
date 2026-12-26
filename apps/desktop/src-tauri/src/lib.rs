@@ -17,6 +17,7 @@ mod checklist;
 mod claude;
 mod collections;
 mod card_use;
+mod carry;
 mod comfy;
 mod comfy_home;
 mod companion;
@@ -32,6 +33,7 @@ mod habits;
 mod hands;
 mod heat;
 mod instant;
+mod kept;
 mod listen;
 mod local;
 mod make;
@@ -106,6 +108,8 @@ pub struct Live {
     pub since: u64,
     /// When it started its current step (`activity`), in ms since the epoch.
     pub step_since: u64,
+    /// Writing its notes before it carries on in a fresh session.
+    pub noting: bool,
 }
 
 type CoreState<'a> = State<'a, Arc<Core>>;
@@ -286,6 +290,7 @@ fn delete_task(app: AppHandle, core: CoreState<'_>, task_id: String) -> Result<(
         .unwrap()
         .delete(&task_id)
         .map_err(|e| e.to_string())?;
+    kept::remove(core.store.lock().unwrap().dir(), &task_id);
     core.live.lock().unwrap().remove(&task_id);
     let _ = app.emit("task-deleted", json!({ "taskId": task_id }));
     Ok(())
@@ -879,6 +884,10 @@ pub fn run() {
                 spawning: Mutex::new(()),
                 runs: Mutex::new(runs),
             }));
+            carry::watch(
+                app.handle().clone(),
+                app.state::<Arc<Core>>().inner().clone(),
+            );
             if settings.check_login_on_start && !settings.local_only {
                 // Use the saved /login once, so a stale token shows up as
                 // "Sign in again" before the first task fails on it.
@@ -960,7 +969,10 @@ pub fn run() {
             wsl_available,
             chat::send_message,
             chat::react_to_reply,
-            chat::fresh_start,
+            carry::carry_on,
+            carry::go_back,
+            carry::kept_notes,
+            carry::save_kept_notes,
             chat::respond_permission,
             chat::interrupt_task,
             chat::stop_task,

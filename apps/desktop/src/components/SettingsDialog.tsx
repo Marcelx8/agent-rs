@@ -368,6 +368,28 @@ export function SettingsDialog({
                       </select>
                     )}
                   </Row>
+                  <Row label="When a conversation gets long" hint="For Claude. Carrying on means the same chat in a fresh session, with short notes and your latest messages, so every step sends far less. Never during a turn, a question or a background job.">
+                    {(ids) => (
+                      <select {...ids} className={`${inputClass} !w-[200px]`} value={s.carry} onChange={(e) => set({ carry: e.target.value as Settings["carry"] })}>
+                        <option value="auto">Carry on by itself</option>
+                        <option value="ask">Offer it</option>
+                        <option value="off">Leave it to me</option>
+                      </select>
+                    )}
+                  </Row>
+                  {s.carry !== "off" && (
+                    <Row label="Long means" hint="What one step sends. Lower is cheaper and forgets fine detail sooner.">
+                      {(ids) => (
+                        <select {...ids} className={`${inputClass} !w-[200px]`} value={s.carryAt} onChange={(e) => set({ carryAt: Number(e.target.value) })}>
+                          {[...new Set([80, 120, 200, 400, s.carryAt])].sort((a, b) => a - b).map((k) => (
+                            <option key={k} value={k}>
+                              {k}k tokens
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </Row>
+                  )}
                   {wsl && (
                     <Row label="Run new sessions in">
                       {(ids) => (

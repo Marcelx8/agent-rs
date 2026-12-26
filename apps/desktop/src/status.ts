@@ -12,6 +12,7 @@ export function sessionLine(t: Task, l: Live | undefined, now: number): string {
     const n = l?.pending.length ?? 0;
     return `Waiting on you${n > 1 ? ` (${n})` : ""}${forHow ? ` for ${forHow}` : ""}`;
   }
+  if (l?.noting) return "Writing its notes, to carry on fresh";
   if (state === "starting") return "Starting";
   if (state === "running") {
     if (t.mode === "terminal") return `Terminal open, ${t.model ?? "default model"}`;
