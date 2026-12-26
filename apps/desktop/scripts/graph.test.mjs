@@ -116,6 +116,9 @@ test("changes of every kind keep the graph whole and its drawing clear", () => {
           assert.ok(low.y - up.y >= room - 0.002, `${why}: ${up.kind} and ${low.kind} too close in column ${a.col}`);
         }),
       );
+      for (const l of d.loops)
+        for (const x of d.spots)
+          if (x.kind === "stage" && x.col >= d.spots[l.to].col && x.col <= d.spots[l.from].col) assert.ok(l.y < x.y - 0.1 || l.y > x.y + 0.65, `${why}: a way back runs over ${s[x.stage].id}`);
     }
   }
 });

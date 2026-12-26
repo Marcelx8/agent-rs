@@ -222,8 +222,8 @@
     "name": "Size it up first",
     "line": "Looks at the job, then takes the short way for a small one and the careful way for a big one.",
     "about": "One session reads the code and says how big the change really is. A small one goes straight to the work. A bigger one gets a plan that you approve first. Both ways end at the same check, so small never means unchecked.",
-    "when": "You have a mixed pile of work and don't want to choose a method each time.",
-    "avoid": "You already know how big it is. Pick Spec first or Explore, plan, build yourself.",
+    "when": "A mixed pile of work, when you don't want to choose a method each time.",
+    "avoid": "Work you already know the size of. Pick Spec first or Explore, plan, build yourself.",
     "from": "Routing, as in Anthropic's Building effective agents and LangGraph's conditional edges",
     "goodFor": ["build", "agents"],
     "stages": [
@@ -240,7 +240,7 @@
     "line": "Makes the bug happen, then fixes it. If it can't, it asks you for more instead of guessing.",
     "about": "Most bad fixes are fixes for a guess. Here nothing is changed until a session has seen the bug with its own eyes. When it can't, the run takes the other path and comes back to you with exactly what it needs.",
     "when": "A bug you can describe but not explain.",
-    "avoid": "You already know the line. Just fix it.",
+    "avoid": "A bug where you already know the line. Just fix it.",
     "from": "Root-cause debugging and reproduce-first bug fixing",
     "goodFor": ["build", "data"],
     "stages": [
@@ -273,8 +273,8 @@
     "name": "Launch kit",
     "line": "One message, then the page, the posts and the demo at the same time, made to match at the end.",
     "about": "Agree what the launch says first. Then three sessions make three things from it at once, each a different kind of work. The last one reads them together, because a launch falls apart where the page promises what the demo doesn't show.",
-    "when": "Something is ready and the world should hear about it.",
-    "avoid": "One post. Use Brief, drafts, critic for that.",
+    "when": "Something that's ready, when people should hear about it.",
+    "avoid": "A single post. Use Brief, drafts, critic for that.",
     "from": "Orchestrator and workers, with a join",
     "goodFor": ["marketing", "design", "video"],
     "stages": [

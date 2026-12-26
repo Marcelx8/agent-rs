@@ -205,6 +205,13 @@ function LibraryPage({ methods }: { methods: Method[] | null }) {
         <span className="inline-flex items-center gap-1.5">
           <StageBarsKey gate="none" several /> several sessions at once
         </span>
+        <span className="inline-flex items-center gap-1.5">
+          <svg width="30" height="12" viewBox="0 0 30 12" aria-hidden>
+            <path d="M0 6h5C9 6 9 2 13 2M5 6c4 0 4 4 8 4" className="fill-none stroke-muted/60" strokeWidth={1.25} />
+            <path d="M14 2h14M14 10h14" className="stroke-accent/70" strokeWidth={3} strokeLinecap="round" />
+          </svg>
+          more than one path
+        </span>
       </p>
     </Page>
   );

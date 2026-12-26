@@ -41,9 +41,9 @@ export function GraphMap({ stages, run, at, onPick, edit }: Drawable) {
   useEffect(() => {
     const el = box.current;
     if (!el) return;
-    const see = new ResizeObserver(() => setRoom(el.clientWidth));
+    const see = new ResizeObserver(() => setRoom(el.clientWidth - 12));
     see.observe(el);
-    setRoom(el.clientWidth);
+    setRoom(el.clientWidth - 12);
     return () => see.disconnect();
   }, []);
   const d = useMemo(() => draw(stages), [stages]);
@@ -62,7 +62,7 @@ export function GraphMap({ stages, run, at, onPick, edit }: Drawable) {
   for (let c = 0, x = 0; c < d.cols; x += (onlyEnd(c) ? END : wide) + gaps[c], c++) left.push(x);
   const width = left[d.cols - 1] + (onlyEnd(d.cols - 1) ? END : wide);
   const height = Math.ceil(d.rows * ROW) + 6;
-  const x1 = (s: number) => left[d.spots[s].col] + (d.spots[s].kind === "pass" ? 0 : 0);
+  const x1 = (s: number) => left[d.spots[s].col];
   const x2 = (s: number) => left[d.spots[s].col] + wide;
   const y = (s: number) => d.spots[s].y * ROW + 2;
 
@@ -133,11 +133,14 @@ export function GraphMap({ stages, run, at, onPick, edit }: Drawable) {
           {d.loops.map((l) => {
             const from = x1(l.from) + 16;
             const to = x2(l.to) - 16;
-            const top = Math.min(y(l.from), y(l.to)) - 9;
+            const lane = l.y * ROW + 2 + MID;
+            // Beside a stage that's in the way, not through it.
+            const up = l.round.from ? `V${y(l.from) - 6}H${x1(l.from) - 11}V${lane + 6}Q${x1(l.from) - 11} ${lane} ${x1(l.from) - 17} ${lane}` : `V${lane + 6}Q${from} ${lane} ${from - 6} ${lane}`;
+            const back = l.round.to ? `H${x2(l.to) + 17}Q${x2(l.to) + 11} ${lane} ${x2(l.to) + 11} ${lane + 6}V${y(l.to) - 6}H${to}` : `H${to + 6}Q${to} ${lane} ${to} ${lane + 6}`;
             const hot = !!run && run.steps.some((s, k) => s.stage === l.from && s.passed === false && run.steps.slice(k + 1).some((n) => n.from?.includes(k)));
             return (
               <g key={`l${l.from}`} className={hot ? "text-wait" : "text-run"}>
-                <path d={`M${from} ${y(l.from) + MID - 6}V${top + 6}Q${from} ${top} ${from - 6} ${top}H${to + 6}Q${to} ${top} ${to} ${top + 6}V${y(l.to) + MID - 9}`} className="fill-none stroke-current opacity-70" strokeWidth={1.25} />
+                <path d={`M${from} ${y(l.from) + MID - 6}${up}${back}V${y(l.to) + MID - 9}`} className="fill-none stroke-current opacity-70" strokeWidth={1.25} />
                 <path d={`M${to - 3.5} ${y(l.to) + MID - 10}h7l-3.5 5z`} className="fill-current opacity-80" />
               </g>
             );
@@ -234,7 +237,7 @@ const STATE_WORDS = { done: "done", running: "working", waiting: "waits for you"
 function under(stages: Stage[], i: number, run: Run | undefined, st: keyof typeof STATE_WORDS): string {
   const s = stages[i];
   if (st === "off" || st === "skipped") return STATE_WORDS[st];
-  if (s.gate === "check") return `back to ${stages.find((x) => x.id === s.backTo)?.name ?? "the work"}, up to ${s.rounds} ${s.rounds === 1 ? "round" : "rounds"}`;
+  if (s.gate === "check") return `up to ${s.rounds} ${s.rounds === 1 ? "round" : "rounds"}`;
   if (s.angles.filter((a) => a.trim()).length > 1) return `${s.angles.length} at once`;
   return run ? STATE_WORDS[st] : s.session === "previous" && i > 0 ? "same session" : "new session";
 }
@@ -243,5 +246,5 @@ function label(stages: Stage[], i: number, st: keyof typeof STATE_WORDS | null, 
   const s = stages[i];
   const on = after(stages, i).map((t) => stages[t].name);
   const leads = on.length ? `${chooses(s) ? "Then one of" : "Then"} ${on.join(on.length > 1 && !chooses(s) ? " and " : ", ")}` : "The last stage of its path";
-  return [`${s.name || "No name yet"}${st ? `, ${STATE_WORDS[st]}` : ""}`, s.gate === "you" ? "Waits for your yes" : s.gate === "check" ? "A check" : "", gap ?? "", leads].filter(Boolean).join(". ");
+  return [`${s.name || "No name yet"}${st ? `, ${STATE_WORDS[st]}` : ""}`, s.gate === "you" ? "Waits for your yes" : s.gate === "check" ? `A check. It sends work back to ${stages.find((x) => x.id === s.backTo)?.name ?? "an earlier stage"}` : "", gap ?? "", leads].filter(Boolean).join(". ");
 }

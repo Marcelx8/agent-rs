@@ -1830,6 +1830,8 @@ fn begin(app: &AppHandle, core: &Arc<Core>, id: &str, b: Begin) -> Result<(), St
                 }
             }
             let n = stage.angles.len().max(1);
+            // Read before the store is locked below: it's behind the same lock.
+            let level = core.settings().default_level;
             for i in 0..n {
                 // The stage first: the list shows only the start of a name.
                 let mut name = stage.name.clone();
@@ -1851,7 +1853,7 @@ fn begin(app: &AppHandle, core: &Arc<Core>, id: &str, b: Begin) -> Result<(), St
                         mode: Mode::Chat,
                         backend: Backend::Native,
                         model: stage.model.clone(),
-                        level: core.settings().default_level,
+                        level,
                         parent: run.main.clone(),
                     })
                     .map_err(|e| e.to_string())?;

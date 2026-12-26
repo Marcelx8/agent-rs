@@ -64,7 +64,9 @@ function SmallGraph({ stages, states }: { stages: Stage[]; states?: StageState[]
   const W = 170;
   const low = Math.min(...d.spots.map((s) => s.y));
   const span = Math.max(...d.spots.map((s) => s.y)) - low;
-  const row = span ? Math.min(14, 34 / span) : 0;
+  // Lines that only pass by sit close together, so give those some air at this size.
+  const close = Math.min(1, ...d.spots.flatMap((a) => d.spots.filter((b) => b.col === a.col && b.y > a.y + 0.01).map((b) => b.y - a.y)));
+  const row = span ? Math.min(34 / span, Math.max(14, 10 / close)) : 0;
   const H = span * row + 12;
   const step = (W + 8) / d.cols;
   const wide = step - 8;

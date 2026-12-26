@@ -101,6 +101,10 @@ export interface Loop {
   from: number;
   to: number;
   rounds: number;
+  /** Where its long part runs, in rows. */
+  y: number;
+  /** An end has another stage above it, so the line comes round the side. */
+  round: { from: boolean; to: boolean };
 }
 
 export interface Drawing {
@@ -204,13 +208,26 @@ export function draw(stages: Stage[]): Drawing {
   [...best].reverse().forEach((c) => settle(c, (s) => (next[s].length ? next[s] : prev[s])));
   best.forEach((c) => settle(c, (s) => [...prev[s], ...next[s]]));
 
-  const top = Math.min(...spots.map((s) => s.y - REACH[s.kind][0]));
-  for (const s of spots) s.y = Math.round((s.y - top) * 1000) / 1000;
-  const rows = Math.max(...spots.map((s) => s.y + REACH[s.kind][1]));
-  const loops = stages.flatMap((s, i) => {
+  // The way back from a check runs just above the two stages it joins, or above everything between them if something is in the way.
+  const loops: Loop[] = [];
+  stages.forEach((s, i) => {
     const to = s.gate === "check" ? place(stages, s.backTo) : -1;
-    return to >= 0 && col[to] < col[i] ? [{ from: i, to, rounds: s.rounds }] : [];
+    if (to < 0 || col[to] >= col[i]) return;
+    const between = spots.filter((x, k) => x.col >= col[to] && x.col <= col[i] && k !== i && k !== to);
+    const [high, low] = [spots[i].y, spots[to].y].sort((a, b) => a - b);
+    let y = high - 0.21;
+    const inTheWay = between.some((x) => x.kind === "stage" && ((x.y - 0.14 < y && y < x.y + 0.7) || ((x.col === col[i] || x.col === col[to]) && x.y > high - 0.5 && x.y < low)));
+    if (inTheWay) y = Math.min(high, ...between.map((x) => x.y)) - 0.26;
+    while (loops.some((l) => col[l.to] < col[i] && col[to] < col[l.from] && Math.abs(l.y - y) < 0.09)) y -= 0.1;
+    const covered = (e: number) => between.some((x) => x.kind === "stage" && x.col === col[e] && x.y < spots[e].y && x.y > y - 0.5);
+    loops.push({ from: i, to, rounds: s.rounds, y, round: { from: covered(i), to: covered(to) } });
   });
+
+  const top = Math.min(...spots.map((s) => s.y - REACH[s.kind][0]), ...loops.map((l) => l.y - 0.06));
+  const down = (y: number) => Math.round((y - top) * 1000) / 1000;
+  for (const s of spots) s.y = down(s.y);
+  for (const l of loops) l.y = down(l.y);
+  const rows = Math.max(...spots.map((s) => s.y + REACH[s.kind][1]));
   return { cols: best.length, rows, spots, lines, loops };
 }
 
