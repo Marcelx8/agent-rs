@@ -75,6 +75,8 @@ export interface Stage {
   rounds: number;
   readsOnly: boolean;
   newEachRound: boolean;
+  /** Its sessions each work in their own copy of the project. */
+  ownCopy?: boolean;
   model: string | null;
   effort?: Effort | null;
   /** How much it does without asking; the app's own setting when left out. */
@@ -114,6 +116,22 @@ export interface RunCopy {
   output: string;
   /** What it used, in millionths of a dollar: Claude Code's own estimate. */
   spent?: number;
+  tree?: RunTree;
+}
+
+/** A session's own copy of the project. */
+export interface RunTree {
+  dir: string;
+  /** Its changes are in the project. */
+  brought?: boolean;
+  /** Why they aren't. */
+  trouble?: string;
+  /** Files the project changed in the same places. */
+  clash?: string[];
+  /** Its session is joining the two. */
+  sorting?: boolean;
+  /** Taken off the disk. */
+  gone?: boolean;
 }
 
 export type RunWhy = "gate" | "needs" | "failed" | "rounds" | "unclear" | "closed" | "path" | "cost";
@@ -898,6 +916,11 @@ export const api = {
   /** null takes the cost limit away. */
   runLimit: (id: string, cents: number | null) => invoke<void>("run_limit", { id, cents }),
   runStop: (id: string) => invoke<void>("run_stop", { id }),
+  /** Put a session's work into the project now. Says how many files changed. */
+  runBring: (id: string, task: string) => invoke<number>("run_bring", { id, task }),
+  runSortOut: (id: string, task: string) => invoke<void>("run_sort_out", { id, task }),
+  runCopiesSize: (id: string) => invoke<number>("run_copies_size", { id }),
+  runClearCopies: (id: string) => invoke<void>("run_clear_copies", { id }),
   runDelete: (id: string) => invoke<void>("run_delete", { id }),
   setDraft: (taskId: string, text: string) => invoke<void>("set_draft", { taskId, text }),
   previewUrl: (p: { taskId?: string; path?: string; html?: string }) =>

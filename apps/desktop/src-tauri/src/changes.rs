@@ -41,13 +41,24 @@ pub struct Changes {
 }
 
 /// Runs git in a session's folder, on this computer or inside WSL.
-struct Git {
-    cwd: PathBuf,
-    backend: Backend,
+pub(crate) struct Git {
+    pub cwd: PathBuf,
+    pub backend: Backend,
 }
 
 impl Git {
-    fn run(&self, args: &[&str]) -> Result<Vec<u8>, String> {
+    pub fn run(&self, args: &[&str]) -> Result<Vec<u8>, String> {
+        let out = self.out(args, None)?;
+        if out.status.success() {
+            Ok(out.stdout)
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        }
+    }
+
+    /// What git answers, also when it says no. With `index` it works on that
+    /// list of staged files instead of the user's (native only).
+    pub fn out(&self, args: &[&str], index: Option<&Path>) -> Result<std::process::Output, String> {
         // A folder's own settings can name programs for git to run. Reading
         // changes needs none of them.
         let safe = [
@@ -79,8 +90,10 @@ impl Git {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000); // no console window
         }
-        let out = cmd
-            .args(safe)
+        if let Some(i) = index {
+            cmd.env("GIT_INDEX_FILE", i);
+        }
+        cmd.args(safe)
             .args(args)
             .stdin(std::process::Stdio::null())
             .output()
@@ -90,15 +103,10 @@ impl Git {
                 } else {
                     format!("Couldn't run git: {e}")
                 }
-            })?;
-        if out.status.success() {
-            Ok(out.stdout)
-        } else {
-            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
-        }
+            })
     }
 
-    fn text(&self, args: &[&str]) -> Result<String, String> {
+    pub fn text(&self, args: &[&str]) -> Result<String, String> {
         self.run(args)
             .map(|b| String::from_utf8_lossy(&b).trim().to_string())
     }

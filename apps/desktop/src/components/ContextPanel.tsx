@@ -10,6 +10,7 @@ import { serviceFor, ServiceIcon, type Service } from "../services";
 import { shortPath, toolTitle } from "../format";
 import { Resizer, useStoredWidth } from "./Panels";
 import { KindIcon } from "./studio/parts";
+import { Place } from "./Place";
 import { Md } from "./Rich";
 import { IconButton, Lamp } from "./ui";
 import { shortcut } from "../platform";
@@ -266,7 +267,7 @@ function About({ task }: { task: Task }) {
         <dt className="text-muted">Folder</dt>
         <dd className="truncate flex items-center gap-1" title={task.cwd}>
           <Folder className="size-3 text-muted shrink-0" />
-          <span className="truncate">{shortPath(task.cwd)}</span>
+          <Place task={task} />
         </dd>
         {task.totalCostUsd > 0 && (
           <>

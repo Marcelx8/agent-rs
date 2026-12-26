@@ -417,9 +417,11 @@ pub async fn studio_list(core: CoreState<'_>, task_id: String) -> Result<Vec<Cre
     let t = core.task(&task_id)?;
     let folders: Vec<(String, PathBuf)> = if t.role.as_deref() == Some("main") {
         let all = core.store.lock().unwrap().tasks();
+        // A run's copies of a project hold what the project has: once is enough.
+        let copies = crate::methods::own::place(&core);
         each_folder_once(
             all.into_iter()
-                .filter(|t| !t.archived)
+                .filter(|t| !t.archived && !t.cwd.starts_with(&copies))
                 .map(|t| (t.id, t.cwd)),
         )
     } else {

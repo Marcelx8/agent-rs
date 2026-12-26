@@ -337,7 +337,7 @@ function under(stages: Stage[], i: number, run: Run | undefined, st: keyof typeo
   const angles = s.angles.filter((a) => a.trim()).length;
   if (angles > 1) return `${angles} at once`;
   if (run) return STATE_WORDS[st];
-  const who = s.gate === "check" ? "checks it" : s.session === "previous" && i > 0 ? "same session" : "new session";
+  const who = s.gate === "check" ? "checks it" : s.ownCopy ? "own copy" : s.session === "previous" && i > 0 ? "same session" : "new session";
   const n = before(stages, i).length;
   const join = waitsForAll(stages, i) ? `after ${n > 2 ? `all ${n}` : "both"}` : "";
   return [join, who, ...ownSettings(s)].filter(Boolean).join(", ");

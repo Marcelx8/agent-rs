@@ -114,7 +114,7 @@ export function ChangesTab({ task }: { task: Task }) {
         {got && (
           <span className="flex items-center gap-1 min-w-0 ml-1 text-[12.5px] text-muted" title={got.base ? `Compared with ${got.base}` : undefined}>
             <GitBranch className="size-3.5 shrink-0" />
-            <span className="truncate">{got.branch}</span>
+            <span className="truncate">{got.branch || "No branch"}</span>
           </span>
         )}
         <Gap />

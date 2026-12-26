@@ -13,6 +13,8 @@
 //!   `delegate-local: <folder> | <brief>` does the same with agent "local".
 //! - `demo: work|stream|subagent|todos|plan|compact|background|rich|mock|show|learn|big` plays back what
 //!   Claude Code emits for that feature, to try the app's rendering.
+//! - A stage whose brief holds `write: <file> | <text>` lines writes those files,
+//!   and a session asked to join two versions of a file keeps both sides.
 //! - `--resume gone...` fails the way a missing conversation does.
 
 use serde_json::{json, Value};
@@ -280,6 +282,16 @@ fn main() {
                     );
                     continue;
                 }
+                if text.contains("\nThese files clash:\n") {
+                    let reply = join_both(&text, &cwd);
+                    out(
+                        json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":reply}]},"session_id":session_id,"parent_tool_use_id":null}),
+                    );
+                    out(
+                        json!({"type":"result","subtype":"success","is_error":false,"result":reply,"session_id":session_id,"total_cost_usd":0.004,"duration_ms":900,"num_turns":2}),
+                    );
+                    continue;
+                }
                 if text.contains("\nHow this works:\n- Do this stage only") {
                     let reply = on_a_path(&text, stage(&text, &cwd));
                     // Long enough to see it working.
@@ -431,6 +443,25 @@ fn on_a_path(brief: &str, reply: String) -> String {
     }
 }
 
+/// Keep both sides of every clash.
+fn join_both(text: &str, cwd: &str) -> String {
+    for file in text.lines().filter_map(|l| l.strip_prefix("- ")) {
+        let path = std::path::Path::new(cwd).join(file);
+        if let Ok(both) = std::fs::read_to_string(&path) {
+            let kept: Vec<&str> = both
+                .lines()
+                .filter(|l| {
+                    !["<<<<<<<", "=======", ">>>>>>>"]
+                        .iter()
+                        .any(|m| l.starts_with(m))
+                })
+                .collect();
+            let _ = std::fs::write(&path, kept.join("\n") + "\n");
+        }
+    }
+    "Both changes are in: the project's line first, then mine.".into()
+}
+
 /// Play one stage of a method. A check sends the first round back and passes
 /// the second; an idea with "ask me" in it stops with a question once.
 fn stage(brief: &str, cwd: &str) -> String {
@@ -438,6 +469,14 @@ fn stage(brief: &str, cwd: &str) -> String {
         let f = std::path::Path::new(cwd).join(format!(".fake-{name}"));
         !f.exists() && std::fs::write(f, "").is_ok()
     };
+    for (file, text) in brief
+        .lines()
+        .filter_map(|l| l.strip_prefix("write: ")?.split_once(" | "))
+    {
+        let path = std::path::Path::new(cwd).join(file);
+        let _ = path.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(path, format!("{text}\n"));
+    }
     if brief.contains("sent it back") {
         return "1. Added a 2 px focus ring to every button.\n2. The title wraps under 420 px now."
             .into();

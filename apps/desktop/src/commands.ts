@@ -13,7 +13,7 @@ import { api, type AppOption, type Intent, type PlanStep, type Task } from "./ap
 import { progress, type Part } from "./checklist";
 import { afterWords } from "./correction";
 import { aboutOpen, hearHere } from "./hear";
-import { choices, letter, spokenApproval, stageOf, waitingRuns } from "./methods";
+import { choices, homeOf, letter, spokenApproval, stageOf, waitingRuns } from "./methods";
 import { openPage, PAGE_NAMES } from "./pages";
 import { getState, openScreen, selectTask } from "./state";
 import { parseReply } from "./session";
@@ -633,7 +633,7 @@ async function newSession(name: string | null): Promise<Task | null> {
   const agent = st.settings.localOnly ? "local" : "claude";
   return api.createTask({
     name: name ?? "",
-    cwd: like.cwd,
+    cwd: homeOf(like, st.runs),
     agent,
     mode: "chat",
     backend: like.backend,

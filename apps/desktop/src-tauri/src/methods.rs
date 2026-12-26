@@ -130,6 +130,10 @@ pub struct Stage {
     /// When a check sends work back, a new session takes it on instead of
     /// the one that did it before.
     pub new_each_round: bool,
+    /// Its sessions each work in their own copy of the project, and what they
+    /// change goes into the folder when the stage is done.
+    #[serde(skip_serializing_if = "is_false")]
+    pub own_copy: bool,
     pub model: Option<String>,
     /// How hard the model thinks: Claude Code's effort levels.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -511,6 +515,9 @@ pub struct Copy {
     /// What this session used on it, in millionths of a dollar.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub spent: u64,
+    /// Its own copy of the project, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<crate::copies::Tree>,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -1213,12 +1220,14 @@ impl Run {
     /// The app closed while it ran.
     fn found_after_restart(&mut self) {
         self.catch_up();
+        self.joining_cut_off();
         if self.over() {
             return;
         }
         for s in self.steps.iter_mut().filter(|s| s.open) {
-            let cut_off =
-                s.copies.is_empty() || s.copies.iter().any(|c| c.state == CopyState::Running);
+            // One that couldn't start and said why still waits for that.
+            let cut_off = s.copies.is_empty() && s.why.is_none()
+                || s.copies.iter().any(|c| c.state == CopyState::Running);
             if !cut_off {
                 continue;
             }
@@ -1327,7 +1336,7 @@ impl Run {
     }
 
     /// What a session is told for a stage.
-    pub fn brief(&self, b: &Begin, copy: usize, task: Option<&str>) -> String {
+    pub fn brief(&self, b: &Begin, copy: usize, task: Option<&str>, own: bool) -> String {
         let s = &self.method.stages[b.stage];
         let known = b.sessions.is_some();
         let n = self.method.stages.len();
@@ -1362,7 +1371,10 @@ impl Run {
             }
         }
         o += "\nHow this works:\n- Do this stage only, then stop. Later stages are someone else's.\n";
-        if s.angles.len() > 1 && !s.reads_only && !s.brief.contains("{letter}") {
+        if own {
+            o += "- You have your own copy of the project in this folder, as it was when you started. Work in it as you would in the project: change files where they belong. The app puts your changes into the project when your stage is done.\n- What git ignores isn't in the copy, so install packages first if you need them. Leave the original folder alone, and don't commit, push or switch branches.\n";
+        }
+        if s.angles.len() > 1 && !s.reads_only && !own && !s.brief.contains("{letter}") {
             o += &format!("- Other sessions work on the same thing next to you. Put every file you make in the folder takes/{l}/ and change nothing outside it.\n");
         }
         if s.reads_only {
@@ -1373,9 +1385,14 @@ impl Run {
                 .beside(b.stage)
                 .into_iter()
                 .filter(|i| !self.method.stages[*i].reads_only)
+                // One in its own copy can't get in the way, unless it couldn't
+                // get one: then neither could this one.
+                .filter(|i| own || s.own_copy || !self.method.stages[*i].own_copy)
                 .map(|i| self.method.stages[i].name.clone())
                 .collect();
-            if !beside.is_empty() {
+            if own && !beside.is_empty() {
+                o += &format!("- Other sessions may be at work right now, on: {}. Your work is joined with theirs afterwards, so change only what your own job needs.\n", beside.join(", "));
+            } else if !beside.is_empty() {
                 o += &format!("- Other sessions may be at work in the same folder right now, on: {}. Change only the files your own job needs, and leave theirs alone.\n", beside.join(", "));
             }
         }
@@ -1425,7 +1442,14 @@ impl Run {
                 RunState::Stopped => {
                     format!("stopped by the user at {}", self.place(self.stage_now()))
                 }
-                _ => "finished".into(),
+                _ => {
+                    let left = self.left_out();
+                    if left.is_empty() {
+                        "finished".into()
+                    } else {
+                        format!("finished, but what {} made couldn't go into the project, because it changed in the same places. The user can sort that out on the run's page", left.join(" and "))
+                    }
+                }
             };
         }
         let mut all: Vec<String> = self
@@ -1660,7 +1684,7 @@ pub fn load_runs(dir: &Path) -> Runs {
     }
     let mut over: Vec<(u64, String)> = map
         .values()
-        .filter(|r: &&Run| matches!(r.state, RunState::Done | RunState::Stopped))
+        .filter(|r: &&Run| r.over() && r.trees().is_empty())
         .map(|r| (r.updated, r.id.clone()))
         .collect();
     over.sort();
@@ -1808,6 +1832,7 @@ fn begin_all(app: &AppHandle, core: &Arc<Core>, id: &str, all: Vec<Begin>) -> Re
 
 /// Start a stage: make or find its sessions, note them, then brief them.
 fn begin(app: &AppHandle, core: &Arc<Core>, id: &str, b: Begin) -> Result<(), String> {
+    own::bring_from(app, core, id, b.step)?;
     let run = get(core, id)?;
     let stage = run.method.stages[b.stage].clone();
     let old: Vec<Copy> = run
@@ -1825,12 +1850,13 @@ fn begin(app: &AppHandle, core: &Arc<Core>, id: &str, b: Begin) -> Result<(), St
             b.sessions = None;
         }
     }
-    let copy = |task: String, angle: Option<String>| Copy {
+    let copy = |task: String, angle: Option<String>, tree| Copy {
         task,
         state: CopyState::Running,
         angle,
         output: String::new(),
         spent: 0,
+        tree,
     };
     let mut copies = Vec::new();
     match &b.sessions {
@@ -1839,7 +1865,7 @@ fn begin(app: &AppHandle, core: &Arc<Core>, id: &str, b: Begin) -> Result<(), St
                 let c = &old[*i];
                 fit(app, core, &run, &stage, &c.task)?;
                 core.update_task(app, &c.task, true, |t| t.archived = false);
-                copies.push(copy(c.task.clone(), c.angle.clone()));
+                copies.push(copy(c.task.clone(), c.angle.clone(), own::carry_on(&run, &c.task)));
             }
         }
         None => {
@@ -1862,13 +1888,19 @@ fn begin(app: &AppHandle, core: &Arc<Core>, id: &str, b: Begin) -> Result<(), St
                     name += &format!(" {}", b.round);
                 }
                 name += &format!(": {}", run.name);
+                let tree = (stage.own_copy && !stage.reads_only)
+                    .then(|| own::make(core, &run, b.step, i));
+                let cwd = match &tree {
+                    Some(Ok(t)) => t.cwd.clone(),
+                    _ => run.folder.clone(),
+                };
                 let task = core
                     .store
                     .lock()
                     .unwrap()
                     .create(NewTask {
                         name,
-                        cwd: run.folder.clone(),
+                        cwd,
                         agent: Agent::Claude,
                         mode: Mode::Chat,
                         backend: Backend::Native,
@@ -1876,13 +1908,26 @@ fn begin(app: &AppHandle, core: &Arc<Core>, id: &str, b: Begin) -> Result<(), St
                         level,
                         parent: run.main.clone(),
                     })
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| {
+                        if let Some(Ok(t)) = &tree {
+                            let _ = own::discard(core, &run, t);
+                        }
+                        e.to_string()
+                    })?;
                 core.update_task(app, &task.id, false, |t| {
                     t.goal = Some(clip(&run.idea, 300));
                     t.run = Some(run.id.clone());
                 });
                 fit(app, core, &run, &stage, &task.id)?;
-                copies.push(copy(task.id, stage.angles.get(i).cloned()));
+                if let Some(Err(e)) = &tree {
+                    let text = format!("It works in the project itself, not in a copy. {e}");
+                    core.record(app, &task.id, json!({ "kind": "notice", "text": text }));
+                }
+                copies.push(copy(
+                    task.id,
+                    stage.angles.get(i).cloned(),
+                    tree.and_then(Result::ok),
+                ));
             }
         }
     }
@@ -1891,7 +1936,10 @@ fn begin(app: &AppHandle, core: &Arc<Core>, id: &str, b: Begin) -> Result<(), St
         .enumerate()
         .map(|(k, c)| {
             let k = b.sessions.as_ref().map(|ix| ix[k]).unwrap_or(k);
-            (c.task.clone(), run.brief(&b, k, Some(&c.task)))
+            (
+                c.task.clone(),
+                run.brief(&b, k, Some(&c.task), c.tree.is_some()),
+            )
         })
         .collect();
     // Noted before anything is sent, so a quick answer finds its place.
@@ -2053,6 +2101,7 @@ fn play(
         state = Some((r.state, r.why));
         f(r)
     })?;
+    own::bring_ends(app, core, id);
     let out = begin_all(app, core, id, next);
     let r = get(core, id)?;
     let news: Vec<usize> = (0..r.steps.len())
@@ -2079,6 +2128,9 @@ pub fn turn_ended(app: &AppHandle, core: &Arc<Core>, task: &str, output: Result<
     let Some(id) = core.task(task).ok().and_then(|t| t.run) else {
         return;
     };
+    if own::sorted(app, core, &id, task, output) {
+        return;
+    }
     let _ = play(app, core, &id, |r| Ok(r.turn_ended(task, output)));
 }
 
@@ -2471,7 +2523,7 @@ fn retry_step(app: &AppHandle, core: &Arc<Core>, id: &str, at: usize) -> Result<
                 sessions: None,
                 ..b.clone()
             };
-            run.brief(&fresh, k, None)
+            run.brief(&fresh, k, None, c.tree.is_some())
         } else {
             let mut t = String::from("Your last turn was cut off. Look at what's already done, then finish this stage and reply with the whole result.");
             if run.method.chooses(step.stage) {
@@ -2551,12 +2603,15 @@ pub async fn run_stop(app: AppHandle, core: CoreState<'_>, id: String) -> Result
     Ok(())
 }
 
-/// Forget a run. Its sessions and files stay.
+/// Forget a run. Its sessions and files stay; its copies of the project go.
 #[tauri::command]
 pub async fn run_delete(app: AppHandle, core: CoreState<'_>, id: String) -> Result<(), String> {
     let r = get(&core, &id)?;
     if r.state == RunState::Running {
         return Err("Stop the run first.".into());
+    }
+    if !r.trees().is_empty() {
+        own::clear_all(app.clone(), core.inner().clone(), id.clone()).await?;
     }
     core.runs.lock().unwrap().0.remove(&id);
     let _ = std::fs::remove_file(run_file(&data_dir(&core), &id));
@@ -2744,6 +2799,9 @@ pub fn status(core: &Core, id: Option<&str>) -> Result<String, String> {
         .collect::<Vec<_>>()
         .join("\n"))
 }
+
+#[path = "methods_copies.rs"]
+pub mod own;
 
 #[cfg(test)]
 #[path = "methods_tests.rs"]

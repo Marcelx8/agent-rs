@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Lightbulb, RefreshCw, Sparkles, X } from "lucide-react";
 import { api, on, type Habit, type Skill } from "../api";
 import { clearBox } from "../box";
+import { homeOf } from "../methods";
 import { newFlow } from "../comfy/make";
 import { getImages } from "../compose";
 import { setNudge } from "../nudge";
@@ -130,7 +131,7 @@ export function Nudge({ taskId, text, pictures, onError }: { taskId: string; tex
     setBusy(true);
     try {
       if (at.kind === "loop" || at.kind === "tip") remember((m) => used(m, nameOf(at)));
-      if (at.kind === "loop") openMethods({ page: "try", method: loopMethod(at.loop), idea: text.trim(), folder: getState().tasks[taskId].cwd, from: taskId });
+      if (at.kind === "loop") openMethods({ page: "try", method: loopMethod(at.loop), idea: text.trim(), folder: homeOf(getState().tasks[taskId], getState().runs), from: taskId });
       else if (at.kind === "tip") await go(at.tip.kind, taskId, text);
       else if (at.kind === "draft") openMethods({ page: "skills", id: `draft/${at.skill.name}` });
       else {

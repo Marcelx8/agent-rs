@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { choices, costLine, cutOff, moveStage, nextLimit, runLine, spokenApproval, stageStates, tidyChecks, waitingSteps } from "../src/methods.ts";
+import { choices, clashes, costLine, cutOff, hasCopies, homeOf, moveStage, nextLimit, runLine, spokenApproval, stageStates, tidyChecks, waitingSteps } from "../src/methods.ts";
 import { PRACTICES } from "../src/practices.ts";
 
 const builtin = JSON.parse(readFileSync(new URL("../src-tauri/methods/builtin.json", import.meta.url), "utf8"));
@@ -115,4 +115,37 @@ test("a run at its cost limit offers a higher one", () => {
   assert.equal(choices(between).limit, true);
   assert.match(runLine(between), /cost limit/);
   assert.ok(nextLimit(between) > 51);
+});
+
+const made = (task, tree) => ({ task, angle: null, state: "done", cost: 0, ...(tree ? { tree: { cwd: `/app/wt/${task}`, dir: `/app/wt/${task}`, root: "/work/shop", base: "b", gone: false, ...tree } } : {}) });
+const sides = (x = {}, y = {}) => {
+  const m = builtin.find((b) => b.id === "two-sides");
+  const steps = [
+    { stage: 1, round: 1, state: "done", from: [], copies: [made("t1", x)] },
+    { stage: 2, round: 1, state: "done", from: [], copies: [made("t2", y)] },
+    { stage: 3, round: 1, state: "waiting", why: "failed", from: [0, 1], copies: [] },
+  ];
+  return { id: "r", method: m, folder: "/work/shop", steps, state: "waiting" };
+};
+
+test("work that doesn't fit is named, and only until it's in", () => {
+  const run = sides({}, { trouble: "These files clash: src/price.ts" });
+  assert.deepEqual(clashes(run), [{ step: 1, copy: 0, task: "t2" }]);
+  assert.deepEqual(clashes(run, 2), clashes(run));
+  assert.deepEqual(clashes(run, 0), []);
+  assert.match(runLine({ ...run, state: "done" }), /changes from Server aren't in your project yet/);
+  assert.equal(runLine({ ...sides(), state: "done" }), "Finished");
+  // A copy that was thrown away has nothing left to join.
+  assert.deepEqual(clashes(sides({}, { trouble: "x", gone: true })), []);
+});
+
+test("a session in a copy belongs to the project, not to the copy", () => {
+  const run = sides({}, { gone: true });
+  const runs = { r: run };
+  assert.equal(homeOf({ id: "t1", run: "r", cwd: "/app/wt/t1" }, runs), "/work/shop");
+  assert.equal(homeOf({ id: "t2", run: "r", cwd: "/app/wt/t2" }, runs), "/work/shop");
+  assert.equal(homeOf({ id: "other", run: "r", cwd: "/work/shop/api" }, runs), "/work/shop/api");
+  assert.equal(homeOf({ id: "t9", run: null, cwd: "/x" }, runs), "/x");
+  assert.equal(hasCopies(run), true);
+  assert.equal(hasCopies(sides({ gone: true }, { gone: true })), false);
 });

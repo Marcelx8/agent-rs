@@ -269,6 +269,7 @@ export function explain(stages: Stage[]): { at: number; say: string }[] {
     const back = s.gate === "check" ? place(stages, s.backTo) : -1;
     if (back >= 0) say.push(`A new session checks the work${s.readsOnly ? " and can't change it" : ""}. If it isn't right, it goes back to ${name(back)} with the reasons, for up to ${s.rounds} ${s.rounds === 1 ? "round" : "rounds"}. After that it asks you.`);
     else say.push(`${who}${s.readsOnly ? ", without changing files" : ""}.`);
+    if (s.ownCopy && !s.readsOnly) say.push(angles > 1 ? `Each works in its own copy of the project. ${s.gate === "you" ? "Only what you pick goes into it." : "All their changes go into it when they're done."}` : "It works in its own copy of the project, and its changes go in when it's done.");
     if (s.gate === "you") say.push(angles > 1 ? "You pick the one to go on with." : "Then it waits for your yes.");
 
     const on = waysOf(stages, i);

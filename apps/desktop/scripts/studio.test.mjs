@@ -178,3 +178,9 @@ test("takes: the file that shows each copy best", () => {
     ["takes/a/index.html", "takes/b/deep/index.html"],
   );
 });
+
+test("the file that shows a session's work best", () => {
+  assert.equal(s.bestOf(["src/app.ts", "shots/one.png", "web/deep/index.html", "about.html"]), "about.html");
+  assert.equal(s.bestOf(["C:\\wt\\r1-1a\\shop\\hero.png", "notes.md"]), "C:\\wt\\r1-1a\\shop\\hero.png");
+  assert.equal(s.bestOf(["src/app.ts"]), undefined);
+});

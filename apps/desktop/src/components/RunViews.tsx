@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { ArrowRight, Check, ChevronsRight, CircleStop, Coins, Columns3, Hand, MessageCircleQuestion, RotateCcw, Route, Split, TriangleAlert, Undo2 } from "lucide-react";
+import { ArrowRight, Check, ChevronsRight, CircleStop, Coins, Columns3, FolderGit2, Hand, Merge, MessageCircleQuestion, RotateCcw, Route, Split, TriangleAlert, Undo2 } from "lucide-react";
 import { api, type Live, type Run, type RunWhy, type Task } from "../api";
-import { cents, choices, cutOff, firstWords, letter, nextLimit, runLine, saidBy, stageNow, stageOf, stepLine, stepNow, waitingSteps } from "../methods";
+import { cents, choices, clashes, cutOff, firstWords, letter, nextLimit, runLine, saidBy, stageNow, stageOf, stepLine, stepNow, troubled, waitingSteps } from "../methods";
 import { closeMethods, openMethods, openStudio, selectTask, useApp, type StudioFile } from "../state";
 import { after } from "../graph";
-import { bestTakes, nameOf } from "../studio";
+import { bestOf, bestTakes, nameOf } from "../studio";
 import { AgentMark } from "./AgentMark";
 import { Md } from "./Rich";
 import { CostLimit } from "./CostLimit";
@@ -49,8 +49,12 @@ export function RunAnswer({ run, at = stepNow(run), pick, onPick, small }: { run
     void act(() => (changing ? api.runChange(run.id, at, p) : api.runApprove(run.id, at, { ...p, path: way !== can.path ? way : null })));
   };
 
+  const left = clashes(run, at);
   return (
     <div className="space-y-2">
+      {left.map((l) => (
+        <Clash key={l.task} run={run} step={l.step} copy={l.copy} />
+      ))}
       {can.picks.length > 0 && onPick && (
         <div role="radiogroup" aria-label="Which one to go on with" className="flex flex-wrap gap-1.5">
           {can.picks.map((i) => (
@@ -142,7 +146,7 @@ export function RunAnswer({ run, at = stepNow(run), pick, onPick, small }: { run
                 {can.change}
               </Button>
             )}
-            {can.retry && (
+            {can.retry && !left.length && (
               <Button small tone={can.go ? "plain" : "primary"} disabled={busy} onClick={() => void act(() => api.runRetry(run.id, step && waitingSteps(run).includes(at) ? at : null))}>
                 <RotateCcw />
                 {run.why === "closed" && !waitingSteps(run).length ? "Carry on" : "Try again"}
@@ -164,6 +168,74 @@ export function RunAnswer({ run, at = stepNow(run), pick, onPick, small }: { run
         )}
       </div>
       {(mustPick || mustPath) && !small && !changing && <p className="text-[12px] text-muted">{mustPick ? "Pick one first." : "Pick a path first."}</p>}
+      {error && <p className="text-[12.5px] text-err-ink">{error}</p>}
+    </div>
+  );
+}
+
+/** Work that didn't fit into the project, and the ways to get it in. */
+export function Clash({ run, step, copy }: { run: Run; step: number; copy: number }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+  const c = run.steps[step].copies[copy];
+  const tree = c?.tree;
+  if (!c || !tree || !troubled(c)) return null;
+  const name = `${stageOf(run, step).name}${run.steps[step].copies.length > 1 ? ` ${letter(copy)}` : ""}`;
+  const act = async (f: () => Promise<unknown>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await f();
+    } catch (e) {
+      setError(String(e));
+    }
+    setBusy(false);
+  };
+  const files = tree.clash ?? [];
+  const open = () => {
+    closeMethods();
+    void selectTask(c.task);
+  };
+  if (tree.sorting)
+    return (
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px]">
+        <Merge className="size-3.5 text-muted" />
+        {name} is joining its work with your project.
+        <button type="button" className="text-accent hover:underline" onClick={open}>
+          Open the session
+        </button>
+      </p>
+    );
+  return (
+    <div className="text-[13px] space-y-1.5">
+      <p>
+        <span className="font-medium">{name}'s changes aren't in your project yet.</span> {tree.trouble} Nothing in your project was touched.
+      </p>
+      {files.length > 3 && (
+        <button type="button" aria-expanded={all} className="text-[12.5px] text-accent hover:underline" onClick={() => setAll(!all)}>
+          {all ? "Hide the files" : `Show all ${files.length} files`}
+        </button>
+      )}
+      {all && files.length > 3 && (
+        <ul className="font-mono text-[12px] text-muted max-h-32 overflow-y-auto">
+          {files.map((f) => (
+            <li key={f}>{f}</li>
+          ))}
+        </ul>
+      )}
+      <div className="flex flex-wrap gap-1.5">
+        {files.length > 0 && (
+          <Button small tone="primary" disabled={busy} title="It gets both versions, joins them in its own copy and then brings the result in" onClick={() => void act(() => api.runSortOut(run.id, c.task))}>
+            <Merge />
+            Let its session join the two
+          </Button>
+        )}
+        <Button small disabled={busy} title="After you changed something yourself" onClick={() => void act(() => api.runBring(run.id, c.task))}>
+          <RotateCcw />
+          Bring them in again
+        </Button>
+      </div>
       {error && <p className="text-[12.5px] text-err-ink">{error}</p>}
     </div>
   );
@@ -383,6 +455,15 @@ function Copies({
           </button>
         )}
         <span className="flex-1" />
+        {copy.tree && !copy.tree.gone && (
+          <span
+            className="flex items-center gap-1 px-1.5 text-[12px] text-muted whitespace-nowrap"
+            title={copy.tree.brought ? "It worked in its own copy of the project, and its changes are in yours" : "It works in its own copy of the project. Its changes aren't in yours yet"}
+          >
+            <FolderGit2 className="size-3.5" />
+            {copy.tree.brought ? "In your project" : "Own copy"}
+          </span>
+        )}
         {takes.length > 1 && (
           <Button
             small
@@ -429,16 +510,23 @@ function useTakes(step: Run["steps"][number], tasks: Record<string, Task>): Stud
   const [files, setFiles] = useState<StudioFile[]>([]);
   const done = step.copies.length > 1 && step.copies.every((c) => c.state !== "running");
   const from = step.copies.find((c) => tasks[c.task])?.task;
+  const own = step.copies.filter((c) => c.tree && !c.tree.gone && tasks[c.task]).map((c) => c.task).join(" ");
   useEffect(() => {
     setFiles([]);
     if (!done || !from) return;
     let live = true;
-    api
-      .studioList(from)
-      .then((all) => live && setFiles(bestTakes(all.map((f) => f.path)).map((path) => ({ taskId: from, path, name: nameOf(path) }))))
-      .catch(() => {}); // no folder any more: nothing to compare
+    // In their own copies each made its files in the usual places: from each, the best of what it changed.
+    const look = own
+      ? Promise.all(
+          own.split(" ").map(async (taskId) => {
+            const path = bestOf((await api.changesList(taskId, false)).files.filter((f) => f.what !== "deleted").map((f) => f.path));
+            return path ? [{ taskId, path, name: nameOf(path) }] : [];
+          }),
+        ).then((x) => x.flat())
+      : api.studioList(from).then((all) => bestTakes(all.map((f) => f.path)).map((path) => ({ taskId: from, path, name: nameOf(path) })));
+    look.then((all) => live && setFiles(all)).catch(() => {}); // no folder any more: nothing to compare
     return () => void (live = false);
-  }, [done, from]);
+  }, [done, from, own]);
   return files;
 }
 

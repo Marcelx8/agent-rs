@@ -18,6 +18,7 @@ mod comfy;
 mod comfy_home;
 mod companion;
 mod conn;
+mod copies;
 mod correct;
 mod design;
 mod fit;
@@ -287,7 +288,7 @@ fn delete_task(app: AppHandle, core: CoreState<'_>, task_id: String) -> Result<(
     Ok(())
 }
 
-fn stop_everything_for(core: &Core, task_id: &str) {
+pub(crate) fn stop_everything_for(core: &Core, task_id: &str) {
     local::interrupt(core, task_id);
     if let Some(run) = core.chats.lock().unwrap().remove(task_id) {
         let s = run.session.clone();
@@ -985,6 +986,10 @@ pub fn run() {
             methods::run_retry,
             methods::run_stop,
             methods::run_delete,
+            methods::own::run_bring,
+            methods::own::run_sort_out,
+            methods::own::run_copies_size,
+            methods::own::run_clear_copies,
             local::local_info,
             voice::voice_status,
             voice::tts_speak,

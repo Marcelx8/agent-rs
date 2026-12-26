@@ -25,6 +25,7 @@ import { ScreenAsk } from "./components/ScreenAsk";
 import { FindBox, askingYes, type Action } from "./components/FindBox";
 import { startCompanion, stopCompanion, useCompanionOn } from "./companion";
 import { nudge } from "./nudge";
+import { homeOf } from "./methods";
 import { CommandPill } from "./components/CommandPill";
 import { startVoiceCommands } from "./commands";
 import { offerActions, WHAT } from "./hear";
@@ -211,7 +212,7 @@ export default function App() {
     try {
       const t = await api.createTask({
         name: "",
-        cwd: recent.cwd,
+        cwd: homeOf(recent, st.runs),
         agent,
         mode: "chat",
         backend: recent.backend,

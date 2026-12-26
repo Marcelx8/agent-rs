@@ -105,6 +105,14 @@ export function StageForm({
           />
         )}
         <Toggle label="Can't change files" hint="It gets no tools for editing. Good for research, plans and checks." checked={s.readsOnly} onChange={(readsOnly) => onChange({ readsOnly })} />
+        {!s.readsOnly && (
+          <Toggle
+            label="Its own copy of the project"
+            hint={`${s.angles.filter((a) => a.trim()).length > 1 ? `Sessions can change the same files without getting in each other's way. ${s.gate === "you" ? "Only the one you pick goes into your project." : "All their changes go into your project. To keep just one, let it wait for your yes."}` : "For work beside other stages, or beside you. Its changes go into your project when it's done."} Needs a project in git.`}
+            checked={!!s.ownCopy}
+            onChange={(v) => onChange({ ownCopy: v || undefined })}
+          />
+        )}
         {stages.some((x) => x.gate === "check" && x.backTo === s.id) && (
           <Toggle
             label="New session every round"
@@ -325,7 +333,7 @@ function Ways({ stages, at, onWays, onStages, onNew }: { stages: Stage[]; at: nu
               </Button>
             )}
           </div>
-          <p className="text-[12px] text-muted mt-2">They work at the same time, in the same folder. Where they lead to the same stage, it waits for all of them.</p>
+          <p className="text-[12px] text-muted mt-2">They work at the same time, in the same folder, or each in its own copy if you turn that on for the stage. Where they lead to the same stage, it waits for all of them.</p>
         </div>
       )}
     </div>

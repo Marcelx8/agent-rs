@@ -454,14 +454,17 @@ export function shownAt(what: string): Shown | null {
 /** Can two of these stand next to each other and be judged by eye? */
 export const comparable = (path: string) => ["page", "image", "video"].includes(kindOf(path));
 
+const rank = (p: string) => {
+  const kind = kindOf(p);
+  const base = kind === "page" ? 0 : kind === "image" ? 20 : kind === "video" ? 10 : 99;
+  return base + (/^index\.html?$/i.test(nameOf(p)) ? 0 : 1) + Math.min(p.split(/[\\/]/).length, 8);
+};
+/** Of the files one session changed: the one that shows its work best. */
+export const bestOf = (paths: string[]): string | undefined => paths.filter(comparable).sort((a, b) => rank(a) - rank(b))[0];
+
 const TAKE = /(?:^|[\\/])takes[\\/]([a-f])[\\/]/i;
 /** From the files several copies made in `takes/a`, `takes/b`…: the one that shows each best. */
 export function bestTakes(paths: string[]): string[] {
-  const rank = (p: string) => {
-    const kind = kindOf(p);
-    const base = kind === "page" ? 0 : kind === "image" ? 20 : kind === "video" ? 10 : 99;
-    return base + (/^index\.html?$/i.test(nameOf(p)) ? 0 : 1) + Math.min(p.split(/[\\/]/).length, 8);
-  };
   const best = new Map<string, string>();
   for (const p of paths) {
     const letter = TAKE.exec(p)?.[1].toLowerCase();

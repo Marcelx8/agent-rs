@@ -1,4 +1,4 @@
-import type { Method, Run, RunCopy, Stage, Way } from "./api.ts";
+import type { Method, Run, RunCopy, Stage, Task, Way } from "./api.ts";
 import { after, backs, chooses, due, states, usualBack, type StageState } from "./graph.ts";
 import { APP } from "./name.ts";
 
@@ -71,7 +71,7 @@ export function stepLine(run: Run, at: number): string {
     case "needs":
       return `${name} has a question for you`;
     case "failed":
-      return `${name} didn't finish`;
+      return clashes(run, at).length ? `${name} can't start yet: work before it doesn't fit your project` : `${name} didn't finish`;
     case "rounds":
       return `${name} still isn't happy after ${step.round} rounds`;
     case "unclear":
@@ -93,9 +93,32 @@ function inWords(run: Run, steps: number[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
+/** Is this session's work still outside the project because the two didn't fit together? */
+export const troubled = (c: RunCopy): boolean => !!c.tree && !c.tree.gone && (!!c.tree.trouble || !!c.tree.sorting);
+
+/** The sessions whose work didn't fit into the project: all of a run's, or what one step waits for. */
+export function clashes(run: Run, at?: number): { step: number; copy: number; task: string }[] {
+  const steps = at == null ? run.steps.map((_, i) => i) : run.steps[at]?.copies.length ? [] : (run.steps[at]?.from ?? []);
+  return steps.flatMap((step) => run.steps[step].copies.flatMap((c, copy) => (troubled(c) ? [{ step, copy, task: c.task }] : [])));
+}
+
+/** The project a session works on, also when it works in a copy that goes away later. */
+export function homeOf(task: Pick<Task, "id" | "run" | "cwd">, runs: Record<string, Run>): string {
+  const run = task.run ? runs[task.run] : undefined;
+  return run?.steps.some((s) => s.copies.some((c) => c.task === task.id && c.tree)) ? run.folder : task.cwd;
+}
+
+/** Whether a run still has copies of the project on the disk. */
+export const hasCopies = (run: Run): boolean => run.steps.some((s) => s.copies.some((c) => c.tree && !c.tree.gone));
+
 /** One line on where a run stands. */
 export function runLine(run: Run): string {
-  if (run.state === "done") return "Finished";
+  if (run.state === "done") {
+    const left = clashes(run);
+    if (!left.length) return "Finished";
+    const names = [...new Set(left.map((l) => stageOf(run, l.step).name))];
+    return `Finished, but the changes from ${names.join(" and ")} aren't in your project yet`;
+  }
   if (run.state === "stopped") return `Stopped at ${stageNow(run).name}`;
   const waiting = waitingSteps(run);
   if (run.state === "waiting") {

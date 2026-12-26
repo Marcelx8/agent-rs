@@ -68,6 +68,7 @@ While it runs, the graph shows where it is: green for done, blue for working, am
 - **Several at once.** Write one angle for each, and each works on its own.
 - **What it takes to go on.** Nothing, your yes, or a check that can send it back.
 - **Reads only.** The session gets no tools that change files.
+- **Its own copy of the project.** For work beside other stages, or beside you. See below.
 - **More settings.** The model, how hard it thinks, how much it may do without asking, tools it may use or must not use, and skills to load.
 
 Close the window halfway and nothing is lost: the library offers what you were changing, to pick up again or drop.
@@ -85,6 +86,17 @@ A graph can only go forwards. Going back happens through a check, which has a li
 Or press **Write mine with the main session** and describe how you like to work. Methods are kept for everywhere, or in one project (in its `.agentrs/methods` folder, so they travel with the code). **Save as a Claude skill** writes it to `.claude/skills`, so Claude Code uses it outside {app} too.
 
 The main session knows them as well. Ask it to "run the three takes method on the pricing page" and it starts the run, tells you when it needs you, and passes your answer on.
+
+### A copy of the project for a stage
+
+Stages that work at the same time in one folder can write over each other. With **Its own copy of the project** on, each session of that stage gets a copy as the project is right then, your uncommitted and new files included. **Both sides at once** works like this out of the box.
+
+- **When it's done**, its changes go into your project as plain changes to files. Nothing is committed, and your branch and what you staged stay as they are. With several versions of one stage, only the one you pick goes in.
+- **When two changed the same lines**, nothing in your project is touched. The run's page names the files, and **Let its session join the two** has the session that made the change sort it out in its own copy first.
+- **What comes along:** `.env` files at the top of the project and in the run's folder, and `.claude/settings.local.json`. Other files that git ignores stay behind, `node_modules` too, so a session installs what it needs. List more in a file named `.worktreeinclude`, written like a `.gitignore`.
+- **Clearing up:** a finished run shows how much room its copies take, and **Remove the copies** takes them away. Work that isn't in your project yet is named first.
+
+It needs a project in git, and git 2.40 or newer when your project changed meanwhile. In a folder without git the session works in the project itself and says so. The copies are in {app}'s data folder, and each session in one says **Own copy of** and the project's name.
 
 ### Loops and skills it points out
 
@@ -324,7 +336,7 @@ The main session can open things here too ("show me the logo it made"), and so c
 
 **Mock previews.** When a session writes an HTML or SVG file, its line has a **Preview** button, and so does the file in the details panel. HTML or SVG pasted in a reply gets **Open the preview**. The preview opens in a window inside the app, where you can switch between full, tablet and phone widths, or **Open in browser**.
 
-Mocks work in the preview much as in a browser: scripts run, and styles, fonts, scripts and pictures load from CDNs (Tailwind, Google Fonts, unpkg and the like, over https) and from files beside the mock in the session's folder (`style.css`, `img/logo.png`, other pages). The page stays walled off from the app: it can't reach the app's page, its storage or its commands, can't open windows, can't send what it sees anywhere (its own requests stay inside the preview), can't reach servers on your computer, and can't read hidden files, data or text files, or anything outside the session's folder. If a mock needs live calls to an outside API, use **Open in browser**.
+Mocks work in the preview much as in a browser: scripts run, and styles, fonts, scripts, pictures and 3D models load from CDNs (Tailwind, Google Fonts, unpkg and the like, over https) and from files beside the mock in the session's folder (`style.css`, `img/logo.png`, other pages). The page stays walled off from the app: it can't reach the app's page, its storage or its commands, can't open windows, can't send what it sees anywhere (its own requests stay inside the preview), can't reach servers on your computer, and can't read hidden files, data or text files, or anything outside the session's folder. If a mock needs live calls to an outside API, use **Open in browser**.
 
 **Tables** have an expand button that opens them full size.
 

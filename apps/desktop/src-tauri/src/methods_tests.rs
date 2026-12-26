@@ -76,6 +76,7 @@ fn play(r: &mut Run, b: Begin) -> Vec<String> {
             angle: a.clone(),
             output: String::new(),
             spent: 0,
+            tree: None,
         })
         .collect();
     tasks.into_iter().map(|t| t.0).collect()
@@ -115,7 +116,7 @@ fn spec_first_waits_for_you_loops_with_the_check_and_ends() {
     assert_eq!((b.stage, b.sessions.clone()), (2, None));
 
     // The builder is new and gets both results and the user's note.
-    let brief = r.brief(&b, 0, None);
+    let brief = r.brief(&b, 0, None, false);
     for want in ["A page for a bag", "The spec", "The plan", "Keep it small"] {
         assert!(brief.contains(want), "{want}");
     }
@@ -132,7 +133,7 @@ fn spec_first_waits_for_you_loops_with_the_check_and_ends() {
         (b.stage, b.round, b.sessions.clone()),
         (2, 2, Some(vec![0]))
     );
-    assert!(r.brief(&b, 0, Some(&build[0])).contains("No title"));
+    assert!(r.brief(&b, 0, Some(&build[0]), false).contains("No title"));
     assert_eq!(play(&mut r, b), build);
     let b = r.ended(&build[0], Ok("Fixed")).unwrap();
     assert_eq!((b.stage, b.round, b.sessions.clone()), (3, 2, None));
@@ -180,7 +181,7 @@ fn a_check_that_never_passes_asks_you_instead_of_going_round_forever() {
 fn takes_need_a_pick_and_the_picked_session_finishes_it() {
     let mut r = run_of(named("takes"));
     let b = r.first();
-    assert!(r.brief(&b, 1, None).contains("takes/b/"));
+    assert!(r.brief(&b, 1, None, false).contains("takes/b/"));
     let t = play(&mut r, b);
     assert_eq!(t.len(), 3);
     r.ended(&t[2], Ok("C"));
@@ -260,7 +261,7 @@ fn a_talk_at_the_gate_updates_the_result_without_going_on() {
         (b.stage, b.round, b.sessions.clone()),
         (0, 2, Some(vec![0]))
     );
-    assert!(r.brief(&b, 0, Some(&t[0])).contains("Shorter"));
+    assert!(r.brief(&b, 0, Some(&t[0]), false).contains("Shorter"));
 }
 
 #[test]
@@ -275,7 +276,7 @@ fn a_loop_can_take_a_new_session_each_round() {
     let c = play(&mut r, b);
     let b = r.ended(&c[0], Ok("Nine left\nVERDICT: fix")).unwrap();
     assert_eq!((b.stage, b.sessions.clone()), (1, None));
-    let text = r.brief(&b, 0, None);
+    let text = r.brief(&b, 0, None, false);
     assert!(text.contains("PROGRESS.md") && text.contains("Nine left"));
 }
 
@@ -443,7 +444,7 @@ fn triage() -> Method {
 fn a_choice_takes_one_path_and_a_join_never_waits_for_the_other() {
     let mut r = run_of(triage());
     let b = r.first();
-    let text = r.brief(&b, 0, None);
+    let text = r.brief(&b, 0, None, false);
     assert!(text.contains("PATH:") && text.contains("Bug: something is broken"));
     assert!(text.contains("Otherwise: none of the others fits"));
     let t = play(&mut r, b);
@@ -531,7 +532,7 @@ fn side_by_side_stages_start_together_and_the_join_waits_for_both() {
     let next = r.turn_ended(&t[0], Ok("Plan"));
     assert_eq!(names(&r, &next), ["api", "ui"]);
     assert!(r
-        .brief(&next[0], 0, None)
+        .brief(&next[0], 0, None, false)
         .contains("Other sessions may be at work"));
     let t = go(&mut r, next);
     // The short path is done first; the join isn't.
@@ -543,13 +544,13 @@ fn side_by_side_stages_start_together_and_the_join_waits_for_both() {
     let next = r.turn_ended(&t[0].1, Ok("Tests done"));
     assert_eq!(names(&r, &next), ["join"]);
     assert_eq!(r.steps[next[0].step].from.len(), 2);
-    let text = r.brief(&next[0], 0, None);
+    let text = r.brief(&next[0], 0, None, false);
     for want in ["Plan", "UI done", "API done", "Tests done"] {
         assert!(text.contains(want), "{want}");
     }
     // A stage beside another doesn't see that one's work.
     let ui = r.steps.iter().position(|s| s.stage == 3).unwrap();
-    assert!(!r.brief(&r.begin_of(ui), 0, None).contains("API done"));
+    assert!(!r.brief(&r.begin_of(ui), 0, None, false).contains("API done"));
 }
 
 #[test]
@@ -572,7 +573,7 @@ fn a_failed_path_holds_the_join_until_you_retry_or_go_on_without_it() {
     let next = without.skip(None).unwrap();
     assert_eq!(names(&without, &next), ["join"]);
     assert!(without
-        .brief(&next[0], 0, None)
+        .brief(&next[0], 0, None, false)
         .contains("the user went on without it"));
     // Or its session gets there after all.
     let next = r.turn_ended(&t[1].1, Ok("UI done"));
@@ -1050,4 +1051,91 @@ fn a_talk_after_the_run_isnt_held_to_its_limit_or_counted_in_it() {
     assert!(r.over());
     r.used(&b, 7);
     assert_eq!(r.spent, 5);
+}
+
+fn tree(name: &str) -> crate::copies::Tree {
+    crate::copies::Tree {
+        dir: PathBuf::from("/tmp/wt").join(name),
+        cwd: PathBuf::from("/tmp/wt").join(name),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn work_from_a_copy_goes_into_the_folder_once_the_stage_is_done() {
+    let mut takes = st("takes", &[]);
+    takes.angles = vec!["one".into(), "two".into()];
+    takes.brief = "Do it like {angle}".into();
+    takes.gate = Gate::You;
+    takes.own_copy = true;
+    let mut r = run_of(graph(vec![takes, st("ship", &[])]));
+    let b = r.first();
+    let t = play(&mut r, b);
+    for (k, c) in r.steps[0].copies.iter_mut().enumerate() {
+        c.tree = Some(tree(&format!("r1-1{}", letter(k))));
+    }
+    r.turn_ended(&t[0], Ok("A"));
+    r.turn_ended(&t[1], Ok("B"));
+    // It waits for a pick, so nothing goes in yet.
+    assert!(r.handed_on(0).is_empty());
+    assert_eq!(r.trees().len(), 2);
+    r.approve(None, Some(1), None, "").unwrap();
+    assert_eq!(r.handed_on(0), [1]);
+    r.steps[0].copies[1].tree.as_mut().unwrap().brought = true;
+    assert!(r.handed_on(0).is_empty());
+
+    // The user can see in one line what didn't make it.
+    r.steps[0].copies[1].tree.as_mut().unwrap().trouble = Some("It clashes.".into());
+    assert_eq!(r.left_out(), ["takes B"]);
+    r.steps[0].copies[1].tree.as_mut().unwrap().gone = true;
+    assert!(r.left_out().is_empty());
+    assert_eq!(r.trees().len(), 1);
+    assert!(r.tree_of(&t[1]).is_none());
+}
+
+#[test]
+fn a_session_with_its_own_copy_is_told_so() {
+    let mut a = st("a", &[]);
+    a.own_copy = true;
+    a.angles = vec!["one".into(), "two".into()];
+    a.brief = "Do it like {angle}".into();
+    let mut r = run_of(graph(vec![a]));
+    let b = r.first();
+    let own = r.brief(&b, 0, None, true);
+    assert!(own.contains("your own copy of the project"));
+    assert!(!own.contains("takes/a/"), "{own}");
+    // The project isn't in git: they share the folder, each in its own corner.
+    let shared = r.brief(&b, 0, None, false);
+    assert!(!shared.contains("your own copy"));
+    assert!(shared.contains("takes/a/"), "{shared}");
+}
+
+#[test]
+fn a_method_without_copies_is_saved_as_before() {
+    let v = serde_json::to_value(run_of(graph(vec![st("a", &[])]))).unwrap();
+    assert!(!v.to_string().contains("ownCopy"));
+}
+
+#[test]
+fn a_clash_is_still_a_clash_after_the_app_was_closed() {
+    let mut r = run_of(side_by_side());
+    let b = r.first();
+    let at_work = go(&mut r, vec![b]);
+    drop(at_work);
+    let tree = crate::copies::Tree {
+        sorting: true,
+        ..Default::default()
+    };
+    r.steps[0].copies[0].state = CopyState::Done;
+    r.steps[0].copies[0].tree = Some(tree);
+    r.steps[0].open = false;
+    let mut next = r.steps[0].clone();
+    next.open = true;
+    next.copies.clear();
+    next.why = Some(Why::Failed);
+    r.steps.push(next);
+    r.found_after_restart();
+    assert_eq!(r.steps[1].why, Some(Why::Failed));
+    let t = r.steps[0].copies[0].tree.as_ref().unwrap();
+    assert!(!t.sorting && t.trouble.as_ref().unwrap().contains("was closed"));
 }

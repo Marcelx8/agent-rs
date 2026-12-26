@@ -529,6 +529,7 @@ pub(crate) fn tools() -> Value {
                                 "backTo": { "type": "string", "description": "For a check: the name of the stage the work goes back to" },
                                 "rounds": { "type": "integer", "minimum": 1, "maximum": 20, "description": "For a check: how many looks before the user decides" },
                                 "readsOnly": { "type": "boolean", "description": "The session gets no tools for changing files" },
+                                "ownCopy": { "type": "boolean", "description": "Each of its sessions works in its own copy of the project (a git worktree), and the app puts the changes into the project when the stage is done. For stages that change the same project at the same time. Not needed for one stage after another, or for work in files of its own" },
                                 "next": {
                                     "type": "array", "maxItems": 6,
                                     "description": "Where this stage leads, when that isn't simply the next in the list. Give any of them a `when` and the session picks one path by what it found. Give none a `when` and they all start at the same time. A stage that several paths lead to waits for all that were taken. An empty list ends here.",

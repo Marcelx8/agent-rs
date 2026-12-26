@@ -242,3 +242,11 @@ test("the way back is never drawn over a path that ends", () => {
   const d = draw([stage("do", [{ name: "Done", when: "it's done", to: null }, { name: "Otherwise", to: "check" }]), stage("check", undefined, { gate: "check", backTo: "do", rounds: 3 })]);
   for (const s of d.spots.filter((x) => x.kind === "end")) assert.ok(d.loops.every((l) => Math.abs(l.y - s.y) >= 0.3), JSON.stringify(d));
 });
+
+test("a stage with its own copy says where its changes go", () => {
+  const say = (over) => explain([stage("a", undefined, { ownCopy: true, ...over })])[0].say;
+  assert.match(say({}), /own copy of the project, and its changes go in/);
+  assert.match(say({ angles: ["one", "two"], gate: "you" }), /Only what you pick goes into it/);
+  assert.match(say({ angles: ["one", "two"] }), /All their changes go into it/);
+  assert.doesNotMatch(say({ readsOnly: true }), /copy/);
+});

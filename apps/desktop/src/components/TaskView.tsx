@@ -19,10 +19,11 @@ import { AGENT_INFO } from "../agents";
 import { closeStudio, openStudio, toggleContext, useApp } from "../state";
 import { localModelName } from "../session";
 import { scVar } from "../session";
-import { backendLabel, LEVELS, money, shortPath } from "../format";
+import { backendLabel, LEVELS, money } from "../format";
 import { AgentMark } from "./AgentMark";
 import { Composer } from "./Composer";
 import { ModelPicker } from "./ModelPicker";
+import { Place } from "./Place";
 import { RunStrip } from "./RunViews";
 import { Transcript } from "./Transcript";
 import { Button, IconButton, inputClass, Lamp } from "./ui";
@@ -153,7 +154,7 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
             ) : (
               <span className="inline-flex items-center gap-1 min-w-0" title={task.cwd}>
                 <Folder />
-                <span className="truncate">{shortPath(task.cwd)}</span>
+                <Place task={task} />
               </span>
             )}
             <span className="shrink-0 @max-[820px]:hidden">{AGENT_INFO[task.agent].label}{task.backend.kind === "wsl" ? ` in ${backendLabel(task)}` : ""}</span>

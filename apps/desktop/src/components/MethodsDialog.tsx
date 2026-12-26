@@ -4,16 +4,17 @@ import { ArrowLeft, Coins, Copy, FileDown, FolderOpen, GraduationCap, Library, M
 import { api, on, type Method, type Run } from "../api";
 import { addToBox, clearBox } from "../box";
 import { folderName, shortPath } from "../format";
-import { cents, choices, costLine, GOOD_FOR, goodForLabel, runLine, shortIdea, stageOf, stepLine, stepNow, waitingRuns, waitingSteps, workingSteps, emptyMethod } from "../methods";
+import { cents, choices, clashes, costLine, GOOD_FOR, goodForLabel, hasCopies, homeOf, runLine, shortIdea, stageOf, stepLine, stepNow, waitingRuns, waitingSteps, workingSteps, emptyMethod } from "../methods";
 import { PRACTICES } from "../practices";
 import { keepDraft, readDraft, type Draft } from "../methodDraft";
 import { closeMethods, getState, openMethods, selectTask, useApp, type MethodsAt } from "../state";
 import { chooses, isGraph, isOtherwise, standing } from "../graph";
 import { ownSettings } from "../stageSettings";
+import { sizeText } from "../studio";
 import { CostLimit } from "./CostLimit";
 import { HowItRuns } from "./HowItRuns";
 import { Md } from "./Rich";
-import { RunAnswer, RunSteps, StopRun } from "./RunViews";
+import { Clash, RunAnswer, RunSteps, StopRun } from "./RunViews";
 import { StageBars } from "./StageLine";
 import { GraphMap } from "./GraphMap";
 import { Button, Dialog, IconButton, inputClass } from "./ui";
@@ -30,11 +31,11 @@ const SOURCE = { builtin: `Comes with ${APP}`, mine: "Yours", project: "From thi
 function likelyFolder(): string {
   const s = getState();
   const open = s.selected ? s.tasks[s.selected] : undefined;
-  if (open && open.role !== "main") return open.cwd;
+  if (open && open.role !== "main") return homeOf(open, s.runs);
   const recent = Object.values(s.tasks)
     .filter((t) => t.role !== "main")
     .sort((a, b) => b.updatedAt - a.updatedAt)[0];
-  return recent?.cwd ?? "";
+  return recent ? homeOf(recent, s.runs) : "";
 }
 
 /** Methods: ways of working, the runs that use them and the ideas behind them. */
@@ -586,6 +587,8 @@ function RunPage({ run }: { run: Run }) {
   useEffect(() => setPick(null), [at]);
   const can = choices(run, at);
   const over = run.state === "done" || run.state === "stopped";
+  const copies = hasCopies(run);
+  const left = over ? clashes(run) : [];
   const graph = isGraph(run.method.stages);
 
   /** From the drawing to what that stage did, and to answering it if it waits. */
@@ -609,7 +612,7 @@ function RunPage({ run }: { run: Run }) {
           </div>
           <Cost run={run} over={over} />
           <StopRun run={run} />
-          {over && (
+          {over && !copies && (
             <IconButton
               label="Remove this run from the list. Its sessions and files stay."
               onClick={() => {
@@ -627,6 +630,14 @@ function RunPage({ run }: { run: Run }) {
         <div className={"mt-5 mb-6"}>
           <GraphMap stages={run.method.stages} run={run} onPick={graph ? show : undefined} />
         </div>
+        {left.length > 0 && (
+          <div className="mb-5 space-y-3 rounded-xl border border-wait/45 bg-[var(--c-wait-wash)] px-3.5 py-3">
+            {left.map((l) => (
+              <Clash key={l.task} run={run} step={l.step} copy={l.copy} />
+            ))}
+          </div>
+        )}
+        {over && copies && <Leftovers run={run} />}
         <RunSteps run={run} at={at} pick={pick} onPick={setPick} />
       </div>
       {run.state === "waiting" ? (
@@ -657,6 +668,73 @@ function RunPage({ run }: { run: Run }) {
           {run.state === "running" && run.steps.length ? ". You can close this; it keeps going and shows under Needs you when it's your turn." : ""}
         </p>
       )}
+    </div>
+  );
+}
+
+/** The copies of the project a finished run left on the disk. */
+function Leftovers({ run }: { run: Run }) {
+  const [size, setSize] = useState<number | null>(null);
+  const [sure, setSure] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const on = run.steps.flatMap((s) => s.copies).filter((c) => c.tree && !c.tree.gone);
+  const dirs = new Set(on.map((c) => c.tree!.dir)).size;
+  // A copy a session went on in counts by where it stands last.
+  const last = new Map(on.map((c) => [c.tree!.dir, c.tree!]));
+  const loses = [...last.values()].filter((t) => !t.brought).length;
+  const sorting = [...last.values()].some((t) => t.sorting);
+  useEffect(() => {
+    let live = true;
+    api.runCopiesSize(run.id).then((n) => live && setSize(n), () => {});
+    return () => void (live = false);
+  }, [run.id, dirs]);
+  const what = dirs === 1 ? "copy" : "copies";
+  return (
+    <div className="mb-5 text-[13px]">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <p className="text-muted">
+          {dirs === 1 ? "A copy" : `${dirs} copies`} of the project {dirs === 1 ? "is" : "are"} still on the disk{size ? `, ${sizeText(size)}` : ""}.
+        </p>
+        {!sure && (
+          <Button small tone="quiet" disabled={sorting} onClick={() => setSure(true)}>
+            <Trash2 />
+            Remove {dirs === 1 ? "it" : "them"}
+          </Button>
+        )}
+      </div>
+      {sure && (
+        <div className="mt-1.5">
+          <p className="max-w-[70ch]">
+            {loses ? `${loses === 1 ? (dirs === 1 ? "Its work isn't" : "The work in one of them isn't") : `The work in ${loses} of them isn't`} in your project, and is gone for good after this. ` : dirs === 1 ? "Its work is in your project. " : "All their work is in your project. "}
+            The sessions stay to read, but start a new conversation if you go on in them.
+          </p>
+          <div className="flex gap-1.5 mt-2">
+            <Button
+              small
+              tone="danger"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                setError(null);
+                try {
+                  await api.runClearCopies(run.id);
+                } catch (e) {
+                  setError(String(e));
+                }
+                setBusy(false);
+              }}
+            >
+              <Trash2 />
+              Remove the {what}
+            </Button>
+            <Button small tone="quiet" onClick={() => setSure(false)}>
+              Keep {dirs === 1 ? "it" : "them"}
+            </Button>
+          </div>
+        </div>
+      )}
+      {error && <p className="mt-1 text-[12.5px] text-err-ink">{error}</p>}
     </div>
   );
 }
