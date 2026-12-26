@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Starleap",
+        "title": "agent-rs",
         "width": 1360,
         "height": 880,
         "minWidth": 900,

@@ -8,6 +8,7 @@ import ReactDOM from "react-dom/client";
 import "./styles.css";
 import { api } from "./api";
 import { Orb } from "./components/Orb";
+import { APP } from "./name";
 
 function report(kind: "ready" | "error", text: string) {
   void api.companionReport(kind, text).catch(() => {});
@@ -30,7 +31,7 @@ class Fallback extends Component<{ children: ReactNode }, { error: string }> {
     return (
       <button
         type="button"
-        title={`The orb failed: ${this.state.error}. Click to open Starleap.`}
+        title={`The orb failed: ${this.state.error}. Click to open ${APP}.`}
         onClick={() => void api.companionHide()}
         className="fixed right-[24px] bottom-[24px] size-[68px] rounded-full bg-panel border-2 border-err text-err text-2xl font-semibold"
       >

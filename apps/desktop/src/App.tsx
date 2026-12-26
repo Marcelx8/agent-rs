@@ -35,6 +35,7 @@ import { AGENT_INFO, statusLine } from "./agents";
 import { Archive, ArchiveRestore, Blocks, BookOpen, CircleStop, FileDiff, Files, FolderTree, Globe, Keyboard, LayoutGrid, Network, Orbit, Palette, PanelLeft, PanelRight, Plus, Route, ScanEye, Settings2, Shapes } from "lucide-react";
 import { MOD, hasMod, isMac, shortcut } from "./platform";
 import { paletteOf } from "./themes";
+import { APP } from "./name";
 
 // Loaded the first time they open, to keep start-up light.
 const SettingsDialog = lazy(() => import("./components/SettingsDialog").then((m) => ({ default: m.SettingsDialog })));
@@ -300,7 +301,7 @@ export default function App() {
     return list.filter((a): a is Action => !!a);
   }, [task, state, railOpen, contextOpen, studioOpen, companionOn, methodList]);
 
-  if (bootError) return <p className="p-6 text-err">Starleap couldn't start: {bootError}</p>;
+  if (bootError) return <p className="p-6 text-err">{APP} couldn't start: {bootError}</p>;
   if (!ready) return null;
 
   return (

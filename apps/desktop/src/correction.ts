@@ -1,6 +1,8 @@
 // Words said while a screen task runs: what became of them, in words for the
 // pill and the orb. Sorting them is the backend's job (correct.rs).
 
+import { APP } from "./name.ts";
+
 /** What the backend did with them. "none": no task took them, so they're a
  *  command like any other. */
 export type Heard = "none" | "corrected" | "stopped" | "carryOn" | "pressYes" | "no";
@@ -20,7 +22,7 @@ export function afterWords(heard: Heard, words: string): Reply | null {
     case "carryOn":
       return { text: "Carrying on…" };
     case "pressYes":
-      return { text: "Press Yes on the card in Starleap. Saying it doesn't count.", aloud: true };
+      return { text: `Press Yes on the card in ${APP}. Saying it doesn't count.`, aloud: true };
     case "no":
       return { text: "OK, not that." };
     default:

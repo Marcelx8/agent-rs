@@ -7,6 +7,7 @@ import { busy, cancel, download, mb, needModel, remove, useDownloads } from "../
 import { ModelOffer } from "./ModelOffer";
 import { LearntApps } from "./Teach";
 import { Button, Group, inputClass, Row, Segments, Slider, TextInput, Toggle } from "./ui";
+import { APP } from "../name";
 
 const SAMPLE = "The build passed. Your release is ready at 9:30, and it cost $4.20 to run.";
 
@@ -116,7 +117,7 @@ export function VoiceSection({ voice, onChange }: { voice: VoiceSettings; onChan
                     {status?.folder && (
                       <>
                         {" "}
-                        They're kept in <span className="break-all">{status.folder}</span>, which every build of Starleap uses, so a new build doesn't download them again.
+                        They're kept in <span className="break-all">{status.folder}</span>, which every build of {APP} uses, so a new build doesn't download them again.
                       </>
                     )}
                   </p>
@@ -135,7 +136,7 @@ export function VoiceSection({ voice, onChange }: { voice: VoiceSettings; onChan
                     <p className="text-[12.5px] text-muted">Checking your servers…</p>
                   ) : (
                     (!status.kokoro.running || !status.whisper.running) && (
-                      <p className="text-[12.5px] text-muted">Start them yourself; the guide has the commands. Starleap only talks to them on this computer.</p>
+                      <p className="text-[12.5px] text-muted">Start them yourself; the guide has the commands. {APP} only talks to them on this computer.</p>
                     )
                   )}
                 </>

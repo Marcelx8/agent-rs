@@ -30,6 +30,7 @@ import {
 import { CapturePicker, CropDialog, PictureChip } from "./Pictures";
 import { onAttachWindow } from "../commands";
 import { onBox } from "../box";
+import { APP } from "../name";
 
 /** Commands agent-rs handles itself; Claude's own versions only work in its terminal screen. */
 const LOCAL: (SlashCommand & { local: true })[] = [
@@ -429,7 +430,7 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
                     {c.argumentHint ? <span className="text-muted"> {c.argumentHint}</span> : null}
                   </span>
                   <span className="text-[12.5px] text-muted truncate flex-1">{c.description}</span>
-                  {c.local && <span className="text-[11px] text-accent shrink-0">Starleap</span>}
+                  {c.local && <span className="text-[11px] text-accent shrink-0">{APP}</span>}
                 </button>
               ))}
               {!remote?.length && (

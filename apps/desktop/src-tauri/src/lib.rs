@@ -4,6 +4,9 @@
 // The list of tools for the main session is one long json!, which nests deep.
 #![recursion_limit = "256"]
 
+/// What the app is called where people see it (src/name.ts).
+pub(crate) const APP: &str = env!("APP_NAME");
+
 mod apps;
 mod capture;
 mod changes;
@@ -828,6 +831,9 @@ pub fn run() {
             });
         })
         .setup(|app| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.set_title(APP);
+            }
             #[cfg(not(windows))]
             {
                 // HTTPS, used only to download the voice models, runs on ring.

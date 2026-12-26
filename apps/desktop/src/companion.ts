@@ -23,6 +23,7 @@ import { getState } from "./state";
 import * as voice from "./voice";
 import { needModel } from "./voiceModels";
 import { meant, stopWords, wakeLoose, wakeSplit, words } from "./wake";
+import { APP } from "./name";
 
 /** What the orb shows. */
 export interface OrbState {
@@ -68,7 +69,7 @@ let screenAsk = 0;
 let stoppedUntil = 0;
 const STOPPED_MS = 6000;
 const STOPPED: Partial<Record<Why, string>> = {
-  voice: "Stopped. Go on in Starleap picks the task up again.",
+  voice: `Stopped. Go on in ${APP} picks the task up again.`,
   limit: 'Stopped at its limit with parts left. Say "carry on with the list" to go on.',
 };
 /** The running screen task's checklist, as last shown. */
@@ -217,7 +218,7 @@ export async function startCompanion() {
     await onEvent<ScreenAsk>("screen-ask", (a) => {
       screenAsk = a.id;
       stoppedUntil = 0;
-      say("I need your yes in Starleap before I go on.", a.seconds * 1000);
+      say(`I need your yes in ${APP} before I go on.`, a.seconds * 1000);
     }),
     await onEvent<number>("screen-ask-done", (id) => {
       if (screenAsk !== id) return;
@@ -330,7 +331,7 @@ async function openTheMic() {
     id = await api.listenStart(true);
   } catch (e) {
     const need = needModel(String(e));
-    failed = need ? `${need.message} Open Starleap to get it.` : String(e);
+    failed = need ? `${need.message} Open ${APP} to get it.` : String(e);
     clog(`listening didn't start: ${String(e)}`);
     push();
     return;

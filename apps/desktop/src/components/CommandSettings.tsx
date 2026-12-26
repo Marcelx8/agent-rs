@@ -5,6 +5,7 @@ import { keyCatcher } from "../keyCatch";
 import { isMac, isWindows } from "../platform";
 import { Group, inputClass, Row, Segments, Slider, TextInput, Toggle } from "./ui";
 import { TeachWake, WAKE_PRESETS } from "./Teach";
+import { APP } from "../name";
 
 /**
  * The key you hold. It listens only after a click or Enter, for one press:
@@ -90,7 +91,7 @@ export function CommandsSection({
             problem ? (
               <span className="text-err" role="alert">{problem}</span>
             ) : (
-              "Click the box, then press the keys together. The key out of the box is Ctrl+Alt+V. If another app already uses a key, Starleap says so here."
+              `Click the box, then press the keys together. The key out of the box is Ctrl+Alt+V. If another app already uses a key, ${APP} says so here.`
             )
           }
         >

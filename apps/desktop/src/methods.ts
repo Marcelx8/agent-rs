@@ -1,5 +1,6 @@
 import type { Method, Run, RunCopy, Stage, Way } from "./api.ts";
 import { after, backs, chooses, due, states, usualBack, type StageState } from "./graph.ts";
+import { APP } from "./name.ts";
 
 /** What a method is for. The words are the filter's labels. */
 export const GOOD_FOR: { value: string; label: string }[] = [
@@ -80,7 +81,7 @@ export function stepLine(run: Run, at: number): string {
     case "cost":
       return `${name} stopped at the cost limit`;
     case "closed":
-      return `Starleap was closed during ${name}`;
+      return `${APP} was closed during ${name}`;
     default:
       return `${name} waits for you`;
   }
@@ -98,8 +99,8 @@ export function runLine(run: Run): string {
   if (run.state === "stopped") return `Stopped at ${stageNow(run).name}`;
   const waiting = waitingSteps(run);
   if (run.state === "waiting") {
-    if (!waiting.length) return run.why === "cost" ? "It reached the cost limit" : run.why === "closed" ? "Starleap was closed between two stages" : `${stageNow(run).name} waits for you`;
-    if (cutOff(run)) return `Starleap was closed during ${inWords(run, waiting)}`;
+    if (!waiting.length) return run.why === "cost" ? "It reached the cost limit" : run.why === "closed" ? `${APP} was closed between two stages` : `${stageNow(run).name} waits for you`;
+    if (cutOff(run)) return `${APP} was closed during ${inWords(run, waiting)}`;
     return waiting.length > 1 ? `${waiting.length} stages wait for you: ${waiting.map((i) => stageOf(run, i).name).join(", ")}` : stepLine(run, waiting[0]);
   }
   const work = workingSteps(run);

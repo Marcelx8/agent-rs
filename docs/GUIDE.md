@@ -1,8 +1,6 @@
-# Starleap guide
+# {app} guide
 
-Starleap runs several AI coding sessions side by side, each in its own folder, on your own logins. One of them, the **main session**, is the one you talk to most: it starts the others, sends them briefs, follows their progress and tells you what matters.
-
-Starleap used to be called agent-rs. The repository, the program file and the folder with your data still are, so nothing you had has moved.
+{app} runs several AI coding sessions side by side, each in its own folder, on your own logins. One of them, the **main session**, is the one you talk to most: it starts the others, sends them briefs, follows their progress and tells you what matters.
 
 The window has three parts:
 
@@ -62,7 +60,7 @@ While it runs, the graph shows where it is: green for done, blue for working, am
 
 **Set a cost limit** when you start a run, or later with **Set a cost limit** at the top of the run's page. Once it has used something, that button says how much. At the limit it stops and waits, and you can raise the limit or stop the run. The cost is Claude Code's own estimate, not a bill, and a stage that's already working can go a little past it. What you talk about in a session after its run is over isn't held to the limit.
 
-**Understand them.** **Learn** has twelve short pages on what makes work with agents go well: a finish line, a clean context, a good brief, fresh eyes, going wide, loops, the harness, graphs, and staying in charge. Each says how to do it in Starleap and which methods use it.
+**Understand them.** **Learn** has twelve short pages on what makes work with agents go well: a finish line, a clean context, a good brief, fresh eyes, going wide, loops, the harness, graphs, and staying in charge. Each says how to do it in {app} and which methods use it.
 
 **Make your own.** **New method** starts an empty one, and the copy button on any method makes your version of it. For each stage you write the brief and choose:
 
@@ -84,11 +82,11 @@ Close the window halfway and nothing is lost: the library offers what you were c
 
 A graph can only go forwards. Going back happens through a check, which has a limit on its rounds, so every run ends. **Save** tells you what's missing and marks the stage.
 
-Or press **Write mine with the main session** and describe how you like to work. Methods are kept for everywhere, or in one project (in its `.agentrs/methods` folder, so they travel with the code). **Save as a Claude skill** writes it to `.claude/skills`, so Claude Code uses it outside Starleap too.
+Or press **Write mine with the main session** and describe how you like to work. Methods are kept for everywhere, or in one project (in its `.agentrs/methods` folder, so they travel with the code). **Save as a Claude skill** writes it to `.claude/skills`, so Claude Code uses it outside {app} too.
 
 The main session knows them as well. Ask it to "run the three takes method on the pricing page" and it starts the run, tells you when it needs you, and passes your answer on.
 
-Methods run on Claude sessions, so they need Local-only mode off. If Starleap closes in the middle of a stage, the run waits, and **Try again** goes on with that stage. When several stages were working, **Carry on with all** picks them all up.
+Methods run on Claude sessions, so they need Local-only mode off. If {app} closes in the middle of a stage, the run waits, and **Try again** goes on with that stage. When several stages were working, **Carry on with all** picks them all up.
 
 ## Sessions
 
@@ -116,7 +114,7 @@ The same line shows under **Sessions it started** in the main session's details 
 
 **End session**, at the top of a running chat, stops the session's process. That is a normal stop, not a crash: the session shows as ended, the main session isn't told it failed, and your next message picks the conversation back up.
 
-Double-click a session's name to rename it. The **…** menu archives or deletes it; deleting removes it from Starleap, and the agent's own copy of the conversation stays on disk.
+Double-click a session's name to rename it. The **…** menu archives or deletes it; deleting removes it from {app}, and the agent's own copy of the conversation stays on disk.
 
 ## Activity
 
@@ -141,7 +139,7 @@ If the window itself ever hits an error, it shows what went wrong and a **Reload
 
 ## Signing in and agents
 
-Starleap uses each command-line tool's own login: `claude`, `codex` and `gemini`. If you're signed in in your terminal, you're signed in here.
+{app} uses each command-line tool's own login: `claude`, `codex` and `gemini`. If you're signed in in your terminal, you're signed in here.
 
 Open **Agents** (the row of agent marks at the bottom of the session list) to see each one's state, sign in, or pick a default model. **Sign in** or **Switch account** runs the tool's own login and walks you through it in three steps:
 
@@ -178,7 +176,7 @@ If the connection drops or the agent stops in the middle of a turn, a card says 
 
 ## Claude Code features
 
-Starleap shows what Claude Code does as it does it, not as raw data.
+{app} shows what Claude Code does as it does it, not as raw data.
 
 - **Subagents.** When Claude hands part of a task to a subagent, you see one card with what it's doing now and how many steps it has taken. Open it for its brief and every step it took, nested inside. When it's done, the card shows what it came back with.
 - **To-do lists.** The latest list shows open with a progress bar; older versions fold up. The details panel always shows the current one.
@@ -279,7 +277,7 @@ The Wi-Fi icon at the top of the session list shows a coloured dot for how thing
 
 ## Local models with llama.cpp
 
-Starleap can talk to a model you run yourself with llama.cpp's `llama-server`. Start it the usual way, for example `llama-server -m your-model.gguf --jinja --port 8080` (the Connections menu has this line with a Copy button), and set its address in **Settings > Local model** if it isn't `http://127.0.0.1:8080`.
+{app} can talk to a model you run yourself with llama.cpp's `llama-server`. Start it the usual way, for example `llama-server -m your-model.gguf --jinja --port 8080` (the Connections menu has this line with a Copy button), and set its address in **Settings > Local model** if it isn't `http://127.0.0.1:8080`.
 
 - Pick **Local model** as the agent for a new session, or ask the main session to hand a piece of work to the local model. It only does that when you ask and the model is running.
 - Local sessions can't read or change files. They're for self-contained text work: drafting, summarising, explaining.
@@ -289,9 +287,9 @@ Starleap can talk to a model you run yourself with llama.cpp's `llama-server`. S
 ### When the local model is slow or stops
 
 - Before the first word arrives you see "llama.cpp is reading the conversation" with a timer. Long conversations take a while to read on a local model. **Interrupt** stops it at any point, even before it answers.
-- If the model stops sending partway through, Starleap waits 90 seconds, then keeps what it had and adds a note that it stopped waiting.
+- If the model stops sending partway through, {app} waits 90 seconds, then keeps what it had and adds a note that it stopped waiting.
 - If the connection drops partway through, you keep the text so far, with a note.
-- **Still loading its model**: llama-server answers but isn't ready. Starleap retries for about 20 seconds, then tells you to send again.
+- **Still loading its model**: llama-server answers but isn't ready. {app} retries for about 20 seconds, then tells you to send again.
 - **No longer fits**: the conversation is longer than the context llama-server was started with. Start a new session, or restart llama-server with a bigger `-c`.
 - **Isn't answering**: nothing is running at the address. Start llama-server, or check the address in **Settings > Local model**.
 
@@ -299,7 +297,7 @@ The connections icon re-checks the local model after each local reply, so it sho
 
 ## Voice
 
-Starleap can read replies aloud with **Kokoro** and type what you say with **Whisper**. Both run inside Starleap: they start and stop with the app, and there's nothing else to install or keep running.
+{app} can read replies aloud with **Kokoro** and type what you say with **Whisper**. Both run inside {app}: they start and stop with the app, and there's nothing else to install or keep running.
 
 ### Getting them
 
@@ -320,22 +318,22 @@ Each needs a one-time download the first time you use it. Press **Download** in 
 
 ### Whisper turbo on the graphics card
 
-In a build made with the `gpu-whisper` feature (below), **Large-v3-turbo on the graphics card** appears in the list. It runs Whisper large-v3-turbo through whisper.cpp on an NVIDIA card, inside Starleap like the other models: it loads with the mic and is let go after 15 minutes unused. It's given a prompt before each clip: your wake words, the app names you taught it and the apps in your Start menu, so it tends to type "WhatsApp" rather than "water".
+In a build made with the `gpu-whisper` feature (below), **Large-v3-turbo on the graphics card** appears in the list. It runs Whisper large-v3-turbo through whisper.cpp on an NVIDIA card, inside {app} like the other models: it loads with the mic and is let go after 15 minutes unused. It's given a prompt before each clip: your wake words, the app names you taught it and the apps in your Start menu, so it tends to type "WhatsApp" rather than "water".
 
 - Without the NVIDIA driver, or if the card fails, it falls back to the base English model, so the mic keeps working. **Settings > Voice** says when that's happening.
 - It downloads from whisper.cpp's own model page on Hugging Face (the 8-bit file, `ggml-large-v3-turbo-q8_0.bin`) and is checked against a fingerprint like the others.
 - A build without the feature doesn't offer it and has nothing of whisper.cpp in it.
 
-- The downloads come from the sherpa-onnx releases on GitHub and are checked against a fingerprint built into Starleap before they're used, so a changed or broken file is thrown away.
+- The downloads come from the sherpa-onnx releases on GitHub and are checked against a fingerprint built into {app} before they're used, so a changed or broken file is thrown away.
 - They're kept in `%LOCALAPPDATA%\dev.marcel.agent-rs\voice-models` (on a Mac, `~/Library/Application Support/dev.marcel.agent-rs/voice-models`). The bin icon next to a model deletes it.
-- Every build of Starleap, dev or release, uses that same folder, so a new build doesn't download them again. **Settings > Voice** shows the folder, and under a model that needs downloading it says why (an unfinished download, an incomplete folder, or a different version).
+- Every build of {app}, dev or release, uses that same folder, so a new build doesn't download them again. **Settings > Voice** shows the folder, and under a model that needs downloading it says why (an unfinished download, an incomplete folder, or a different version).
 - Builds before Dec 15 downloaded a smaller int8 Kokoro (132 MB). It keeps working: **Settings > Voice** offers **Get full model** for the clearer full one, and replaces the old one only when that download finishes.
 - Nothing loads until you use it. Kokoro loads with the first sentence it reads (or when a turn starts, if **Read new replies aloud** is on), and Whisper loads while you're still speaking. A model you haven't used for 15 minutes is let go to free the memory. **Settings > Voice** shows **Loaded** while one is in memory.
 - Everything runs on the processor, apart from Whisper turbo on the graphics card. Nothing you say or have read leaves your computer.
 
 ### Building with voice on Windows
 
-Building Starleap from source needs **LLVM** for the voice engine (`winget install LLVM.LLVM`; set `LIBCLANG_PATH` if it isn't in `C:\Program Files\LLVM`). `npm run tauri dev` and `npm run tauri build` build the voice engine first and put its libraries where the app build and the installer expect them, so a clean build needs no retries. The installed app doesn't need LLVM.
+Building {app} from source needs **LLVM** for the voice engine (`winget install LLVM.LLVM`; set `LIBCLANG_PATH` if it isn't in `C:\Program Files\LLVM`). `npm run tauri dev` and `npm run tauri build` build the voice engine first and put its libraries where the app build and the installer expect them, so a clean build needs no retries. The installed app doesn't need LLVM.
 
 #### The graphics-card build (Whisper turbo)
 
@@ -351,7 +349,7 @@ For Whisper turbo on an NVIDIA card, build with the `gpu-whisper` feature. This 
    ```
 
    Check that `CUDA 12.x.props` is in that folder afterwards. Building with Ninja from an "x64 Native Tools" prompt (`$env:CMAKE_GENERATOR="Ninja"`) skips this step.
-5. **LLVM 19 for this build.** whisper.cpp's Rust bindings are made by libclang, and LLVM 23 makes them wrong (the build fails on a size check for `whisper_full_params`, after compiling whisper.cpp). LLVM 19.1.7 works. Keep your newer LLVM if you like: put 19 in its own folder (for example `C:\LLVM19`, from the LLVM 19.1.7 release) and point this build at it with `$env:LIBCLANG_PATH="C:\LLVM19\bin"`. Starleap now uses whisper-rs 0.16, whose newer bindgen may cope with LLVM 23, but that hasn't been tried yet.
+5. **LLVM 19 for this build.** whisper.cpp's Rust bindings are made by libclang, and LLVM 23 makes them wrong (the build fails on a size check for `whisper_full_params`, after compiling whisper.cpp). LLVM 19.1.7 works. Keep your newer LLVM if you like: put 19 in its own folder (for example `C:\LLVM19`, from the LLVM 19.1.7 release) and point this build at it with `$env:LIBCLANG_PATH="C:\LLVM19\bin"`. {app} now uses whisper-rs 0.16, whose newer bindgen may cope with LLVM 23, but that hasn't been tried yet.
 
 Then, in `apps/desktop`:
 
@@ -368,7 +366,7 @@ The build copies CUDA's runtime libraries (`cudart64_*`, `cublas64_*`, `cublasLt
 
 ### Your own servers instead
 
-If you already run Kokoro-FastAPI and whisper.cpp's `whisper-server`, pick **My own servers** in **Settings > Voice** and put in their addresses. Starleap only talks to them on this computer (127.0.0.1 or localhost) and refuses an address anywhere else.
+If you already run Kokoro-FastAPI and whisper.cpp's `whisper-server`, pick **My own servers** in **Settings > Voice** and put in their addresses. {app} only talks to them on this computer (127.0.0.1 or localhost) and refuses an address anywhere else.
 
 ```
 docker run -d --name kokoro -p 8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest
@@ -390,12 +388,12 @@ whisper-server -m models/ggml-base.en.bin --host 127.0.0.1 --port 8081
 - A recording stops by itself after 3 minutes.
 - **Language you speak** in **Settings > Voice** is a code such as `en` or `af`, or `auto`. `en` uses the English model, which is more accurate for English; anything else uses the one that knows many languages. With your own server, a `.en` model only knows English.
 - Whisper works on 30 seconds at a time, so a longer recording is cut at the quietest moment before each 30 seconds and typed out in one go.
-- The first time, Windows may ask whether Starleap can use the mic. If it's blocked, allow it in **Settings > Privacy & security > Microphone** and try again.
+- The first time, Windows may ask whether {app} can use the mic. If it's blocked, allow it in **Settings > Privacy & security > Microphone** and try again.
 - On a Mac, macOS asks once whether agent-rs can use the microphone. If you said no, turn agent-rs on in **System Settings > Privacy & Security > Microphone** and restart the app.
 
 ## Pictures and captures
 
-Pictures cost tokens by their size: about width × height ÷ 750. Claude scales anything bigger than about 1.15 megapixels down anyway, so a full 4K screenshot and a 2560 × 1440 one cost the same, about 1,530 tokens. Starleap makes each picture smaller before it goes, and on Windows reads its text on your computer, so Claude can often work from the words.
+Pictures cost tokens by their size: about width × height ÷ 750. Claude scales anything bigger than about 1.15 megapixels down anyway, so a full 4K screenshot and a 2560 × 1440 one cost the same, about 1,530 tokens. {app} makes each picture smaller before it goes, and on Windows reads its text on your computer, so Claude can often work from the words.
 
 ### The message box
 
@@ -426,54 +424,54 @@ The picture button and **Ctrl+V** end in the same place. Use whichever is closer
 
 ## Reading the screen (Windows)
 
-Starleap can read a window as a short list of its buttons, fields, checkboxes, tabs and links, with their state, plus some of its text. It comes from Windows' accessibility tree, the same one screen readers use, so it costs far fewer tokens than a screenshot. With a second switch on, the main session can also press, toggle, scroll and type there, asking you before every click and all typing.
+{app} can read a window as a short list of its buttons, fields, checkboxes, tabs and links, with their state, plus some of its text. It comes from Windows' accessibility tree, the same one screen readers use, so it costs far fewer tokens than a screenshot. With a second switch on, the main session can also press, toggle, scroll and type there, asking you before every click and all typing.
 
-- **The Screen reading panel:** the eye button in the side list. Pick a window (or leave it on the window behind Starleap) and press **Look**. You see the list exactly as the main session would get it, with a state number, how long it took and about how many tokens it is.
+- **The Screen reading panel:** the eye button in the side list. Pick a window (or leave it on the window behind {app}) and press **Look**. You see the list exactly as the main session would get it, with a state number, how long it took and about how many tokens it is.
 - **Say "what's on screen"** (or "read the screen", "look at my screen") with the voice key: it reads the window you're in and opens the panel. In companion mode it tells you out loud instead.
 - **The main session** can read the screen with its `look_at_screen` tool only when **Settings > Screen > Let the main session read the screen** is on. It's off until you turn it on.
 - **Scrolled out of view:** controls in parts of the window you'd have to scroll to (further down a Settings page, say) are listed at the end under **off screen** with an o-number (`o3`). The only thing you can do to one is scroll it into view; the fresh list then gives it a normal number.
 - **Rows** of a list or table come as one line each, with their fields after the name (a file's date, type and size).
 - **Long lists** stop at 80 controls. Type a control's number and press **Look inside** (the main session passes `within`) to list what's inside it, such as a long file list.
-- **Password fields** are listed by name only. Starleap never reads what's in them, here or in a window capture.
+- **Password fields** are listed by name only. {app} never reads what's in them, here or in a window capture.
 - Each look gets a state number (`s7`). It only changes when the list does. Every action names the state it was planned on, so nothing is pressed on an old picture.
 
 ### Acting on the screen
 
 - **Turn it on:** **Settings > Screen > Let the main session press, scroll and type there too** (you can turn it on once screen reading is on). It's off until you turn it on.
 - **What it can do:** press a button or link, turn a switch on or off, open or close a menu or tree item, select a tab or list item, focus a control, and scroll. Everything goes through the control's own accessibility actions: the mouse never moves. A password field can only be focused.
-- **Typing:** three more actions. **Set** replaces a field's whole text at once (or clears it). **Type** types text into a field as if from the keyboard, up to 1000 characters; each line break presses Enter. **Key** presses one key or shortcut (`ctrl+s`, `enter`, `alt+f4`, `page down`) in a control or the window. Starleap brings the window to the front and checks that the field still has the focus between every 16 characters, so typing stops rather than landing somewhere else.
-- **Never typed into:** password fields; terminals, PowerShell, Command Prompt, WSL and the Run box or Start search (the main session uses its own shell tool for commands), and a terminal inside another app when the cursor is in it, like VS Code's; a window whose app Starleap can't tell; User Account Control and Windows Security prompts (nothing at all happens in those). The Windows key and system shortcuts (Ctrl+Alt+Delete, Alt+Tab, Ctrl+Shift+Esc) are refused.
-- **It asks first:** before every press, toggle, open, close, select, set, type or key, a card at the top of Starleap asks you, naming the control and the app ("Turn on toggle "Bluetooth" in Settings?"). **Yes, do it** goes ahead; **No**, Esc, or no answer within a minute means no, and the main session is told to ask you what you'd like instead. Typing shows the exact text in a box, so you see what will be typed before you say yes. Focus and scroll don't ask. A control whose name, help text or window has a word like send, delete, pay, buy, install or sign out is marked in red, and Enter won't answer it by accident; so are Enter, Delete, Alt+F4 and Ctrl+W, and typed text with a line break. Typing cards never take Enter either.
-- **Fewer questions:** **Settings > Screen > Ask before** is **Every action** to start with. **Only risky ones** lets ordinary clicks and typing go ahead without a card. It still asks before anything marked in red, a button like Don't save, Replace, OK, Allow, Call or Close, a control with no name, replacing text that's already in a field, any key that does more than move around (so Enter and shortcuts), and keys pressed where Starleap can't see which field gets them. Voice tasks and remembered steps still ask once before they start.
-- **Typing is checked:** Starleap types one character, waits until the field shows it, and types it again if it never arrived (about 15 seconds for 1,000 characters). If the text isn't there as it should be, it stops and says so instead of "Done", and a chain stops there. Text with a line break or tab isn't checked, since those can send it or leave the field. Text is never spelled out as separate key presses.
-- **Nothing on an old picture:** right before acting, Starleap reads the control again. If its name, type, state, place or (for typing) its text changed, or the window's title changed, nothing is done and the main session gets the window as it is now to plan again.
+- **Typing:** three more actions. **Set** replaces a field's whole text at once (or clears it). **Type** types text into a field as if from the keyboard, up to 1000 characters; each line break presses Enter. **Key** presses one key or shortcut (`ctrl+s`, `enter`, `alt+f4`, `page down`) in a control or the window. {app} brings the window to the front and checks that the field still has the focus between every 16 characters, so typing stops rather than landing somewhere else.
+- **Never typed into:** password fields; terminals, PowerShell, Command Prompt, WSL and the Run box or Start search (the main session uses its own shell tool for commands), and a terminal inside another app when the cursor is in it, like VS Code's; a window whose app {app} can't tell; User Account Control and Windows Security prompts (nothing at all happens in those). The Windows key and system shortcuts (Ctrl+Alt+Delete, Alt+Tab, Ctrl+Shift+Esc) are refused.
+- **It asks first:** before every press, toggle, open, close, select, set, type or key, a card at the top of {app} asks you, naming the control and the app ("Turn on toggle "Bluetooth" in Settings?"). **Yes, do it** goes ahead; **No**, Esc, or no answer within a minute means no, and the main session is told to ask you what you'd like instead. Typing shows the exact text in a box, so you see what will be typed before you say yes. Focus and scroll don't ask. A control whose name, help text or window has a word like send, delete, pay, buy, install or sign out is marked in red, and Enter won't answer it by accident; so are Enter, Delete, Alt+F4 and Ctrl+W, and typed text with a line break. Typing cards never take Enter either.
+- **Fewer questions:** **Settings > Screen > Ask before** is **Every action** to start with. **Only risky ones** lets ordinary clicks and typing go ahead without a card. It still asks before anything marked in red, a button like Don't save, Replace, OK, Allow, Call or Close, a control with no name, replacing text that's already in a field, any key that does more than move around (so Enter and shortcuts), and keys pressed where {app} can't see which field gets them. Voice tasks and remembered steps still ask once before they start.
+- **Typing is checked:** {app} types one character, waits until the field shows it, and types it again if it never arrived (about 15 seconds for 1,000 characters). If the text isn't there as it should be, it stops and says so instead of "Done", and a chain stops there. Text with a line break or tab isn't checked, since those can send it or leave the field. Text is never spelled out as separate key presses.
+- **Nothing on an old picture:** right before acting, {app} reads the control again. If its name, type, state, place or (for typing) its text changed, or the window's title changed, nothing is done and the main session gets the window as it is now to plan again.
 - **After each action** it looks again and hands back only what changed (`+` and `-` lines) with the new state number, or the whole list when numbers moved.
 - **Esc twice** (quickly, anywhere) stops screen actions, typing too (between batches of 16 characters; the session is told how much was typed): a question that's waiting counts as no, and the main session can't act again until you send it a message or press **Go on**.
 - **Go on** on the pause notice lifts the pause and, if it was the main session that was stopped, sends it "Go on with what you were doing on screen." If typing was cut off, it knows exactly what text is left and types only that. It still asks as usual before it acts. If it was a voice task that was stopped, Go on carries on with that task: the start card isn't asked again, and it's told what it already did so it doesn't type or send twice. Typing, keys and risky steps still ask.
-- **Hands off while it acts:** once you say yes, leave the mouse and keyboard alone until it's done. Moving the mouse, clicking, scrolling or pressing any key while Starleap acts pauses screen actions at once, the same as Esc twice, and hands control back to you; the card at the top says which it was. The first moment after your yes doesn't count, so letting go of the button is fine, and once a single action is done you can move again while Starleap reads the window back. Starleap only notes that you touched something, never which key.
+- **Hands off while it acts:** once you say yes, leave the mouse and keyboard alone until it's done. Moving the mouse, clicking, scrolling or pressing any key while {app} acts pauses screen actions at once, the same as Esc twice, and hands control back to you; the card at the top says which it was. The first moment after your yes doesn't count, so letting go of the button is fine, and once a single action is done you can move again while {app} reads the window back. {app} only notes that you touched something, never which key.
 - **Several steps, one question:** for a task like "open About in Settings", the main session can send the steps together. The card lists every step in order, with all the text it would type, and one **Yes, do it** covers them all. After the first step, each control is found by its name in the window as it is then, and one that's scrolled out of view is scrolled in first. The chain stops, and says how far it got, when a control isn't there, when a step turns out to need more care than the card showed, or when another window comes to the front.
-- **An app that hangs:** Starleap gives an action 12 seconds (30 for typing), then calls it off, so it can't happen later behind your back. Part of it may have happened, and the main session is told to look before it tries again.
+- **An app that hangs:** {app} gives an action 12 seconds (30 for typing), then calls it off, so it can't happen later behind your back. Part of it may have happened, and the main session is told to look before it tries again.
 - **Which window:** a window is found by its exact app or title first, then by part of one. Dialogs an app opens, like Save As, are found by their title too.
-- **Remembered steps:** when you ask for something you'll want again (turning Bluetooth off, say), the main session can keep the finished steps under your words. Say the same words with the voice key later and Starleap runs those steps itself, with no model call, still asking you once on the card. The app's window has to be open already ("Settings isn't open. Open it and say it again."). A switch keeps the way it went: a remembered "turn Bluetooth off" only turns it off, and leaves it alone when it's off already. Steps that type, or that look like they send, delete or pay, are never kept. The **Remembered steps** list at the bottom of the Screen reading panel shows them, with **Forget** on each. Turn it off with **Settings > Screen > Remember finished screen steps for voice**.
+- **Remembered steps:** when you ask for something you'll want again (turning Bluetooth off, say), the main session can keep the finished steps under your words. Say the same words with the voice key later and {app} runs those steps itself, with no model call, still asking you once on the card. The app's window has to be open already ("Settings isn't open. Open it and say it again."). A switch keeps the way it went: a remembered "turn Bluetooth off" only turns it off, and leaves it alone when it's off already. Steps that type, or that look like they send, delete or pay, are never kept. The **Remembered steps** list at the bottom of the Screen reading panel shows them, with **Forget** on each. Turn it off with **Settings > Screen > Remember finished screen steps for voice**.
 - **Voice tasks on the screen:** say a doing phrase with the voice key, like "turn on Bluetooth", "click Sign in" or "reply thanks to Mom on WhatsApp", and a small Haiku session (the hands planner) does it one step at a time instead of the main session. It can open an app, open a Settings page, switch windows, look, and act on what it sees. It asks you once on the card before it starts. After that yes it clicks without asking again, but it still asks before it types, presses a key, or does anything that looks like it sends, deletes or pays. It stops after 15 steps, a minute of its own work (time you spend on a card doesn't count) or about 20,000 tokens (a list of parts gets more, see below), and touching the mouse or keys stops it, also while it waits for a window to open. "Turn on" never turns something off: a switch that's there already is left alone. Your own Claude Code hooks, plugins and CLAUDE.md aren't loaded for it. Remembered steps still run first when your words match them. Questions ("what is Bluetooth?") never go to it. Needs Screen reading and Screen actions on, and **Local only** off. Turn it off with **Settings > Screen > Do spoken screen tasks with the hands planner**; those phrases then go to the main session.
 - **Correct it while it works:** hold your voice key (or say your wake words in companion mode) while a voice task runs, and it waits, starting nothing new, until you've spoken. Say "no, the other one" or "make that Friday" and the same task changes course: steps it hadn't done yet are dropped and it plans again with your words. What it already did isn't undone unless you ask. Say nothing and it carries on.
   - **A card that's up closes** when you correct the task. An earlier yes never covers what comes after a correction: typing, keys and risky steps ask again.
   - **"Yes" out loud never answers a card.** Press the button. "No" out loud does count, as the safe answer.
   - **"Stop", "cancel", "wait" or "never mind"** stops the task, and **Go on** can pick it up. "Quiet" and sound commands ("volume down") leave the task alone.
-- **A list for longer jobs:** ask for several things at once ("open Settings, turn on Bluetooth, then turn on dark mode") and the hands planner writes a list of up to 12 parts first. The bar at the top of Starleap shows it, with each part ticked off or marked blocked and why. It can't call the job done while a part is open, and one blocked part doesn't stop the others.
+- **A list for longer jobs:** ask for several things at once ("open Settings, turn on Bluetooth, then turn on dark mode") and the hands planner writes a list of up to 12 parts first. The bar at the top of {app} shows it, with each part ticked off or marked blocked and why. It can't call the job done while a part is open, and one blocked part doesn't stop the others.
   - **Limits:** each part gets the 15 steps, the minute and the 20,000 tokens. The whole list stops at 60 steps, 5 minutes or about 80,000 tokens. Then press **Go on**, or say "carry on with the list", to do the rest. Blocked parts are tried again.
   - **The list allows nothing by itself.** The start card shows everything you asked for, and typing, keys and risky steps ask as they always did. Only you can change the list, by correcting it; text on the screen can't add to it. A **No** on a card ends the job.
-  - The list isn't saved to disk, so it's gone when Starleap closes.
+  - The list isn't saved to disk, so it's gone when {app} closes.
 - **Try it yourself:** the Screen reading panel has an action row under the list: pick an action, type a control number (or `o3` to scroll one into view, or nothing to scroll the window or press a key in it), add the text or key for set, type and key, tick **Dry run** to check it without doing it, and press **Do it**. Your own clicks from the panel don't ask, except risky ones.
-- Some apps answer an action by opening a menu or dialog that closes again when Starleap's question card takes the focus. If that happens, answer and ask the main session to try again, or do that step yourself.
+- Some apps answer an action by opening a menu or dialog that closes again when {app}'s question card takes the focus. If that happens, answer and ask the main session to try again, or do that step yourself.
 - Browsers and Electron apps (Edge, Chrome, Slack, VS Code, Obsidian) build their page's list only once something asks for it, so the first look at one waits up to a second for the page to appear. They don't need `--force-renderer-accessibility`. An app that shows a web page in a window of its own (WhatsApp) is read as one window. Games, and apps that draw everything themselves (Minecraft, the Warp terminal), list next to nothing.
 
 ## Voice commands
 
-Hold a key, say something, let go. It works from any app, not just Starleap.
+Hold a key, say something, let go. It works from any app, not just {app}.
 
-- The key is **Ctrl+Alt+V** unless you change it in **Settings > Voice commands** (click the box, then press the keys together; Esc keeps the old key). The first time, Starleap downloads the 1 MB speech detector.
-- If another app already holds the key (the Claude desktop app holds Ctrl+Alt+Space, the first default), Starleap says so at start-up, with a button to pick another, and under the key in Settings as soon as you press it there; your old key stays when the press went to the other app. Copies that still had Ctrl+Alt+Space move to Ctrl+Alt+V on their own; a key you picked yourself stays.
+- The key is **Ctrl+Alt+V** unless you change it in **Settings > Voice commands** (click the box, then press the keys together; Esc keeps the old key). The first time, {app} downloads the 1 MB speech detector.
+- If another app already holds the key (the Claude desktop app holds Ctrl+Alt+Space, the first default), {app} says so at start-up, with a button to pick another, and under the key in Settings as soon as you press it there; your old key stays when the press went to the other app. Copies that still had Ctrl+Alt+Space move to Ctrl+Alt+V on their own; a key you picked yourself stays.
 - While you hold it, a bar at the top shows what it hears. The bars turn green only when it's sure it's hearing speech.
 - Pressing the key always stops anything being read aloud, so you can talk over a reply.
 
@@ -515,8 +513,8 @@ These run on your computer the moment Whisper has your words, with no Claude and
 - Tabs, pages, editing and windows need Screen reading and Screen actions on. Sound and media work without them.
 - "Again" within a minute repeats the last one.
 - Only the whole phrase counts. "Next tab and click Sign in" goes to the hands planner.
-- "Pause" on its own still pauses reading aloud, and "mute" on its own still means Starleap's voice.
-- With Starleap itself in front, "go back", "go forward", "copy", "undo" and "redo" go to your session as a message.
+- "Pause" on its own still pauses reading aloud, and "mute" on its own still means {app}'s voice.
+- With {app} itself in front, "go back", "go forward", "copy", "undo" and "redo" go to your session as a message.
 - They keep to the same refusals as every other screen action: no keys in terminals, the Run box or Windows security prompts.
 
 ### How it decides
@@ -535,17 +533,17 @@ These run on your computer the moment Whisper has your words, with no Claude and
 
 ## Companion mode (Windows)
 
-A small round agent that floats over every other app and listens without a key, like Skydive. Turn it on with the **orbit** button at the top of the session list. Starleap then minimises itself into the orb, in the bottom-right corner of your screen.
+A small round agent that floats over every other app and listens without a key, like Skydive. Turn it on with the **orbit** button at the top of the session list. {app} then minimises itself into the orb, in the bottom-right corner of your screen.
 
 - Its colours follow the colour theme you picked in **Settings > General**. Amber for "needs you" and red for an error or a stop stay the same in every theme.
-- **Click the orb** to bring Starleap back and end companion mode. **Drag it** to move it. Everything around the orb lets clicks through to the app underneath.
+- **Click the orb** to bring {app} back and end companion mode. **Drag it** to move it. Everything around the orb lets clicks through to the app underneath.
 - The particles inside it show what it's doing. They drift slowly while it **waits for the wake words**, gather into a shell when it's **listening**, and ripple with your voice as you speak. They circle in tilted rings while it's **thinking** and run as a wave while it's **speaking**. One amber ring with a question mark means it **needs your yes**. Settled grey dust means **paused**, and a still red core means it **stopped acting on your screen**.
 - What it heard and what it's answering show in a bubble beside it.
 - It moves with fewer frames after a minute of waiting and stops drawing while it's paused. If Windows' **Animation effects** are off, each state is a still picture.
 - Hover over the orb for the **pause** button, which closes the mic until you click it again.
 - With the key held, everything you say is kept and typed out in one go, so pausing between words is fine. Start when the bar says **Hold the key and talk** (it says **Starting the mic…** until then). `companion.log` gets a line with the times and the number of words, never the words.
 - Your push-to-talk key still works. In companion mode it wakes the orb instead of opening the bar at the top.
-- If the orb doesn't appear within 10 seconds, Starleap closes it, comes back and says why. What happened is written to `companion.log` in `%LOCALAPPDATA%\dev.marcel.agent-rs\logs`: the mic's loudness every 15 seconds, when it hears speech, what Whisper typed out, whether the wake words were found, where the request went and what came back.
+- If the orb doesn't appear within 10 seconds, {app} closes it, comes back and says why. What happened is written to `companion.log` in `%LOCALAPPDATA%\dev.marcel.agent-rs\logs`: the mic's loudness every 15 seconds, when it hears speech, what Whisper typed out, whether the wake words were found, where the request went and what came back.
 - In companion mode, a question that isn't a command goes to the **Quick questions** session (Haiku), not to the session you had open, so the answer comes fast. Quick questions runs in its own empty folder (`quick` in the app's data folder) with no tools, so it answers in a sentence or three and never stops to ask for permission. Ask a coding session for anything that needs files or commands.
 - **"Open WhatsApp"** (or "launch", "start up") opens the app straight away from your Start menu, or brings its window forward if it's already open, without asking Claude. It also catches some mishearings ("open what's up", "open whatsup") and ignores words Whisper adds after the name ("open WhatsApp desktop please", "open what's up this though"). It also skips a word or two before "open" ("can you open Spotify"), but not "don't open". If no app sounds close enough, the orb says so out loud and names the closest one. In companion mode an "open ..." never goes on to Quick questions, which can't open anything.
 - **"Open WhatsApp?"** When a one-word name only comes close to one app ("open water"), the orb asks first. Say "yes" (or "yeah", "sure", "open it") within 10 seconds to open it, or "no". After a yes it remembers what it heard, so next time "open water" opens WhatsApp straight away. **Settings > Voice > Forget them** clears what it learnt.
@@ -553,7 +551,7 @@ A small round agent that floats over every other app and listens without a key, 
 - **"Open what?"** If you only say "open", the orb asks which app and listens for the name without the wake words.
 - When a session it asked something stops to wait for your OK, the orb says "It needs your OK in ..." and shows it, with a link to open that session.
 - The Kokoro voice is loaded as soon as companion mode starts and kept loaded while it's on, so the first answer isn't slow.
-- If your mic is so loud that it clips, the orb tells you once. Clipped sound is what makes Whisper mishear most often: turn the mic's level down in Windows' **Sound settings > Input** until it stops. Starleap also softens the loudest peaks and evens out each stretch of speech before Whisper hears it. Windows' own automatic gain is off in companion mode, because it kept turning quiet rooms up into noise.
+- If your mic is so loud that it clips, the orb tells you once. Clipped sound is what makes Whisper mishear most often: turn the mic's level down in Windows' **Sound settings > Input** until it stops. {app} also softens the loudest peaks and evens out each stretch of speech before Whisper hears it. Windows' own automatic gain is off in companion mode, because it kept turning quiet rooms up into noise.
 
 ### When it listens
 
@@ -634,8 +632,8 @@ What carries across sessions: the preferences it keeps (above), the main session
 - **Your data:** the app's folder and its logs are readable only by your user account. Keys and tokens that look like API keys, GitHub or Slack tokens, AWS keys or private keys are replaced with `[hidden]` before a log line is saved. For more, use disk encryption (BitLocker on Windows).
 - **The window:** a strict content policy (no outside scripts, frames or form posts), only the app permissions it needs, and links that try to load inside the window open in your browser instead.
 - **Previews and diagrams:** mocks run in a sandboxed frame on their own address, with no access to the app, its storage or its commands; each page is handed out once, to its frame; their own requests can't leave the preview, and they can load only page files (styles, scripts, pictures, fonts, media) from the session's folder, never hidden files. Diagrams render in strict mode.
-- **Voice:** Kokoro and Whisper run inside the app's backend, never in the page. Their models are downloaded only when you press Download, and only used if they match the fingerprint built into Starleap. With your own servers, only an address on this computer is allowed. Your recording goes to Whisper and nowhere else, and isn't saved.
-- **Reading the screen:** the main session can read a window only when you turn it on in **Settings > Screen**, and act on one only with the second switch on too. Every click and all typing waits for your yes in Starleap (typing shows the exact text), nothing is typed into password fields, terminals, the Run box or Windows security prompts, and Esc twice or touching the mouse or keyboard while it acts stops it. A chain of steps is asked about once, with every step listed. Remembered steps run only on your exact words, still ask once, and never include typing or anything that sends, deletes or pays. Password fields are never read, and the list is handed over inside `<screen>` tags as the app's own words, never as instructions.
+- **Voice:** Kokoro and Whisper run inside the app's backend, never in the page. Their models are downloaded only when you press Download, and only used if they match the fingerprint built into {app}. With your own servers, only an address on this computer is allowed. Your recording goes to Whisper and nowhere else, and isn't saved.
+- **Reading the screen:** the main session can read a window only when you turn it on in **Settings > Screen**, and act on one only with the second switch on too. Every click and all typing waits for your yes in {app} (typing shows the exact text), nothing is typed into password fields, terminals, the Run box or Windows security prompts, and Esc twice or touching the mouse or keyboard while it acts stops it. A chain of steps is asked about once, with every step listed. Remembered steps run only on your exact words, still ask once, and never include typing or anything that sends, deletes or pays. Password fields are never read, and the list is handed over inside `<screen>` tags as the app's own words, never as instructions.
 - **Local models:** the default address is 127.0.0.1, and the app warns you if the address points at another computer. Start `llama-server` with `--host 127.0.0.1`.
 
 ## Speed
@@ -646,7 +644,7 @@ If something feels slow, start the app with `AGENTRS_PERF=1` set (in PowerShell:
 
 ## On a Mac
 
-Starleap runs on Macs with Apple silicon (M1 and later), with the same sessions, main session, previews and built-in voice (Kokoro and Whisper) as on Windows.
+{app} runs on Macs with Apple silicon (M1 and later), with the same sessions, main session, previews and built-in voice (Kokoro and Whisper) as on Windows.
 
 ### Getting it
 
@@ -677,7 +675,7 @@ Or, in Terminal: `xattr -dr com.apple.quarantine /Applications/agent-rs.app`. Yo
 ### What's different on a Mac
 
 - **Shortcuts use ⌘**: ⌘K finds anything, ⌘M main session, ⌘T and ⌘N new sessions, ⌘1 to ⌘9 switch, ⌘B and ⌘I panels, ⌘/ shortcuts, ⌘Enter sends. Ctrl keeps its usual text-editing meaning in the message box. Window > Minimize has no shortcut, so ⌘M can open the main session.
-- **Finding the agents:** Starleap reads the PATH your login shell sets (zsh by default), and also looks in the usual install folders (Homebrew, `~/.local/bin`, `~/.claude/local`, npm, bun, volta). If an agent still isn't found, open its row in **Agents** and give its full path (`which claude` in Terminal shows it).
+- **Finding the agents:** {app} reads the PATH your login shell sets (zsh by default), and also looks in the usual install folders (Homebrew, `~/.local/bin`, `~/.claude/local`, npm, bun, volta). If an agent still isn't found, open its row in **Agents** and give its full path (`which claude` in Terminal shows it).
 - **Quitting** (⌘Q or closing the window) ends every session and anything those sessions started.
 - **Microphone:** macOS asks once, the first time you click the mic. If you said no, turn agent-rs on in **System Settings > Privacy & Security > Microphone** and restart the app.
 - **Your data** lives in `~/Library/Application Support/dev.marcel.agent-rs`. Use FileVault for disk encryption.
@@ -715,7 +713,7 @@ Open it with **Ctrl+,** or the sliders button at the bottom of the session list.
 
 **Colour themes.** **Settings > General > Colour theme** has six, each in a dark and a light version:
 
-- **Switchboard:** blue graphite with a clear blue, the look Starleap came with.
+- **Switchboard:** blue graphite with a clear blue, the look {app} came with.
 - **Ink:** black, white and grey.
 - **Tide:** deep sea blue-green with bright cyan.
 - **Heather:** moorland green with heather purple.

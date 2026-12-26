@@ -31,6 +31,7 @@ fn main() {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "unknown".into());
     println!("cargo:rustc-env=AGENT_BUILD={id}");
+    println!("cargo:rustc-env=APP_NAME={}", app_name());
     println!("cargo:rerun-if-changed=../../../.git/HEAD");
     println!("cargo:rerun-if-changed=../../../.git/refs/heads");
     // sherpa-onnx (built-in voice) is a shared library copied next to the
@@ -64,6 +65,16 @@ fn main() {
         tauri_build::WindowsAttributes::new().static_vc_runtime(!debug),
     );
     tauri_build::try_build(attrs).expect("tauri build step failed")
+}
+
+/// The name people see, from the one line that says it.
+fn app_name() -> String {
+    let file = "../src/name.ts";
+    println!("cargo:rerun-if-changed={file}");
+    fs::read_to_string(file)
+        .ok()
+        .and_then(|t| Some(t.split_once("APP = \"")?.1.split_once('"')?.0.to_string()))
+        .expect("src/name.ts has the app's name")
 }
 
 /// libclang 23 makes broken whisper.cpp bindings (whisper_full_params comes

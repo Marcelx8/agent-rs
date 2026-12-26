@@ -24,6 +24,7 @@ import { useXterm } from "../useXterm";
 import { AgentMark } from "./AgentMark";
 import { ModelPicker } from "./ModelPicker";
 import { Button, Dialog, Field, IconButton, inputClass, Pill } from "./ui";
+import { APP } from "../name";
 
 const INSTALL: Partial<Record<Agent, string>> = {
   claude: "npm install -g @anthropic-ai/claude-code",
@@ -113,7 +114,7 @@ export function AgentsDialog({
     >
       <div className="flex items-center gap-3">
         <p className="flex-1 text-muted text-[13px]">
-          Each agent runs on its own login. Starleap starts the CLI's own sign-in and never sees a password or key.
+          Each agent runs on its own login. {APP} starts the CLI's own sign-in and never sees a password or key.
         </p>
         {wsl && (
           <div className="flex rounded-md border border-line p-0.5 text-[13px]" role="group" aria-label="Where to check">
@@ -238,7 +239,7 @@ export function AgentsDialog({
                       <Check
                         checked={draft.checkLoginOnStart}
                         onChange={(v) => setDraft({ ...draft, checkLoginOnStart: v })}
-                        label="Check the login when Starleap starts"
+                        label={`Check the login when ${APP} starts`}
                         hint="Sends one tiny request with Haiku, so an expired login shows up before your first task."
                       />
                     </div>
@@ -312,7 +313,7 @@ function LocalRow({ url, onUrl }: { url: string; onUrl: (v: string) => void }) {
       )}
       {open && (
         <div className="px-4 pb-4 pl-[62px]">
-          <Field label="llama-server address" hint="Where Starleap looks for your local model.">
+          <Field label="llama-server address" hint={`Where ${APP} looks for your local model.`}>
             <input className={inputClass} value={url} onChange={(e) => onUrl(e.target.value)} placeholder="http://127.0.0.1:8080" />
           </Field>
           {!isLoopback(url) && (
@@ -402,7 +403,7 @@ function ClaudeLoginLine({
       {tokenVars.length > 0 && (
         <p className="text-wait flex items-start gap-1.5">
           <TriangleAlert className="size-3.5 shrink-0 mt-0.5" />
-          {tokenVars.join(" and ")} {tokenVars.length > 1 ? "are" : "is"} set where Starleap started, and Claude uses it
+          {tokenVars.join(" and ")} {tokenVars.length > 1 ? "are" : "is"} set where {APP} started, and Claude uses it
           before your /login. Turn on "Always use my /login" below to ignore it.
         </p>
       )}

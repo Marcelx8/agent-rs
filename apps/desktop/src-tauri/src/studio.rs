@@ -215,7 +215,7 @@ pub(crate) fn find(
                 .ok()
                 .and_then(|n| list.get(n))
                 .cloned()
-                .ok_or("Pick that file again: Starleap has restarted since.")?;
+                .ok_or(concat!("Pick that file again: ", env!("APP_NAME"), " has restarted since."))?;
             let root = file.parent().ok_or("That file has no folder.")?;
             Ok((root.to_path_buf(), file.clone(), path.to_string()))
         }

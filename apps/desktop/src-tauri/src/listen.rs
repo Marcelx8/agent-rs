@@ -15,6 +15,7 @@
 //! The hotkey itself is registered here too, and comes to the page as `ptt`
 //! events (down and up).
 
+use crate::APP;
 use crate::voice_engine::Engine;
 use nnnoiseless::DenoiseState;
 use serde::Serialize;
@@ -815,7 +816,7 @@ fn hotkey_problem(key: &str, err: &str) -> String {
         || e.contains("invalid")
         || e.contains("unsupported")
     {
-        format!("{key} isn't a key combination Starleap can use. Pick another in Settings > Voice commands.")
+        format!("{key} isn't a key combination {APP} can use. Pick another in Settings > Voice commands.")
     } else {
         format!("Another app is already using {key}, so holding it won't start voice commands. Pick another key in Settings > Voice commands, or free it in the other app.")
     }

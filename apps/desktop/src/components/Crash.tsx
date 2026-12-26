@@ -1,4 +1,5 @@
 import { Component, type ReactNode } from "react";
+import { APP } from "../name";
 
 /** Catches a render error so the window never goes blank: shows what broke and a way back. */
 export class CrashGuard extends Component<{ children: ReactNode }, { error: Error | null }> {
@@ -59,7 +60,7 @@ export class PieceGuard extends Component<{ children: ReactNode; what?: string; 
     if (!this.state.error) return this.props.children;
     return (
       <p className="my-1 rounded-lg border border-line px-3 py-2 text-[13px] text-muted">
-        Starleap couldn't show {this.props.what ?? "this part"}: {this.state.error.message}
+        {APP} couldn't show {this.props.what ?? "this part"}: {this.state.error.message}
       </p>
     );
   }

@@ -5,11 +5,12 @@ import { runPlan } from "../commands";
 import { whyStopped, type Why } from "../correction";
 import { getState } from "../state";
 import { Button } from "./ui";
+import { APP } from "../name";
 
 const STOPPED: Record<Why, string> = {
   esc: "Screen actions stopped. The main session won't act on your screen until you message it.",
-  mouse: "Paused: you moved the mouse, so Starleap handed control back. Go on picks the task up again.",
-  key: "Paused: you pressed a key, so Starleap handed control back. Go on picks the task up again.",
+  mouse: `Paused: you moved the mouse, so ${APP} handed control back. Go on picks the task up again.`,
+  key: `Paused: you pressed a key, so ${APP} handed control back. Go on picks the task up again.`,
   voice: "Paused: you said stop. Go on picks the task up again.",
   limit: "Stopped at its limit with parts of the list left. Go on picks the list up again.",
 };

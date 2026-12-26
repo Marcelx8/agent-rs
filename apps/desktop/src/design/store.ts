@@ -10,6 +10,7 @@ import { parseColor, toHex } from "./color.ts";
 import { alike, bake, carry, changesOf, digest } from "./out.ts";
 import { readPicture, readSystem, type Raw, type Theme } from "./read.ts";
 import { baseOf, look, type Edits, type Token, type View } from "./view.ts";
+import { APP } from "../name";
 
 export type Source =
   | { kind: "folder"; path?: string }
@@ -92,7 +93,7 @@ export async function open(task: string, source: Source, given?: File): Promise<
     } else if (source.kind === "page") raw = files(await api.designPage(source.url), "a web page");
     else if (source.kind === "kept") {
       raw = (await api.designOpen(source.id)) as Raw;
-      if (!Array.isArray(raw?.decls) || !raw.themes?.length) throw new Error("This one was kept by another version of Starleap and can't be opened. Delete it and keep it again.");
+      if (!Array.isArray(raw?.decls) || !raw.themes?.length) throw new Error(`This one was kept by another version of ${APP} and can't be opened. Delete it and keep it again.`);
     }
     else if (source.kind === "picture") raw = readPicture(await pixels(source.blob), last(source.name).replace(/\.\w+$/, ""));
     else {

@@ -9,6 +9,7 @@ import { api } from "../api";
 import type { OrbState } from "../companion";
 import { OrbCanvas } from "../orb/OrbCanvas";
 import { BEAD, SIZE } from "../orb/paint";
+import { APP } from "../name";
 
 const START: OrbState = { phase: "starting", level: 0, caption: "", mode: "wake", wakeWord: "Hey Claude", theme: "dark", palette: "" };
 
@@ -60,7 +61,7 @@ export function Orb() {
     return () => window.removeEventListener("resize", send);
   }, []);
 
-  const label = `${WORDS[s.phase]}. Click to open Starleap, drag to move.`;
+  const label = `${WORDS[s.phase]}. Click to open ${APP}, drag to move.`;
 
   return (
     <div className="h-full w-full relative select-none" style={{ fontFamily: "var(--font-sans)" }}>

@@ -139,13 +139,13 @@ impl JsonValue for reqwest::Response {
     }
 }
 
-const SESSION_PROMPT: &str = "You are a local model running in Starleap, a desktop app where the user runs several AI sessions side by side. You have no tools and can't read or change files; answer from what you're given. Be direct and concise. The session's folder is: ";
+const SESSION_PROMPT: &str = concat!("You are a local model running in ", env!("APP_NAME"), ", a desktop app where the user runs several AI sessions side by side. You have no tools and can't read or change files; answer from what you're given. Be direct and concise. The session's folder is: ");
 
-const MAIN_PROMPT: &str = r#"You are the main session in Starleap, running on the user's local model through llama.cpp. You talk with the user and hand focused work to other sessions.
+const MAIN_PROMPT: &str = concat!(r#"You are the main session in "#, env!("APP_NAME"), r#", running on the user's local model through llama.cpp. You talk with the user and hand focused work to other sessions.
 
 - Use the tools: list_sessions, start_session, send_to_session, read_session, stop_session. Sessions you start also run on the local model: they can't read or change files, so give them self-contained text tasks (drafting, summarising, planning, answering) and include everything they need in the brief.
 - Messages that begin with [agent-rs] come from the app: a session you started finished a turn. Tell the user what matters in a line or two.
-- Keep replies short."#;
+- Keep replies short."#);
 
 /// Send `text` to a local session. Records `entry` and runs a turn, or
 /// queues the turn after the one that's running.

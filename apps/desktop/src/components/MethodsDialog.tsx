@@ -17,11 +17,12 @@ import { RunAnswer, RunSteps, StopRun } from "./RunViews";
 import { StageBars } from "./StageLine";
 import { GraphMap } from "./GraphMap";
 import { Button, Dialog, IconButton, inputClass } from "./ui";
+import { APP } from "../name";
 
 // Only loaded when something is being written.
 const MethodEditor = lazy(() => import("./MethodEditor").then((m) => ({ default: m.MethodEditor })));
 
-const SOURCE = { builtin: "Comes with Starleap", mine: "Yours", project: "From this project" } as const;
+const SOURCE = { builtin: `Comes with ${APP}`, mine: "Yours", project: "From this project" } as const;
 
 /** The folder a new run most likely belongs in: the open session's, else the last one used. */
 function likelyFolder(): string {
@@ -691,7 +692,7 @@ function Learn({ methods, at, onMake }: { methods: Method[]; at?: string; onMake
           </div>
         )}
         <div className="mt-5 max-w-[66ch] text-[13.5px]">
-          <h4 className="font-medium mb-1">In Starleap</h4>
+          <h4 className="font-medium mb-1">In {APP}</h4>
           <Md text={p.here} />
         </div>
         {show.length > 0 && (

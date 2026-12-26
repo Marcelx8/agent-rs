@@ -6,6 +6,7 @@ import { refreshAgents, refreshConnections, changeSettings, useApp } from "../st
 import { ago } from "../format";
 import { AgentMark } from "./AgentMark";
 import { Button, IconButton } from "./ui";
+import { APP } from "../name";
 
 type Health = "good" | "partial" | "down" | "unknown";
 
@@ -190,7 +191,7 @@ function ConnectionsPanel({ health, onAgents, onSettings }: { health: Health; on
 
       <Section icon={<Network />} title="Main session's tools" last>
         <p className={c?.toolsServer ? "text-muted" : "text-err"}>
-          {c ? (c.toolsServer ? `Listening on ${c.toolsServer}, for this computer only` : "Didn't start. Restart Starleap.") : "Checking"}
+          {c ? (c.toolsServer ? `Listening on ${c.toolsServer}, for this computer only` : `Didn't start. Restart ${APP}.`) : "Checking"}
         </p>
       </Section>
     </div>

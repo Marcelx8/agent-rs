@@ -32,6 +32,7 @@ import { IconButton, Lamp } from "./ui";
 import { MOD, isMac, shortcut } from "../platform";
 import type { SectionId } from "./settingsIndex";
 import { startCompanion, stopCompanion, useCompanionOn } from "../companion";
+import { APP } from "../name";
 
 interface Props {
   onNew: () => void;
@@ -87,7 +88,7 @@ function Full({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain, onFin
   return (
     <>
       <div className="flex items-center gap-1 pl-4 pr-2 pt-3.5 pb-2">
-        <span className="font-semibold text-[15px] tracking-tight flex-1">Starleap</span>
+        <span className="font-semibold text-[15px] tracking-tight flex-1">{APP}</span>
         <CompanionButton />
         <ActivityButton />
         <ConnectionsButton onAgents={onAgents} onSettings={() => onSettings("local")} />
@@ -220,7 +221,7 @@ function CompanionButton() {
   if (isMac) return null;
   return (
     <IconButton
-      label={on ? "Companion is on. Click to turn it off." : "Companion mode: shrink Starleap to a floating orb you can talk to"}
+      label={on ? "Companion is on. Click to turn it off." : `Companion mode: shrink ${APP} to a floating orb you can talk to`}
       onClick={() => void (on ? stopCompanion() : startCompanion())}
       aria-pressed={on}
       className={on ? "!text-accent bg-accent/12" : ""}

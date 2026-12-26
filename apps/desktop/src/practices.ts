@@ -1,3 +1,5 @@
+import { APP } from "./name.ts";
+
 /** The ideas behind the methods, for the Learn page. */
 export interface Practice {
   id: string;
@@ -75,14 +77,14 @@ export const PRACTICES: Practice[] = [
     name: "Build the harness, not just the prompt",
     line: "The model does the thinking. The harness decides what it sees, what it may touch and when it's done.",
     body: "Harness is the word for everything around the model: the files it starts with, its tools, what it has to ask for, the tests it runs into, and the notes it leaves for the next session. When an agent keeps making the same mistake, the harness is usually the better place to fix it.\n\nThe words build on each other. **Prompt** is what you say. **Context** is everything it can see when you say it. **Harness** is the context plus tools, limits and checks. **Loop** is a harness that goes round until a check passes. **Graph** is several of those joined up.\n\nAsk three things. What does it know when it starts? What can't it do, even by accident? What tells it that it's wrong, other than you?",
-    here: "Claude Code is the harness, and Starleap adds to it. Each stage of a method can have its own model, effort, tools, skills, allowed commands and approval level, and a check it has to pass. Under **Model, tools and permissions** in the editor.",
+    here: `Claude Code is the harness, and ${APP} adds to it. Each stage of a method can have its own model, effort, tools, skills, allowed commands and approval level, and a check it has to pass. Under **Model, tools and permissions** in the editor.`,
     methods: ["score-first", "test-first", "critics"],
   },
   {
     id: "graph",
     name: "Draw a graph when the work forks",
     line: "Paths, side-by-side work and joins. Worth it when the work has them, extra cost when it doesn't.",
-    body: "A straight line of stages does the same thing every time. A graph adds three moves:\n\n- **Paths:** the result decides where it goes next, like a small fix or a full plan.\n- **Side by side:** stages that don't need each other run at the same time.\n- **Join:** the next stage waits for all of them, then sees everything.\n\nStart with one session and a good check. Add a fork only when you can say what each side does that the other can't. Every extra stage is another session to pay for, and more hand-overs where something can get lost.\n\nMake sure it can always end. Every loop needs a number of rounds, every choice needs a path for when nothing fits, and the whole run can have a cost limit.\n\nPeople also say graph for something else: a **knowledge graph**, which is notes and facts linked to each other so an agent can look things up. That's about what it knows. A graph of stages is about what it does next, and that's the kind Starleap has.",
+    body: `A straight line of stages does the same thing every time. A graph adds three moves:\n\n- **Paths:** the result decides where it goes next, like a small fix or a full plan.\n- **Side by side:** stages that don't need each other run at the same time.\n- **Join:** the next stage waits for all of them, then sees everything.\n\nStart with one session and a good check. Add a fork only when you can say what each side does that the other can't. Every extra stage is another session to pay for, and more hand-overs where something can get lost.\n\nMake sure it can always end. Every loop needs a number of rounds, every choice needs a path for when nothing fits, and the whole run can have a cost limit.\n\nPeople also say graph for something else: a **knowledge graph**, which is notes and facts linked to each other so an agent can look things up. That's about what it knows. A graph of stages is about what it does next, and that's the kind ${APP} has.`,
     here: "Copy a method and switch the editor to **Graph**. Each stage is a node, and the lines say what follows what. Add a stage beside another, or another path from it, and drag from the dot on a node to join it to another. **Explain it step by step** says in words what the drawing does. A run lights up the path it took, and says why.",
     methods: ["right-size", "bug", "two-sides", "launch"],
     draws: true,

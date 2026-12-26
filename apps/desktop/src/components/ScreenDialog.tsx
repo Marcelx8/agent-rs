@@ -3,6 +3,7 @@ import { MousePointerClick, RefreshCw, ScanEye, X } from "lucide-react";
 import { api, type Routine, type ScreenAct, type ScreenActResult, type ScreenLook, type WindowInfo } from "../api";
 import { closeScreen, openScreen, useApp } from "../state";
 import { Button, Dialog, inputClass } from "./ui";
+import { APP } from "../name";
 
 /** What a look found, shown the way the main session reads it, and a row to
  * try one action on it yourself. A debug view: typing here goes into the
@@ -40,7 +41,7 @@ export function ScreenDialog() {
   return (
     <Dialog title="Screen reading" icon={<ScanEye />} onClose={closeScreen} wide>
       <p className="text-[12px] text-muted">
-        What Starleap reads from a window's accessibility tree, exactly as the main session would get it. Password fields
+        What {APP} reads from a window's accessibility tree, exactly as the main session would get it. Password fields
         show their name, never their value. Below the list you can try an action yourself, typing included. A press or key
         that sends, deletes or pays asks you first, and so does typed text with a line break.
       </p>
@@ -51,7 +52,7 @@ export function ScreenDialog() {
           onChange={(e) => setPick(e.target.value ? Number(e.target.value) : null)}
           aria-label="Window to read"
         >
-          <option value="">The window behind Starleap</option>
+          <option value="">The window behind {APP}</option>
           {windows.map((w) => (
             <option key={w.id} value={w.id}>
               {w.title} ({w.app})

@@ -27,6 +27,7 @@ import { RunStrip } from "./RunViews";
 import { Transcript } from "./Transcript";
 import { Button, IconButton, inputClass, Lamp } from "./ui";
 import { shortcut } from "../platform";
+import { APP } from "../name";
 
 // The terminal (and xterm) loads only when a terminal session opens.
 const TerminalPane = lazy(() => import("./TerminalPane").then((m) => ({ default: m.TerminalPane })));
@@ -101,7 +102,7 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
 
   const remove = async () => {
     setMenu(false);
-    if (window.confirm(`Delete "${task.name}" and its log from Starleap? ${AGENT_INFO[task.agent].label}'s own copy of the conversation stays on disk.`)) {
+    if (window.confirm(`Delete "${task.name}" and its log from ${APP}? ${AGENT_INFO[task.agent].label}'s own copy of the conversation stays on disk.`)) {
       await api.deleteTask(task.id);
     }
   };
