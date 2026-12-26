@@ -205,6 +205,9 @@ pub struct Settings {
     /// llama.cpp's `llama-server` address.
     #[serde(default = "default_local_url")]
     pub local_url: String,
+    /// Where ComfyUI answers on this computer.
+    #[serde(default = "default_comfy_url")]
+    pub comfy_url: String,
     /// Run every session on llama.cpp, without Claude, Codex or Gemini.
     #[serde(default)]
     pub local_only: bool,
@@ -414,6 +417,10 @@ fn default_reply_style() -> String {
     "balanced".into()
 }
 
+pub fn default_comfy_url() -> String {
+    "http://127.0.0.1:8188".into()
+}
+
 pub fn default_local_url() -> String {
     "http://127.0.0.1:8080".into()
 }
@@ -451,6 +458,7 @@ impl Default for Settings {
             use_login_only: true,
             check_login_on_start: true,
             local_url: default_local_url(),
+            comfy_url: default_comfy_url(),
             local_only: false,
             send_with_enter: true,
             reply_style: default_reply_style(),

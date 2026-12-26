@@ -45,6 +45,8 @@ export function toolSummary(tool: string, input: Record<string, any>): string {
       return i.message ?? "";
     case "mcp__agentrs__run_method":
       return [i.method, i.idea].filter(Boolean).join(": ");
+    case "mcp__agentrs__comfy_run":
+      return i.values?.prompt ?? i.path ?? i.recipe ?? "";
     case "mcp__agentrs__save_method":
       return i.name ?? "";
     case "TodoWrite":

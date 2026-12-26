@@ -566,6 +566,8 @@ pub fn describe_tool(name: &str, input: &Value) -> String {
         "mcp__agentrs__stop_session" => "Interrupting a session".into(),
         "mcp__agentrs__local_model_status" => "Checking the local model".into(),
         "mcp__agentrs__look_at_screen" => "Looking at your screen".into(),
+        "mcp__agentrs__comfy_status" => "Checking ComfyUI".into(),
+        "mcp__agentrs__comfy_run" => "Starting ComfyUI".into(),
         "mcp__agentrs__list_methods" => "Looking at your methods".into(),
         "mcp__agentrs__run_method" => "Starting a method".into(),
         "mcp__agentrs__run_status" => "Checking on a run".into(),

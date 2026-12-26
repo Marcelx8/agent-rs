@@ -1,4 +1,4 @@
-//! Teaches Claude Code sessions the Studio's own file formats. Two short
+//! Teaches Claude Code sessions the Studio's own file formats. Three short
 //! skills (teach/skills) are written to the data folder and passed with
 //! `--plugin-dir`, so they load for the sessions this app starts and for
 //! nothing else: the user's ~/.claude isn't touched. A session carries only
@@ -10,14 +10,15 @@ use agent_cc::Backend;
 
 const MANIFEST: &str = r#"{ "name": "agentrs-studio", "description": "The file formats agent-rs shows in its Studio." }
 "#;
-const FILES: [(&str, &str); 3] = [
+const FILES: [(&str, &str); 4] = [
     (".claude-plugin/plugin.json", MANIFEST),
     ("skills/beat/SKILL.md", include_str!("../teach/skills/beat/SKILL.md")),
     ("skills/scene/SKILL.md", include_str!("../teach/skills/scene/SKILL.md")),
+    ("skills/comfy/SKILL.md", include_str!("../teach/skills/comfy/SKILL.md")),
 ];
 
 /// Put the files in place. Only what differs is written, so a session start
-/// costs three small reads.
+/// costs four small reads.
 fn write(data: &Path) -> std::io::Result<PathBuf> {
     let dir = data.join("teach");
     for (name, text) in FILES {

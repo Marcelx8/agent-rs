@@ -14,10 +14,12 @@ mod chat;
 mod checklist;
 mod claude;
 mod collections;
+mod comfy;
 mod companion;
 mod conn;
 mod correct;
 mod design;
+mod flow;
 mod gpu_whisper;
 mod graph;
 mod hands;
@@ -823,6 +825,7 @@ pub fn run() {
         .manage(listen::Listener::default())
         .manage(companion::Hits::default())
         .manage(studio::Picked::default())
+        .manage(comfy::Comfy::default())
         .manage(design::Showing::default())
         // Off the window's own thread: a big model or video would freeze it.
         .register_asynchronous_uri_scheme_protocol(preview::SCHEME, |ctx, req, answer| {
@@ -887,6 +890,15 @@ pub fn run() {
             studio::studio_outside,
             make::studio_save,
             make::studio_export,
+            comfy::comfy_status,
+            comfy::comfy_look,
+            comfy::comfy_run,
+            comfy::comfy_stop,
+            comfy::comfy_runs,
+            comfy::comfy_lora,
+            comfy::comfy_new,
+            comfy::comfy_bring,
+            comfy::comfy_open,
             collections::collections,
             collections::collection_put,
             collections::collection_take,

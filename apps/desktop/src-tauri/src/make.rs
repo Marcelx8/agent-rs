@@ -110,6 +110,11 @@ fn export(from: &Path, ending: &str, bytes: &[u8]) -> Result<PathBuf, String> {
     if !EXPORTS.contains(&ending) {
         return Err("The Studio can't write that kind of file.".into());
     }
+    beside(from, ending, bytes)
+}
+
+/// The same for any ending: the caller says which are fine.
+pub(crate) fn beside(from: &Path, ending: &str, bytes: &[u8]) -> Result<PathBuf, String> {
     let name = name_of(from);
     let stem = [".beat.json", ".scene.json", ".comfy.json"]
         .iter()
