@@ -1,17 +1,25 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { open as pickPath } from "@tauri-apps/plugin-dialog";
-import { ArrowLeft, Copy, FileDown, FolderOpen, GraduationCap, Library, MessageSquareText, Pencil, Play, Plus, Route, Trash2 } from "lucide-react";
+import { ArrowLeft, Coins, Copy, FileDown, FolderOpen, GraduationCap, Library, MessageSquareText, Pencil, Play, Plus, RotateCcw, Route, Trash2 } from "lucide-react";
 import { api, type Method, type Run } from "../api";
 import { addToBox } from "../box";
 import { folderName, shortPath } from "../format";
-import { choices, GOOD_FOR, goodForLabel, lastStep, runLine, shortIdea, waitingRuns, emptyMethod } from "../methods";
+import { cents, choices, costLine, GOOD_FOR, goodForLabel, runLine, shortIdea, stageOf, stepLine, stepNow, waitingRuns, waitingSteps, workingSteps, emptyMethod } from "../methods";
 import { PRACTICES } from "../practices";
+import { keepDraft, readDraft, type Draft } from "../methodDraft";
 import { closeMethods, getState, openMethods, selectTask, useApp, type MethodsAt } from "../state";
-import { MethodEditor } from "./MethodEditor";
+import { chooses, isGraph, isOtherwise, standing } from "../graph";
+import { ownSettings } from "../stageSettings";
+import { CostLimit } from "./CostLimit";
+import { HowItRuns } from "./HowItRuns";
 import { Md } from "./Rich";
 import { RunAnswer, RunSteps, StopRun } from "./RunViews";
-import { StageBars, StageMap } from "./StageLine";
+import { StageBars } from "./StageLine";
+import { GraphMap } from "./GraphMap";
 import { Button, Dialog, IconButton, inputClass } from "./ui";
+
+// Only loaded when something is being written.
+const MethodEditor = lazy(() => import("./MethodEditor").then((m) => ({ default: m.MethodEditor })));
 
 const SOURCE = { builtin: "Comes with agent-rs", mine: "Yours", project: "From this project" } as const;
 
@@ -31,7 +39,7 @@ export function MethodsDialog({ at }: { at: MethodsAt }) {
   const [folder, setFolder] = useState(likelyFolder);
   const [methods, setMethods] = useState<Method[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{ method: Method; was: string | null } | null>(null);
+  const [editing, setEditing] = useState<{ method: Method; was: string | null; graph?: boolean } | null>(null);
   const runs = useApp((s) => s.runs);
   const waiting = waitingRuns(runs).length;
 
@@ -56,7 +64,7 @@ export function MethodsDialog({ at }: { at: MethodsAt }) {
   const tab = (page: MethodsAt["page"], icon: ReactNode, label: string, badge?: ReactNode) => (
     <button
       type="button"
-      aria-current={at.page === page ? "page" : undefined}
+      aria-current={at.page === page && !editing ? "page" : undefined}
       onClick={() => go({ page })}
       className="flex items-center gap-2 rounded-lg px-2.5 h-8 text-[13px] text-muted hover:text-text hover:bg-raised aria-[current=page]:bg-raised aria-[current=page]:text-text aria-[current=page]:font-medium [&_svg]:size-4"
     >
@@ -70,7 +78,7 @@ export function MethodsDialog({ at }: { at: MethodsAt }) {
   const run = at.page === "runs" && at.id ? runs[at.id] : undefined;
 
   return (
-    <Dialog title="Methods" icon={<Route />} onClose={closeMethods} panes>
+    <Dialog title="Methods" icon={<Route />} onClose={closeMethods} panes="roomy">
       <div className="h-full grid grid-cols-[176px_minmax(0,1fr)]">
         <nav aria-label="Methods" className="flex flex-col gap-0.5 border-r border-line p-3">
           {tab("library", <Library />, "Library")}
@@ -101,20 +109,23 @@ export function MethodsDialog({ at }: { at: MethodsAt }) {
         <div className="min-h-0 min-w-0">
           {error && <p className="px-5 pt-3 text-[13px] text-err">{error}</p>}
           {editing ? (
-            <MethodEditor
-              key={editing.was ?? "new"}
-              start={editing.method}
-              was={editing.was}
-              folder={folder}
-              onClose={() => setEditing(null)}
-              onSaved={(m) => {
-                setEditing(null);
-                void load();
-                openMethods({ page: "library", id: m.id });
-              }}
-            />
+            <Suspense fallback={null}>
+              <MethodEditor
+                key={editing.was ?? "new"}
+                start={editing.method}
+                was={editing.was}
+                asGraph={editing.graph}
+                folder={folder}
+                onClose={() => setEditing(null)}
+                onSaved={(m) => {
+                  setEditing(null);
+                  void load();
+                  openMethods({ page: "library", id: m.id });
+                }}
+              />
+            </Suspense>
           ) : at.page === "learn" ? (
-            <Learn methods={methods ?? []} at={at.id} />
+            <Learn methods={methods ?? []} at={at.id} onMake={() => setEditing({ method: emptyMethod(), was: null, graph: true })} />
           ) : at.page === "runs" ? (
             run ? (
               <RunPage key={run.id} run={run} />
@@ -134,7 +145,7 @@ export function MethodsDialog({ at }: { at: MethodsAt }) {
               }}
             />
           ) : (
-            <LibraryPage methods={methods} />
+            <LibraryPage methods={methods} onDraft={(d) => setEditing(d)} />
           )}
         </div>
       </div>
@@ -144,7 +155,8 @@ export function MethodsDialog({ at }: { at: MethodsAt }) {
 
 const Page = ({ children }: { children: ReactNode }) => <div className="h-full overflow-y-auto px-6 py-5">{children}</div>;
 
-function LibraryPage({ methods }: { methods: Method[] | null }) {
+function LibraryPage({ methods, onDraft }: { methods: Method[] | null; onDraft: (d: Draft) => void }) {
+  const [draft, setDraft] = useState(readDraft);
   const [what, setWhat] = useState<string | null>(null);
   const list = useMemo(() => {
     const own = (m: Method) => (m.source === "builtin" ? 1 : 0);
@@ -153,6 +165,27 @@ function LibraryPage({ methods }: { methods: Method[] | null }) {
   const used = GOOD_FOR.filter((g) => methods?.some((m) => m.goodFor.includes(g.value)));
   return (
     <Page>
+      {draft && (
+        <div className="mb-5 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-raised/60 px-3.5 py-2.5 text-[13.5px]">
+          <p className="flex-1 min-w-[200px]">
+            You were changing <b className="font-semibold">{draft.method.name || "a new method"}</b> and didn't save it.
+          </p>
+          <Button small tone="primary" onClick={() => onDraft(draft)}>
+            <Pencil />
+            Pick it up again
+          </Button>
+          <Button
+            small
+            tone="quiet"
+            onClick={() => {
+              keepDraft(null);
+              setDraft(null);
+            }}
+          >
+            Drop it
+          </Button>
+        </div>
+      )}
       <h3 className="text-[17px] font-semibold">Pick a way of working</h3>
       <p className="text-muted text-[13.5px] mt-1 max-w-[64ch]">
         Give an idea to a method and it runs through real sessions, stage by stage. It stops where your judgement counts and has
@@ -201,12 +234,26 @@ function LibraryPage({ methods }: { methods: Method[] | null }) {
           <StageBarsKey gate="check" /> checked, and sent back if it isn't right
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <StageBarsKey gate="none" several /> several sessions at once
+          <StageBarsKey gate="none" several /> one stage, several sessions
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <ForkKey choice /> takes one of the paths
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <ForkKey /> stages side by side
         </span>
       </p>
     </Page>
   );
 }
+
+const ForkKey = ({ choice }: { choice?: boolean }) => (
+  <svg width="32" height="12" viewBox="0 0 32 12" aria-hidden>
+    <path d="M2 6h5C11 6 11 2 15 2M4 6h3c4 0 4 4 8 4" className="fill-none stroke-muted/60" strokeWidth={1.25} />
+    <path d="M16 2h14M16 10h14" className="stroke-accent/70" strokeWidth={3} strokeLinecap="round" />
+    {choice && <path d="M1 6l3.5 -3.5 3.5 3.5 -3.5 3.5z" className="fill-muted" />}
+  </svg>
+);
 
 function StageBarsKey({ gate, several }: { gate: "none" | "you" | "check"; several?: boolean }) {
   return (
@@ -312,7 +359,7 @@ function MethodPage({
         {said && <p className="mt-2 text-[12.5px] text-run [overflow-wrap:anywhere]">{said}</p>}
 
         <div className="my-5">
-          <StageMap stages={method.stages} at={open ?? undefined} onPick={(i) => setOpen(open === i ? null : i)} />
+          <GraphMap stages={method.stages} at={open ?? undefined} onPick={(i) => setOpen(open === i ? null : i)} />
         </div>
 
         {open !== null && method.stages[open] && (
@@ -331,11 +378,29 @@ function MethodPage({
                 </ul>
               </>
             )}
+            {chooses(method.stages[open]) && (
+              <>
+                <p className="text-[12px] text-muted mt-3 mb-1">Where it can go next</p>
+                <ul className="space-y-0.5">
+                  {method.stages[open].next!.map((w, k) => (
+                    <li key={k}>
+                      <span className="font-medium">{w.name}</span>
+                      <span className="text-muted">
+                        {isOtherwise(w) ? ", when none of the others fits" : `, when ${w.when}`}. {w.to ? `To ${method.stages.find((x) => x.id === w.to)?.name}` : "The run ends there"}.
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
             {method.stages[open].readsOnly && <p className="text-muted mt-3">It can read and run things here, but it gets no tools for editing files.</p>}
+            {ownSettings(method.stages[open]).length > 0 && <p className="text-muted mt-3">Its own settings: {ownSettings(method.stages[open]).join(", ")}.</p>}
           </div>
         )}
 
-        <div className="grid gap-4 text-[13.5px] mt-6 max-w-[66ch] leading-relaxed">
+        <HowItRuns stages={method.stages} onPick={setOpen} />
+
+        <div className="grid gap-4 text-[13.5px] mt-3 max-w-[66ch] leading-relaxed">
           {method.about && <p>{method.about}</p>}
           {method.when && (
             <p>
@@ -349,6 +414,7 @@ function MethodPage({
               {method.avoid.charAt(0).toLowerCase() + method.avoid.slice(1)}
             </p>
           )}
+          {method.limitCents ? <p>A run stops and asks you when it has used about {cents(method.limitCents)}.</p> : null}
           <p className="text-muted text-[12.5px]">
             {method.goodFor.map(goodForLabel).join(", ")}
             {method.from ? `${method.goodFor.length ? ". " : ""}Based on: ${method.from}` : ""}
@@ -437,18 +503,30 @@ function Runs({ runs }: { runs: Record<string, Run> }) {
 }
 
 function RunPage({ run }: { run: Run }) {
+  const waiting = waitingSteps(run);
+  const [chosen, setChosen] = useState<number | null>(null);
+  const at = chosen != null && waiting.includes(chosen) ? chosen : stepNow(run);
   const [pick, setPick] = useState<number | null>(null);
-  const step = lastStep(run);
+  const list = useRef<HTMLDivElement>(null);
   // A name cut from a short idea reads better whole.
   const title = run.name.endsWith("…") && run.idea.length <= 90 && !run.idea.includes("\n") ? run.idea : run.name;
-  // A new stage starts with nothing picked.
-  const key = `${run.steps.length}`;
-  useEffect(() => setPick(null), [key]);
-  const can = choices(run);
+  // Another stage starts with nothing picked.
+  useEffect(() => setPick(null), [at]);
+  const can = choices(run, at);
   const over = run.state === "done" || run.state === "stopped";
+  const graph = isGraph(run.method.stages);
+
+  /** From the drawing to what that stage did, and to answering it if it waits. */
+  const show = (stage: number) => {
+    const step = standing(run)[stage] ?? run.steps.map((s) => s.stage).lastIndexOf(stage);
+    if (step < 0) return;
+    if (waiting.includes(step)) setChosen(step);
+    list.current?.querySelector(`[data-step="${step}"]`)?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  };
+
   return (
     <div className="h-full flex flex-col">
-      <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
+      <div ref={list} className="flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable] px-6 py-5">
         <Back to={{ page: "runs" }} label="All runs" />
         <div className="flex items-start gap-3">
           <div className="flex-1 min-w-0">
@@ -457,6 +535,7 @@ function RunPage({ run }: { run: Run }) {
               {run.method.name} in <span title={run.folder}>{shortPath(run.folder)}</span>
             </p>
           </div>
+          <Cost run={run} over={over} />
           <StopRun run={run} />
           {over && (
             <IconButton
@@ -473,27 +552,102 @@ function RunPage({ run }: { run: Run }) {
         {run.idea !== title && (
           <p className="text-[13.5px] mt-3 whitespace-pre-wrap max-w-[70ch] border-l-2 border-line pl-3">{run.idea.length > 400 ? shortIdea(run.idea, 400) : run.idea}</p>
         )}
-        <div className="mt-5 mb-9">
-          <StageMap stages={run.method.stages} run={run} />
+        <div className={"mt-5 mb-6"}>
+          <GraphMap stages={run.method.stages} run={run} onPick={graph ? show : undefined} />
         </div>
-        <RunSteps run={run} pick={pick} onPick={setPick} />
+        <RunSteps run={run} at={at} pick={pick} onPick={setPick} />
       </div>
       {run.state === "waiting" ? (
         <div className="border-t border-line px-6 py-3.5 bg-[var(--c-wait-wash)] rounded-br-xl">
-          <p className="font-medium text-[13.5px] mb-2">{runLine(run)}</p>
-          <RunAnswer key={key} run={run} pick={can.picks.length > 1 ? pick : 0} onPick={can.picks.length > 1 ? setPick : undefined} />
+          {waiting.length > 1 && (
+            <div role="tablist" aria-label="Stages that wait for you" className="flex flex-wrap gap-1 mb-2">
+              {waiting.map((i) => (
+                <button
+                  key={i}
+                  type="button"
+                  role="tab"
+                  aria-selected={i === at}
+                  onClick={() => show(run.steps[i].stage)}
+                  className="rounded-md px-2.5 h-7 text-[12.5px] text-muted hover:text-text aria-selected:bg-raised aria-selected:text-text aria-selected:font-medium"
+                >
+                  {stageOf(run, i).name}
+                </button>
+              ))}
+            </div>
+          )}
+          <p className="font-medium text-[13.5px] mb-2">{waiting.length ? stepLine(run, at) : runLine(run)}</p>
+          <RunAnswer key={at} run={run} at={at} pick={can.picks.length > 1 ? pick : 0} onPick={can.picks.length > 1 ? setPick : undefined} />
+          {workingSteps(run).length > 0 && <p className="text-[12.5px] text-muted mt-2">{workingSteps(run).map((i) => stageOf(run, i).name).join(" and ")} {workingSteps(run).length > 1 ? "are" : "is"} still working.</p>}
         </div>
       ) : (
         <p className="border-t border-line px-6 py-3 text-[13px] text-muted">
           {runLine(run)}
-          {run.state === "running" && step ? ". You can close this; it keeps going and shows under Needs you when it's your turn." : ""}
+          {run.state === "running" && run.steps.length ? ". You can close this; it keeps going and shows under Needs you when it's your turn." : ""}
         </p>
       )}
     </div>
   );
 }
 
-function Learn({ methods, at }: { methods: Method[]; at?: string }) {
+/** What a run has used, and the limit on it. */
+function Cost({ run, over }: { run: Run; over: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [limit, setLimit] = useState<number | null>(run.limitCents ?? null);
+  const [error, setError] = useState<string | null>(null);
+  const line = costLine(run);
+  if (over) return line ? <span className="text-[12.5px] text-muted leading-8 whitespace-nowrap">Used {line}</span> : null;
+  const save = async () => {
+    try {
+      await api.runLimit(run.id, limit);
+      setOpen(false);
+      setError(null);
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+  return (
+    <div className="relative shrink-0">
+      <Button
+        small
+        tone="quiet"
+        aria-expanded={open}
+        onClick={() => {
+          setLimit(run.limitCents ?? null);
+          setOpen(!open);
+        }}
+      >
+        <Coins />
+        {line ? `Used ${line}` : "Set a cost limit"}
+      </Button>
+      {open && (
+        <form
+          className="absolute right-0 top-9 z-20 w-[270px] rounded-xl border border-line bg-panel p-3.5 space-y-3"
+          style={{ boxShadow: "var(--c-shadow)" }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save();
+          }}
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            e.stopPropagation();
+            e.nativeEvent.stopImmediatePropagation();
+            setOpen(false);
+          }}
+        >
+          <CostLimit autoFocus cents={limit} onChange={setLimit} label="Stop and ask at" hint="Claude Code's own estimate. On a subscription it's a measure of use, not a bill." />
+          {error && <p className="text-[12.5px] text-err">{error}</p>}
+          <div className="flex justify-end">
+            <Button small type="submit" tone="primary">
+              Set
+            </Button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
+function Learn({ methods, at, onMake }: { methods: Method[]; at?: string; onMake: () => void }) {
   const i = Math.max(
     0,
     PRACTICES.findIndex((p) => p.id === at),
@@ -527,9 +681,18 @@ function Learn({ methods, at }: { methods: Method[]; at?: string }) {
         <div className="max-w-[66ch] text-[13.5px]">
           <Md text={p.body} />
         </div>
+        {p.draws && show[0] && (
+          <div className="mt-6">
+            <h4 className="font-medium text-[13.5px] mb-3">What it looks like, in {show[0].name}</h4>
+            <GraphMap stages={show[0].stages} />
+            <div className="mt-2">
+              <HowItRuns key={p.id} stages={show[0].stages} />
+            </div>
+          </div>
+        )}
         <div className="mt-5 max-w-[66ch] text-[13.5px]">
           <h4 className="font-medium mb-1">In agent-rs</h4>
-          <p className="leading-relaxed">{p.here}</p>
+          <Md text={p.here} />
         </div>
         {show.length > 0 && (
           <div className="mt-5">
@@ -544,6 +707,14 @@ function Learn({ methods, at }: { methods: Method[]; at?: string }) {
                 </li>
               ))}
             </ul>
+          </div>
+        )}
+        {p.id === "loop" && (
+          <div className="mt-5">
+            <Button onClick={onMake}>
+              <RotateCcw />
+              Make a loop
+            </Button>
           </div>
         )}
         {p.id === "keep" && (

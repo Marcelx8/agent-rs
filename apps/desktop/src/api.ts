@@ -47,6 +47,20 @@ export interface Task {
 
 export type StageGate = "none" | "you" | "check";
 
+/** One way on from a stage. */
+export interface Way {
+  name?: string;
+  /** When to take it. With this on any way, one is taken; with it on none, all are, at the same time. */
+  when?: string;
+  /** The stage it leads to; null ends here. */
+  to: string | null;
+  /** Only in the editor: a path that still has to say when it's taken. */
+  asks?: boolean;
+}
+
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+export type StageOff = "commands" | "web" | "helpers";
+
 /** One step of a method: what a session is told, and what has to happen before the next. */
 export interface Stage {
   id: string;
@@ -62,6 +76,17 @@ export interface Stage {
   readsOnly: boolean;
   newEachRound: boolean;
   model: string | null;
+  effort?: Effort | null;
+  /** How much it does without asking; the app's own setting when left out. */
+  level?: Level | null;
+  /** Tools it goes without. */
+  off?: StageOff[];
+  /** Commands it may run without asking, by how they start. */
+  allow?: string[];
+  /** Claude Code skills it should use. */
+  skills?: string[];
+  /** Where it leads; the next stage in the list when left out. */
+  next?: Way[];
 }
 
 export type MethodSource = "builtin" | "mine" | "project";
@@ -77,6 +102,8 @@ export interface Method {
   from: string;
   goodFor: string[];
   stages: Stage[];
+  /** What a run may use before it stops and asks, in US cents. */
+  limitCents?: number | null;
   source: MethodSource;
 }
 
@@ -85,7 +112,11 @@ export interface RunCopy {
   state: "running" | "done" | "needs" | "failed";
   angle: string | null;
   output: string;
+  /** What it used, in millionths of a dollar: Claude Code's own estimate. */
+  spent?: number;
 }
+
+export type RunWhy = "gate" | "needs" | "failed" | "rounds" | "unclear" | "closed" | "path" | "cost";
 
 export interface RunStep {
   /** Index into the method's stages. */
@@ -96,6 +127,18 @@ export interface RunStep {
   picked: number | null;
   note: string | null;
   at: number;
+  /** Working, or waiting for you. Several steps can be open at once. */
+  open?: boolean;
+  /** Why this one waits for you. */
+  why?: RunWhy | null;
+  /** The steps it came from. */
+  from?: number[];
+  /** The stages it led to, or would lead to while it's open. */
+  took?: number[];
+  /** The path taken, where there was a choice, and why. */
+  way?: string | null;
+  because?: string | null;
+  skipped?: boolean;
 }
 
 /** A method at work on one idea. */
@@ -106,9 +149,11 @@ export interface Run {
   folder: string;
   method: Method;
   state: "running" | "waiting" | "done" | "stopped";
-  why: "gate" | "needs" | "failed" | "rounds" | "unclear" | "closed" | null;
+  why: RunWhy | null;
   steps: RunStep[];
-  fixing: number | null;
+  /** What it used so far, in millionths of a dollar. */
+  spent?: number;
+  limitCents?: number | null;
   main: string | null;
   created: number;
   updated: number;
@@ -668,9 +713,16 @@ export const api = {
   methodExport: (method: Method, folder?: string | null) => invoke<string>("method_export", { method, folder: folder || null }),
   runsList: () => invoke<Run[]>("runs_list"),
   runStart: (method: Method, idea: string, folder: string, name?: string) => invoke<Run>("run_start", { method, idea, folder, name: name || null }),
-  runApprove: (id: string, pick?: number | null, note?: string) => invoke<void>("run_approve", { id, pick: pick ?? null, note: note || null }),
-  runChange: (id: string, pick?: number | null, note?: string) => invoke<void>("run_change", { id, pick: pick ?? null, note: note || null }),
-  runRetry: (id: string) => invoke<void>("run_retry", { id }),
+  /** `step` is the place in the run's steps of the one that waits. */
+  runApprove: (id: string, step: number, p: { pick?: number | null; path?: string | null; note?: string } = {}) =>
+    invoke<void>("run_approve", { id, step, pick: p.pick ?? null, path: p.path ?? null, note: p.note || null }),
+  runChange: (id: string, step: number, p: { pick?: number | null; note?: string } = {}) =>
+    invoke<void>("run_change", { id, step, pick: p.pick ?? null, note: p.note || null }),
+  /** Go on without a stage that waits. */
+  runSkip: (id: string, step: number) => invoke<void>("run_skip", { id, step }),
+  runRetry: (id: string, step: number | null = null) => invoke<void>("run_retry", { id, step }),
+  /** null takes the cost limit away. */
+  runLimit: (id: string, cents: number | null) => invoke<void>("run_limit", { id, cents }),
   runStop: (id: string) => invoke<void>("run_stop", { id }),
   runDelete: (id: string) => invoke<void>("run_delete", { id }),
   setDraft: (taskId: string, text: string) => invoke<void>("set_draft", { taskId, text }),

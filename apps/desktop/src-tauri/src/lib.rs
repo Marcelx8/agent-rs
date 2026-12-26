@@ -15,6 +15,7 @@ mod companion;
 mod conn;
 mod correct;
 mod gpu_whisper;
+mod graph;
 mod hands;
 mod instant;
 mod listen;
@@ -930,6 +931,8 @@ pub fn run() {
             methods::run_start,
             methods::run_approve,
             methods::run_change,
+            methods::run_skip,
+            methods::run_limit,
             methods::run_retry,
             methods::run_stop,
             methods::run_delete,

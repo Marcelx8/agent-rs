@@ -280,7 +280,7 @@ export default function App() {
         icon: <Orbit />,
         run: act(async () => (companionOn ? stopCompanion() : startCompanion())),
       },
-      { id: "methods", label: "Methods", words: "workflow agentic process spec plan test loop critics takes stages practice", icon: <Route />, run: () => openMethods() },
+      { id: "methods", label: "Methods", words: "workflow agentic process spec plan test loop critics takes stages practice graph branch parallel side by side join harness cost limit", icon: <Route />, run: () => openMethods() },
       { id: "runs", label: "Method runs", words: "workflow progress stages waiting", icon: <Route />, run: () => openMethods({ page: "runs" }) },
       { id: "learn", label: "Learn how to work with agents", words: "methods practices agentic context brief guide help", icon: <Route />, run: () => openMethods({ page: "learn" }) },
       { id: "screen", label: "Screen reading", words: "look windows buttons accessibility routines", icon: <ScanEye />, run: () => openScreen() },

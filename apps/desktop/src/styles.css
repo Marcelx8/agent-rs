@@ -17,6 +17,8 @@
   --c-muted: #8a93a8;
   --c-run: #5cc8b0;
   --c-wait: #f2b84b;
+  /* Amber for small words: dark enough to read on a light page. */
+  --c-wait-ink: #f2b84b;
   --c-err: #e5655b;
   --c-accent: #8fb3ff;
   --c-wait-wash: rgba(242, 184, 75, 0.1);
@@ -51,6 +53,7 @@
   --c-muted: #5d667a;
   --c-run: #23917a;
   --c-wait: #b77806;
+  --c-wait-ink: #8f5c00;
   --c-err: #c2392f;
   --c-accent: #2f5fd0;
   --c-wait-wash: rgba(242, 184, 75, 0.16);
@@ -254,6 +257,7 @@
   --color-muted: var(--c-muted);
   --color-run: var(--c-run);
   --color-wait: var(--c-wait);
+  --color-wait-ink: var(--c-wait-ink);
   --color-err: var(--c-err);
   --color-accent: var(--c-accent);
   --color-wait-wash: var(--c-wait-wash);
@@ -326,6 +330,24 @@ body {
   background: var(--c-err);
   opacity: 1;
 }
+/* A stage at work: a piece that keeps moving, so it never looks like 100%. */
+@keyframes working {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+.working {
+  animation: working 1.8s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .working {
+    animation: none;
+  }
+}
+
 @keyframes lamp {
   50% {
     box-shadow: 0 0 0 5px color-mix(in srgb, var(--c-run) 8%, transparent);

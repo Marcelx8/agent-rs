@@ -85,6 +85,25 @@ pub struct Task {
     /// Starts without the tools that change files.
     #[serde(default)]
     pub reads_only: bool,
+    /// Groups of tools it starts without: "commands", "web", "helpers".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub off: Vec<String>,
+    /// Commands it runs without asking, by how they start. Never one that
+    /// can't be undone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow: Vec<String>,
+    /// Skills it may use without asking.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
+    /// How hard the model thinks (`--effort`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// What its process may use before Claude Code stops it, in dollars.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_usd: Option<f64>,
+    /// The running total the CLI gave last, to work out what a turn added.
+    #[serde(default)]
+    pub cost_seen: f64,
     /// Index into the app's session colours.
     #[serde(default)]
     pub color: Option<u8>,
@@ -797,6 +816,12 @@ impl Store {
             parent: new.parent,
             run: None,
             reads_only: false,
+            off: Vec::new(),
+            allow: Vec::new(),
+            skills: Vec::new(),
+            effort: None,
+            budget_usd: None,
+            cost_seen: 0.0,
             color: Some(least_used(&self.tasks)),
             draft: String::new(),
             created_at: now,

@@ -216,5 +216,73 @@
       { "id": "compare", "name": "Compare", "why": "Where they differ is where the mistake is.", "brief": "Compare the two answers. Where they differ, find out why and which one is right by checking against the source data. Pass when there's one answer you'd stand behind.", "readsOnly": true, "gate": "check", "backTo": "work", "rounds": 2 },
       { "id": "write", "name": "Write-up", "why": "An answer nobody understands isn't one.", "brief": "Write it up in one page for someone who wasn't here: the answer first, one chart that shows it (save the numbers behind the chart as a .csv), what it means, what it doesn't, and what to do next. Save it in analysis/.", "gate": "you" }
     ]
+  },
+  {
+    "id": "right-size",
+    "name": "Size it up first",
+    "line": "Looks at the job, then takes the short way for a small one and the careful way for a big one.",
+    "about": "One session reads the code and says how big the change really is. A small one goes straight to the work. A bigger one gets a plan that you approve first. Both ways end at the same check, so small never means unchecked.",
+    "when": "A mixed pile of work, when you don't want to choose a method each time.",
+    "avoid": "Work you already know the size of. Pick Spec first or Explore, plan, build yourself.",
+    "from": "Routing, as in Anthropic's Building effective agents and LangGraph's conditional edges",
+    "goodFor": ["build", "agents"],
+    "stages": [
+      { "id": "size", "name": "Size it up", "why": "Ten minutes of reading is cheaper than the wrong amount of process.", "brief": "Read the code this idea touches and work out how big the change is. Don't change anything. Say which files change, what could break, and what you're unsure of. If a check sent the work back, size up only what is left to put right.", "readsOnly": true, "next": [{ "name": "Small", "when": "it touches a few places, there's one sensible way to do it, and nothing else depends on it", "to": "quick" }, { "name": "Otherwise", "to": "plan" }] },
+      { "id": "quick", "name": "Do it", "why": "No plan, because there's nothing to decide.", "brief": "Make the change, as small as it can be. Run the checks this project has. If it turns out bigger than it was said to be, stop and say so instead of carrying on.", "next": [{ "to": "check" }] },
+      { "id": "plan", "name": "Plan", "why": "Big changes go wrong in the plan, so read it.", "brief": "Write a plan for this change: the approach and why, the files, the order, and how each step is checked. List what you decided on the user's behalf. Don't write the code yet.", "readsOnly": true, "gate": "you" },
+      { "id": "build", "name": "Build", "why": "A new session with the plan, not the whole discussion.", "brief": "Build what the plan says, one step at a time, and check each step before the next. If the plan is wrong somewhere, do the smallest sensible thing and say what you changed." },
+      { "id": "check", "name": "Check", "why": "Both ways end here, so small never means unchecked.", "brief": "Check the change that was just made against the idea and, if there is one, the plan. Run it, and run the project's checks. Say what's wrong or missing with the file and line. Pass when it does what was asked and breaks nothing.", "readsOnly": true, "gate": "check", "backTo": "size", "rounds": 2}
+    ]
+  },
+  {
+    "id": "bug",
+    "name": "Find the cause first",
+    "line": "Makes the bug happen, then fixes it. If it can't, it asks you for more instead of guessing.",
+    "about": "Most bad fixes are fixes for a guess. Here nothing is changed until a session has seen the bug with its own eyes. When it can't, the run takes the other path and comes back to you with exactly what it needs.",
+    "when": "A bug you can describe but not explain.",
+    "avoid": "A bug where you already know the line. Just fix it.",
+    "from": "Root-cause debugging and reproduce-first bug fixing",
+    "goodFor": ["build", "data"],
+    "stages": [
+      { "id": "see", "name": "Make it happen", "why": "A bug nobody can repeat can't be shown to be fixed.", "brief": "Make the bug happen. Write the smallest test or script that fails because of it, and say what you did, what you expected and what you got. Don't fix it.", "next": [{ "name": "Seen it", "when": "you made the bug happen and have a test or script that shows it", "to": "cause" }, { "name": "Otherwise", "to": "clues" }] },
+      { "id": "clues", "name": "Ask for clues", "why": "This is where guessing usually starts, so it stops here for you.", "brief": "The bug couldn't be made to happen. List what was tried, the two or three causes that would fit, and the exact things the user could send that would tell them apart: a log, a version, the steps, a screenshot. Keep it short.", "readsOnly": true, "gate": "you" },
+      { "id": "cause", "name": "Find the cause", "why": "The place it breaks is often not the place it's wrong.", "brief": "Follow the bug back to where it starts and explain it in a few sentences, with the file and line. Say how you know: what you changed or printed that proved it. Look for the same mistake elsewhere. Don't fix it yet." },
+      { "id": "fix", "name": "Fix it", "why": "The session that found the cause knows the code best.", "brief": "Fix the cause, not the symptom, with the smallest change that does it. Keep the test that shows the bug, and make it pass. Run the project's other checks.", "session": "previous" },
+      { "id": "check", "name": "Check", "why": "New eyes, and the same failing test.", "brief": "Check the fix. Take it out for a moment in your head or in a scratch copy: would the test fail again? Does it fix the cause that was found, or hide it? Did anything else change? Pass when the cause is gone and nothing else moved.", "readsOnly": true, "gate": "check", "backTo": "fix", "rounds": 3}
+    ]
+  },
+  {
+    "id": "two-sides",
+    "name": "Both sides at once",
+    "line": "Agree the contract, build the interface and the server at the same time, then join them.",
+    "about": "The two halves of a feature only need to agree on what passes between them. Write that down and approve it, and two sessions can work side by side without waiting or guessing. A third joins them and tries the whole thing.",
+    "when": "A feature with a screen and something behind it, and a clear line between the two.",
+    "avoid": "Work where both halves change the same files. They'd get in each other's way.",
+    "from": "Contract-first development and fan-out, fan-in in agent graphs",
+    "goodFor": ["build", "agents"],
+    "stages": [
+      { "id": "contract", "name": "Contract", "why": "The one thing both sides have to share, so it's the one thing you approve.", "brief": "Write the contract for this feature in docs/contract.md: each call or event, its inputs and outputs as types, the errors, and two or three real examples of the data. Then list which folders belong to the interface and which to the server, with no file on both lists. Don't build anything yet.", "gate": "you", "next": [{ "to": "screen" }, { "to": "server" }] },
+      { "id": "screen", "name": "Interface", "why": "It works against the examples, so it never waits for the server.", "brief": "Build the interface side of the contract, using its example data in place of the server. Cover loading, empty and error. Change only the interface's folders. If the contract doesn't fit, don't change it: say what's wrong with it.", "next": [{ "to": "join" }] },
+      { "id": "server", "name": "Server", "why": "Built at the same time, in its own folders.", "brief": "Build the server side of the contract, with a test for each call and each error in it. Change only the server's folders. If the contract doesn't fit, don't change it: say what's wrong with it." },
+      { "id": "join", "name": "Join them", "why": "It starts when both are done, and it's the first to see the whole thing.", "brief": "Join the two sides: replace the example data with the real calls and run the feature from the screen to the server and back. Settle anything either side said about the contract, update docs/contract.md to match, and fix what doesn't fit." },
+      { "id": "check", "name": "Check", "why": "The gaps are at the join, so that's where it looks.", "brief": "Use the finished feature the way a person would, including the errors in the contract. Run the checks this project has. Pass when both sides match the contract and it works from start to finish.", "readsOnly": true, "gate": "check", "backTo": "join", "rounds": 3}
+    ]
+  },
+  {
+    "id": "launch",
+    "name": "Launch kit",
+    "line": "One message, then the page, the posts and the demo at the same time, made to match at the end.",
+    "about": "Agree what the launch says first. Then three sessions make three things from it at once, each a different kind of work. The last one reads them together, because a launch falls apart where the page promises what the demo doesn't show.",
+    "when": "Something that's ready, when people should hear about it.",
+    "avoid": "A single post. Use Brief, drafts, critic for that.",
+    "from": "Orchestrator and workers, with a join",
+    "goodFor": ["marketing", "design", "video"],
+    "stages": [
+      { "id": "message", "name": "The message", "why": "Everything after this repeats it, so it's worth your time.", "brief": "Look at what's being launched and write launch/message.md on half a page: who it's for, the one thing they can do now that they couldn't before, the proof, the words we use and the ones we don't, and what people should do next. Claim only what you can point to.", "gate": "you", "next": [{ "to": "page" }, { "to": "posts" }, { "to": "demo" }] },
+      { "id": "page", "name": "Page", "why": "The one place all the others send people to.", "brief": "Make the launch page from launch/message.md in launch/page/. Use this project's own look if it has one. Real words, no filler, and check it at phone width and full width. Leave launch/posts/ and launch/demo/ alone.", "next": [{ "to": "match" }] },
+      { "id": "posts", "name": "Posts", "why": "Each place has its own shape, so each gets its own text.", "brief": "Write the posts and the email from launch/message.md in launch/posts/, one file for each place, with a subject line for the email. Each one makes a single point. Don't post or send anything. Leave launch/page/ and launch/demo/ alone.", "next": [{ "to": "match" }] },
+      { "id": "demo", "name": "Demo script", "why": "Showing it beats describing it.", "brief": "Write a demo of under a minute from launch/message.md in launch/demo/: a shot list with what's on screen, what's said and how long each shot takes. Show the thing working in the first five seconds. Leave launch/page/ and launch/posts/ alone." },
+      { "id": "match", "name": "Make them match", "why": "It's the first to see all three together.", "brief": "Read the page, the posts and the demo next to launch/message.md. Fix what disagrees: names, numbers, promises, the next step. Then give the user a short list of what's ready, where it is, and anything only they can decide.", "gate": "you" }
+    ]
   }
 ]

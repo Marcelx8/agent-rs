@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { choices, moveStage, runLine, spokenApproval, stageStates, tidyChecks } from "../src/methods.ts";
+import { choices, costLine, cutOff, moveStage, nextLimit, runLine, spokenApproval, stageStates, tidyChecks, waitingSteps } from "../src/methods.ts";
 import { PRACTICES } from "../src/practices.ts";
 
 const builtin = JSON.parse(readFileSync(new URL("../src-tauri/methods/builtin.json", import.meta.url), "utf8"));
 const method = (id) => builtin.find((m) => m.id === id);
 const copy = (over = {}) => ({ task: "t1", state: "done", output: "", ...over });
-const run = (id, over = {}) => ({ id: "r1", name: "A page", idea: "A page", folder: "/x", method: method(id), state: "waiting", why: "gate", steps: [], fixing: null, created: 0, updated: 0, ...over });
+/** A run whose last step waits, unless the steps say otherwise. */
+const run = (id, { steps = [], why = "gate", ...over } = {}) => ({
+  id: "r1", name: "A page", idea: "A page", folder: "/x", method: typeof id === "string" ? method(id) : id, state: "waiting", why, created: 0, updated: 0,
+  steps: steps.map((s, i) => ({ round: 1, copies: [copy()], ...(i === steps.length - 1 ? { open: true, why } : {}), ...s })),
+  ...over,
+});
 
 test("three takes wait for a pick, and one take only for a yes", () => {
   const takes = run("takes", { steps: [{ stage: 0, round: 1, copies: [copy(), copy({ state: "failed" }), copy()] }] });
@@ -45,4 +50,69 @@ test("moving stages keeps a check pointing at a stage before it", () => {
 test("every method a practice points to exists", () => {
   const ids = new Set(builtin.map((m) => m.id));
   for (const p of PRACTICES) for (const m of p.methods) assert.ok(ids.has(m), `${p.id} points to ${m}`);
+});
+
+const stage = (id, over = {}) => ({ id, name: id[0].toUpperCase() + id.slice(1), why: "", brief: "Do it", session: "fresh", angles: [], gate: "none", backTo: null, rounds: 0, readsOnly: false, newEachRound: false, model: null, ...over });
+const fork = {
+  ...method("takes"),
+  id: "fork",
+  stages: [
+    stage("sort", { gate: "you", next: [{ name: "Small fix", when: "one file changes", to: "fix" }, { name: "Otherwise", to: "plan" }] }),
+    stage("fix", { next: [{ to: "end" }] }),
+    stage("plan"),
+    stage("end"),
+  ],
+};
+const both = { ...fork, id: "both", stages: [stage("ask", { next: [{ to: "words" }, { to: "looks" }] }), stage("words", { gate: "you", next: [{ to: "join" }] }), stage("looks", { gate: "you" }), stage("join")] };
+
+test("a stage with paths asks which one, and starts on the one it suggests", () => {
+  const r = run(fork, { steps: [{ stage: 0, took: [1], way: "Small fix", because: "Only the footer changes." }] });
+  const can = choices(r);
+  assert.deepEqual(can.paths.map((w) => w.name), ["Small fix", "Otherwise"]);
+  assert.equal(can.path, "Small fix");
+  assert.equal(can.because, "Only the footer changes.");
+  assert.equal(can.go, "Approve");
+  assert.equal(spokenApproval([r], null, null).step, 0);
+  // Nothing suggested: a word isn't enough, it takes a pick.
+  const lost = run(fork, { why: "path", steps: [{ stage: 0, took: [] }] });
+  assert.equal(choices(lost).go, "Take this path");
+  assert.equal(choices(lost).change, null);
+  assert.match(spokenApproval([lost], null, null).say, /Small fix, Otherwise/);
+});
+
+test("two stages can wait at once, and each has its own answer", () => {
+  const r = run(both, { steps: [{ stage: 0, took: [1, 2] }, { stage: 1, open: true, why: "gate", from: [0], took: [3] }, { stage: 2, open: true, why: "needs", from: [0], copies: [copy({ state: "needs", task: "t2" })] }] });
+  assert.deepEqual(waitingSteps(r), [1, 2]);
+  assert.match(runLine(r), /2 stages wait for you: Words, Looks/);
+  assert.equal(choices(r, 1).go, "Approve");
+  assert.equal(choices(r, 1).skip, true);
+  assert.equal(choices(r, 2).answer, "t2");
+  // Only one of them can be approved, so a spoken yes means that one.
+  assert.equal(spokenApproval([r], null, null).step, 1);
+  const twice = run(both, { steps: [{ stage: 0, took: [1, 2] }, { stage: 1, open: true, why: "gate", from: [0] }, { stage: 2, open: true, why: "gate", from: [0] }] });
+  assert.match(spokenApproval([twice], null, null).say, /2 stages of that run/);
+});
+
+test("stages cut off together when the app closed carry on with one press", () => {
+  const at = (stage, why) => ({ stage, open: true, why, from: [0] });
+  const cut = run(both, { steps: [{ stage: 0, took: [1, 2] }, at(1, "closed"), at(2, "closed")] });
+  assert.equal(cutOff(cut), true);
+  assert.match(runLine(cut), /closed during Words and Looks/);
+  // One with a real question still has to be answered by itself.
+  assert.equal(cutOff(run(both, { steps: [{ stage: 0, took: [1, 2] }, at(1, "closed"), at(2, "gate")] })), false);
+  assert.equal(cutOff(run(both, { steps: [{ stage: 0, took: [1, 2] }, at(1, "closed")] })), false);
+});
+
+test("a run at its cost limit offers a higher one", () => {
+  const r = run(both, { why: "cost", limitCents: 200, spent: 2_013_000, steps: [{ stage: 0, open: true, why: "cost" }] });
+  assert.equal(costLine(r), "about $2.01 of $2");
+  const can = choices(r);
+  assert.equal(can.limit, true);
+  assert.equal(can.go, null);
+  assert.equal(nextLimit(r), 400);
+  // Stopped between two stages: no step waits, and the limit is still the way on.
+  const between = run(both, { why: "cost", limitCents: 50, spent: 510_000, steps: [{ stage: 0, open: false, why: null, took: [1, 2] }] });
+  assert.equal(choices(between).limit, true);
+  assert.match(runLine(between), /cost limit/);
+  assert.ok(nextLimit(between) > 51);
 });

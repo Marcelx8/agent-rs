@@ -146,6 +146,12 @@ fn main() {
         .position(|a| a == "--append-system-prompt")
         .and_then(|i| args.get(i + 1))
         .is_some_and(|p| p.contains("react: "));
+    let budget: Option<f64> = args
+        .iter()
+        .position(|a| a == "--max-budget-usd")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|b| b.parse().ok());
+    let mut spent = 0.0;
     let session_id = args
         .iter()
         .position(|a| a == "--resume" || a == "--session-id")
@@ -275,7 +281,7 @@ fn main() {
                     continue;
                 }
                 if text.contains("\nHow this works:\n- Do this stage only") {
-                    let reply = stage(&text, &cwd);
+                    let reply = on_a_path(&text, stage(&text, &cwd));
                     // Long enough to see it working.
                     std::thread::sleep(std::time::Duration::from_millis(
                         std::env::var("FAKE_STAGE_MS")
@@ -286,8 +292,15 @@ fn main() {
                     out(
                         json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":reply}]},"session_id":session_id,"parent_tool_use_id":null}),
                     );
+                    // The real one reports what the process used so far, not
+                    // what this turn did, and stops itself at its budget.
+                    spent += std::env::var("FAKE_STAGE_USD")
+                        .ok()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0.004);
+                    let over = budget.is_some_and(|b| spent >= b);
                     out(
-                        json!({"type":"result","subtype":"success","is_error":false,"result":reply,"session_id":session_id,"total_cost_usd":0.004,"duration_ms":1500,"num_turns":2}),
+                        json!({"type":"result","subtype":if over { "error_max_budget_usd" } else { "success" },"is_error":over,"result":if over { "" } else { &reply },"session_id":session_id,"total_cost_usd":spent,"duration_ms":1500,"num_turns":2}),
                     );
                     continue;
                 }
@@ -381,6 +394,40 @@ fn main() {
             }
             _ => {}
         }
+    }
+}
+
+/// Where a stage has to choose: the path the idea names, else the first.
+fn on_a_path(brief: &str, reply: String) -> String {
+    let Some((before, list)) = brief.split_once("in a few words. The paths:\n") else {
+        return reply;
+    };
+    if reply.contains("NEEDS:") || reply.contains("VERDICT: fix") {
+        return reply;
+    }
+    let idea = before
+        .split_once("What the user wants:\n")
+        .map_or("", |(_, i)| i)
+        .split("\n\nYour job:")
+        .next()
+        .unwrap_or("")
+        .to_lowercase();
+    let ways: Vec<(&str, &str)> = list
+        .lines()
+        .map_while(|l| l.strip_prefix("  - "))
+        .filter_map(|l| l.split_once(": "))
+        .collect();
+    let Some((name, when)) = ways
+        .iter()
+        .find(|(n, _)| idea.contains(&n.to_lowercase()))
+        .or(ways.first())
+    else {
+        return reply;
+    };
+    let path = format!("PATH: {name}, because {when}");
+    match reply.split_once("VERDICT:") {
+        Some((said, v)) => format!("{said}{path}\nVERDICT:{v}"),
+        None => format!("{reply}\n\n{path}"),
     }
 }
 

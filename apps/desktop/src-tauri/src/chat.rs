@@ -88,13 +88,7 @@ pub fn ensure_session(
             format!("{style}\n\n{}", crate::mcp::QUICK_PROMPT),
         ]);
     } else if task.agent == Agent::Claude {
-        if task.reads_only {
-            // Not only asked to leave files alone: the tools aren't there.
-            launch.args.extend([
-                "--disallowedTools".to_string(),
-                "Edit,MultiEdit,Write,NotebookEdit".to_string(),
-            ]);
-        }
+        launch.args.extend(stage_args(&task));
         launch
             .args
             .extend(["--append-system-prompt".to_string(), style]);
@@ -137,6 +131,63 @@ pub fn ensure_session(
     let id = task_id.to_string();
     tauri::async_runtime::spawn(pump(app2, id, generation, events));
     Ok(session)
+}
+
+/// What a stage of a method sets for its session. Tools that are off aren't
+/// only asked to be left alone: Claude Code doesn't have them.
+fn stage_args(task: &agent_store::Task) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut off = Vec::new();
+    if task.reads_only {
+        off.push("Edit,MultiEdit,Write,NotebookEdit");
+    }
+    for o in &task.off {
+        match o.as_str() {
+            "commands" => off.push("Bash,PowerShell,KillShell"),
+            "web" => off.push("WebFetch,WebSearch"),
+            "helpers" => off.push("Agent,Task"),
+            _ => {}
+        }
+    }
+    if !off.is_empty() {
+        args.extend(["--disallowedTools".to_string(), off.join(",")]);
+    }
+    if let Some(e) = &task.effort {
+        args.extend(["--effort".to_string(), e.clone()]);
+    }
+    if let Some(b) = task.budget_usd {
+        args.extend(["--max-budget-usd".to_string(), format!("{b:.4}")]);
+    }
+    args
+}
+
+/// What one turn used. Claude Code gives the session's running total, which
+/// starts again from zero when an older version picks a conversation back up.
+fn turn_cost(seen: f64, total: f64) -> f64 {
+    if total >= seen {
+        total - seen
+    } else {
+        total
+    }
+}
+
+/// Does a stage let this command run without asking? Only a single plain
+/// command that starts with one of its words, never something joined on.
+fn allowed_start(tool: &str, input: &Value, allow: &[String]) -> bool {
+    if tool != "Bash" && tool != "PowerShell" {
+        return false;
+    }
+    let Some(cmd) = input["command"].as_str().map(str::trim) else {
+        return false;
+    };
+    if cmd.contains(|c: char| ";&|<>`$(){}\n\r".contains(c)) {
+        return false;
+    }
+    let words: Vec<&str> = cmd.split_whitespace().collect();
+    allow.iter().any(|a| {
+        let start: Vec<&str> = a.split_whitespace().collect();
+        !start.is_empty() && words.starts_with(&start)
+    })
 }
 
 /// Turn session events into log entries, auto-answers and UI updates.
@@ -245,8 +296,13 @@ async fn pump(
                         json!({ "kind": "net_error", "text": text, "retry": last_prompt(&core, &task_id) }),
                     );
                 }
+                let mut spent = 0.0;
                 core.update_task(&app, &task_id, true, |t| {
-                    t.total_cost_usd += r.total_cost_usd.unwrap_or(0.0);
+                    if let Some(total) = r.total_cost_usd.filter(|c| *c > 0.0) {
+                        spent = turn_cost(t.cost_seen, total);
+                        t.cost_seen = total;
+                        t.total_cost_usd += spent;
+                    }
                     if let Some(text) = &r.result {
                         t.last_result = Some(crate::style::clean(text).chars().take(280).collect());
                     }
@@ -262,7 +318,7 @@ async fn pump(
                     Some(if r.is_error { "error" } else { "idle" }),
                 );
                 crate::mcp::report_to_main(&app, &core, &task_id, &r);
-                crate::methods::finished(&app, &core, &task_id, &r);
+                crate::methods::finished(&app, &core, &task_id, &r, spent);
                 // A finished turn is easy to miss from another window.
                 if let Some(w) = app.get_webview_window("main") {
                     if !w.is_focused().unwrap_or(true) {
@@ -559,6 +615,7 @@ fn on_permission(app: &AppHandle, core: &Arc<Core>, task_id: &str, req: Permissi
     let Ok(task) = core.task(task_id) else { return };
     let (risk, v) = verdict(&req.tool_name, &req.input, task.floor, task.level);
     let key = always_key(&req.tool_name, risk);
+    let by_stage = v == Verdict::Ask && allowed_start(&req.tool_name, &req.input, &task.allow);
     let standing = v == Verdict::Ask && task.always_allow.contains(&key);
     let session = core
         .chats
@@ -568,7 +625,7 @@ fn on_permission(app: &AppHandle, core: &Arc<Core>, task_id: &str, req: Permissi
         .map(|r| r.session.clone());
     let Some(session) = session else { return };
 
-    if !v.needs_person() || standing {
+    if !v.needs_person() || standing || by_stage {
         let _ = session.allow(&req.request_id, req.input.clone());
         core.record(
             app,
@@ -579,7 +636,13 @@ fn on_permission(app: &AppHandle, core: &Arc<Core>, task_id: &str, req: Permissi
                 "input": req.input,
                 "risk": risk,
                 "flagged": v == Verdict::AllowAndFlag,
-                "why": if standing { "always allowed in this task" } else { "trust level" },
+                "why": if standing {
+                    "always allowed in this task"
+                } else if by_stage {
+                    "allowed by this stage of the method"
+                } else {
+                    "trust level"
+                },
             }),
         );
         return;
@@ -613,6 +676,45 @@ fn on_permission(app: &AppHandle, core: &Arc<Core>, task_id: &str, req: Permissi
 mod tests {
     use super::always_key;
     use agent_core::Risk;
+
+    #[test]
+    fn a_turn_costs_what_the_running_total_grew() {
+        use super::turn_cost;
+        assert!((turn_cost(0.0, 0.10) - 0.10).abs() < 1e-9);
+        assert!((turn_cost(0.10, 0.25) - 0.15).abs() < 1e-9);
+        // Picked up by a version that starts counting from zero.
+        assert!((turn_cost(0.25, 0.05) - 0.05).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_stage_allows_only_plain_commands_it_names() {
+        use super::allowed_start;
+        use serde_json::json;
+        let allow = vec!["npm test".to_string(), "cargo".to_string()];
+        let ok = |c: &str| allowed_start("Bash", &json!({ "command": c }), &allow);
+        assert!(ok("npm test"));
+        assert!(ok("npm  test -- --watch"));
+        assert!(ok("cargo build"));
+        for no in [
+            "npm testing",
+            "npm install",
+            "cargo test && git push",
+            "cargo test; rm x",
+            "cargo test | sh",
+            "cargo run > out.txt",
+            "cargo run $(cat x)",
+            "cargo test\nrm x",
+            "FOO=1 cargo test",
+            "",
+        ] {
+            assert!(!ok(no), "{no}");
+        }
+        assert!(!allowed_start(
+            "Write",
+            &json!({ "command": "cargo" }),
+            &allow
+        ));
+    }
 
     #[test]
     fn tool_calls_read_as_plain_activity() {
@@ -683,6 +785,7 @@ pub async fn send_message(
     if !thumbs.is_empty() {
         entry["images"] = json!(thumbs);
     }
+    crate::methods::before_talk(&app, &core, &task_id);
     send_content(&app, &core, &task_id, &sent, &blocks, entry)?;
     crate::methods::talked_to(&app, &core, &task_id);
     if let Some(ts) = thanks {
