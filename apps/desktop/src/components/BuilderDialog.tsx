@@ -253,7 +253,7 @@ function Make({ at, builder, own, claude, agent, onEdit, onDelete, onError }: Ma
                   </Button>
                   <input ref={files} type="file" accept="image/*" multiple hidden onChange={(e) => (void add([...(e.target.files ?? [])]), (e.target.value = ""))} />
                 </div>
-                <p className="mt-1.5 text-[12px] text-muted">Front, side and back views on one sheet work best.</p>
+                <p className="mt-1.5 text-[12px] text-muted">Front, side and back views on one wide sheet work best.</p>
               </div>
             )}
             <div className="max-w-[300px]">

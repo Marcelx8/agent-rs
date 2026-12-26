@@ -36,7 +36,7 @@ function FileView({ file }: { file: StudioFile }) {
   const kind = opened?.kind ?? kindOf(file.path);
   const outside = (folder: boolean) => void api.studioOutside(file.taskId, file.path, folder).catch(fail);
   const into = (recipe: string) => void import("../../comfy/make").then((m) => m.newFlow(task.id, recipe, { picture: opened!.full })).catch(fail);
-  const own = async (makes: "character" | "scene") => openBuild({ taskId: task.id, own: { name: opened!.name.replace(/\.(character|scene)$/, ""), makes, start: await (await fetch(opened!.url)).text() } });
+  const own = async (makes: "character" | "scene") => openBuild({ taskId: task.id, own: { name: opened!.name.replace(/\.(character|scene)\.json$/i, ""), makes, start: await (await fetch(opened!.url)).text() } });
   const folder = opened && file.taskId ? folderOf(opened.path) : opened ? folderOf(opened.full) : "";
   return (
     <>
