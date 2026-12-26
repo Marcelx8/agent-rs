@@ -1611,7 +1611,7 @@ pub fn act(act: &Act, who: Who) -> Result<ActResult, String> {
 }
 
 /// Take a picture of the latest look's window (`state`), once it has stopped
-/// moving. Blocks for up to a second or two.
+/// moving. Blocks for a second or two, or five while it's being moved.
 pub(crate) fn picture(state: &str) -> Result<View, String> {
     if stopped() {
         return Err(stopped_said());
@@ -2235,6 +2235,10 @@ static PENDING: std::sync::Mutex<Option<Pending>> = std::sync::Mutex::new(None);
 static NEXT_ASK: AtomicU64 = AtomicU64::new(1);
 /// How a planner step the user turned down begins.
 pub const PLANNER_NO: &str = "The user said no";
+/// How a click in a picture that was made begins.
+pub const CLICKED: &str = "Clicked:";
+/// Why a place in a window that hangs over the screen's edge isn't clicked.
+pub const OFF_SCREEN: &str = "That place is off the screen: the mouse can't get there until the user moves the window. Don't try it again.";
 /// Time spent waiting for the user's answers, in all, so the planner's time
 /// limit counts only its own work.
 static ASK_WAITED_MS: AtomicU64 = AtomicU64::new(0);
@@ -2666,6 +2670,7 @@ mod imp {
     use windows::Win32::Foundation::{
         CloseHandle, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
     };
+    use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONULL};
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
     };
@@ -2724,7 +2729,6 @@ mod imp {
     const SETTLE: Duration = Duration::from_millis(350);
     /// How often a window that keeps moving is looked at again before its
     /// picture is taken anyway (a game never stands still).
-    const STILL_TRIES: u32 = 3;
     const STILL_GAP: Duration = Duration::from_millis(250);
     /// How long the mouse button stays down: some apps only look at the mouse
     /// once per drawn frame.
@@ -2813,7 +2817,7 @@ mod imp {
     }
 
     pub fn picture(state: &str) -> Result<View, String> {
-        match run(Job::Picture(state.to_string()), WAIT)? {
+        match run(Job::Picture(state.to_string()), ACT_WAIT)? {
             Out::Picture(v) => Ok(v),
             _ => Err("The screen reader answered out of turn.".into()),
         }
@@ -4077,18 +4081,21 @@ mod imp {
                 "",
                 None,
             )?;
-            let take = |a: &Actor| crate::capture::view(a.last_window, &a.secret, false);
-            let (mut view, _) = take(self)?;
-            for _ in 0..STILL_TRIES {
-                std::thread::sleep(STILL_GAP);
-                let (now, _) = take(self)?;
-                let still = view.changed(&now) < crate::spot::SAME;
-                view = now;
-                if still || self.halted().is_some() {
-                    break;
-                }
-            }
-            Ok(view)
+            self.steady()
+        }
+
+        /// The window as it looks once it stands still.
+        fn steady(&self) -> Result<View, String> {
+            let mut first = true;
+            crate::spot::steady(
+                || {
+                    if !std::mem::take(&mut first) {
+                        std::thread::sleep(STILL_GAP);
+                    }
+                    crate::capture::view(self.last_window, &self.secret, false).map(|(v, _)| v)
+                },
+                || self.halted().is_some(),
+            )
         }
 
         fn aim(&mut self, s: &Spot) -> Result<Result<Aimed, ActResult>, String> {
@@ -4099,11 +4106,12 @@ mod imp {
         }
 
         fn aimed(&mut self, s: &Spot) -> Result<Aimed, String> {
-            let at = self.reach(s)?;
+            self.reach(s)?;
+            // Don't read, or ask about, a window that's still changing.
+            self.steady()?;
             let (now, lines) = crate::capture::view(self.last_window, &self.secret, true)?;
-            if !s.view.still_there(&now, s.x, s.y) {
-                return Err("That place looks different now.".into());
-            }
+            let at = self.place_now(s, &now)?;
+            self.uncovered(at)?;
             let mut read = crate::spot::read_at(lines.as_deref(), at.0, at.1);
             // Windows may name what's under the mouse after all.
             if let Some(name) = self.named_at(at)? {
@@ -4118,9 +4126,26 @@ mod imp {
             })
         }
 
-        /// The place on the screen, with its window in front and nothing
-        /// else over it.
-        fn reach(&self, s: &Spot) -> Result<(i32, i32), String> {
+        /// Where the place is on the screen now, if it still looks the same.
+        /// The window may have moved since its picture.
+        fn place_now(&self, s: &Spot, now: &View) -> Result<(i32, i32), String> {
+            if !s.holds(now) {
+                return Err("That place looks different now.".into());
+            }
+            let at = now
+                .on_screen(s.x, s.y)
+                .ok_or("That place is outside the picture.")?;
+            let screen = unsafe {
+                MonitorFromPoint(POINT { x: at.0, y: at.1 }, MONITOR_DEFAULTTONULL)
+            };
+            if screen.is_invalid() {
+                return Err(OFF_SCREEN.into());
+            }
+            Ok(at)
+        }
+
+        /// Get the picture's window in front.
+        fn reach(&self, s: &Spot) -> Result<(), String> {
             self.same_window(&s.state)?;
             if s.view.window != self.last_window {
                 return Err("The picture is of another window.".into());
@@ -4133,14 +4158,8 @@ mod imp {
                 "",
                 None,
             )?;
-            let at = s
-                .view
-                .on_screen(s.x, s.y)
-                .ok_or("That place is outside the picture.")?;
             self.bring_front()
-                .map_err(|e| format!("Couldn't click: {e}."))?;
-            self.uncovered(at)?;
-            Ok(at)
+                .map_err(|e| format!("Couldn't click: {e}."))
         }
 
         fn uncovered(&self, (x, y): (i32, i32)) -> Result<(), String> {
@@ -4185,12 +4204,11 @@ mod imp {
                     &s.state,
                 ));
             }
-            let at = match self.reach(s) {
-                Ok(at) => at,
-                Err(why) => return self.stale(&s.state, why),
-            };
+            if let Err(why) = self.reach(s) {
+                return self.stale(&s.state, why);
+            }
             let front_was = unsafe { GetForegroundWindow() };
-            match self.press_at(s, at) {
+            match self.press_at(s) {
                 Ok(()) => {}
                 Err(why) if self.halted().is_some() => {
                     return Ok(ActResult::said(
@@ -4204,17 +4222,17 @@ mod imp {
                 ACTED.store(true, Ordering::SeqCst);
             }
             std::thread::sleep(SETTLE);
-            Ok(self.settled(format!("Clicked: {what}."), true, &s.state, front_was))
+            Ok(self.settled(format!("{CLICKED} {what}."), true, &s.state, front_was))
         }
 
         /// The click itself, with the last checks right before it.
-        fn press_at(&self, s: &Spot, at: (i32, i32)) -> Result<(), String> {
+        fn press_at(&self, s: &Spot) -> Result<(), String> {
             // Ctrl or Alt held down would make it another kind of click.
             self.keys_clear()?;
+            let stood = self.frame();
             let (now, _) = crate::capture::view(self.last_window, &self.secret, false)?;
-            if !s.view.still_there(&now, s.x, s.y) {
-                return Err("That place looks different now.".into());
-            }
+            let at = self.place_now(s, &now)?;
+            self.uncovered(at)?;
             self.named_at(at)?;
             // The user's own mouse is measured from where this puts it.
             FROM_X.store(at.0, Ordering::SeqCst);
@@ -4234,6 +4252,9 @@ mod imp {
                 return Err("Another window came to the front.".into());
             }
             self.uncovered(at)?;
+            if self.frame() != stood {
+                return Err(crate::spot::MOVING.into());
+            }
             // Windows swaps the buttons after this for left-handed mice.
             let (down, up) = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 {
                 (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
@@ -4243,6 +4264,13 @@ mod imp {
             mouse(down)?;
             std::thread::sleep(PRESS);
             mouse(up)
+        }
+
+        /// The window's edges on the screen now.
+        fn frame(&self) -> Option<(i32, i32, i32, i32)> {
+            let mut r = RECT::default();
+            unsafe { GetWindowRect(HWND(self.last_window as isize as *mut _), &mut r) }.ok()?;
+            Some((r.left, r.top, r.right, r.bottom))
         }
 
         /// Whether the window in front is the one looked at, or its page's.

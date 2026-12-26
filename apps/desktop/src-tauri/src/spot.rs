@@ -25,6 +25,18 @@ const MAX_EDGE: u32 = 1568;
 const MAX_TOKENS: u32 = 1200;
 /// Below this share of changed pixels a picture is the same one.
 pub const SAME: f32 = 0.01;
+/// Past this share, places chosen before a click aren't trusted after it.
+const OTHER: f32 = 0.25;
+/// The most pieces of a changed window sent on their own.
+const MAX_PIECES: usize = 3;
+/// The smallest side of a piece: Claude reads less from tiny pictures.
+const MIN_PIECE: u32 = 196;
+/// How often a window that only flickers is looked at before a picture of
+/// it is good enough, and how often one that's being moved.
+const STILL_TRIES: u32 = 3;
+const MOVING_TRIES: u32 = 14;
+/// What's said when it never stands still.
+pub const MOVING: &str = "The window keeps moving.";
 
 /// What a picture of this size costs, in tokens.
 pub fn cost(w: u32, h: u32) -> u32 {
@@ -175,13 +187,8 @@ impl View {
         })
     }
 
-    /// Whether nothing worth a new picture changed since this one.
-    pub fn same(&self, now: &View) -> bool {
-        self.window == now.window && self.changed(now) < SAME
-    }
-
     /// The share of pixels that look different in `other`; all of them when
-    /// the window moved or has another size.
+    /// the window has another size. Where it is on the screen doesn't count.
     pub fn changed(&self, other: &View) -> f32 {
         self.changed_in(other, (0, 0), (self.w, self.h))
     }
@@ -196,7 +203,7 @@ impl View {
     }
 
     fn changed_in(&self, o: &View, from: (u32, u32), to: (u32, u32)) -> f32 {
-        if (self.area, self.w, self.h) != (o.area, o.w, o.h) || to.0 <= from.0 || to.1 <= from.1 {
+        if !self.fits(o) || to.0 <= from.0 || to.1 <= from.1 {
             return 1.0;
         }
         let mut n = 0u32;
@@ -210,6 +217,189 @@ impl View {
                 .count() as u32;
         }
         n as f32 / ((to.0 - from.0) * (to.1 - from.1)) as f32
+    }
+
+    /// The same window at the same size: a place in one is that place in the
+    /// other, also when the window was moved.
+    fn fits(&self, o: &View) -> bool {
+        let size = |v: &View| (v.window, v.area.w, v.area.h, v.w, v.h);
+        size(self) == size(o)
+    }
+
+    /// The parts of the window that look different now, a few at most. None
+    /// when so much changed that a whole picture tells more for its tokens.
+    pub fn pieces(&self, now: &View) -> Option<Vec<Piece>> {
+        if !self.fits(now) {
+            return None;
+        }
+        // Squares of the grid with more than a blinking cursor in them.
+        let (cols, rows) = (self.w.div_ceil(PATCH), self.h.div_ceil(PATCH));
+        let mut left: Vec<(u32, u32)> = (0..rows)
+            .flat_map(|r| (0..cols).map(move |c| (c, r)))
+            .filter(|(c, r)| {
+                let from = (c * PATCH, r * PATCH);
+                let to = ((from.0 + PATCH).min(self.w), (from.1 + PATCH).min(self.h));
+                self.changed_in(now, from, to) > 0.03
+            })
+            .collect();
+        let mut out: Vec<Piece> = Vec::new();
+        while let Some(first) = left.pop() {
+            // Everything close to it goes in the same piece.
+            let (mut group, mut i) = (vec![first], 0);
+            while i < group.len() {
+                let (c, r) = group[i];
+                left.retain(|t| {
+                    let near = t.0.abs_diff(c) <= 2 && t.1.abs_diff(r) <= 2;
+                    if near {
+                        group.push(*t);
+                    }
+                    !near
+                });
+                i += 1;
+            }
+            out.push(Piece::over(&group, self.w, self.h));
+        }
+        // Two that overlap would pay twice for the same place.
+        while let Some((a, b)) = (0..out.len())
+            .flat_map(|a| (a + 1..out.len()).map(move |b| (a, b)))
+            .find(|(a, b)| out.len() > MAX_PIECES || out[*a].meets(&out[*b]))
+        {
+            let b = out.swap_remove(b);
+            out[a] = out[a].with(&b);
+        }
+        out.sort_by_key(|p| (p.y, p.x));
+        let price: u32 = out.iter().map(|p| cost(p.w, p.h)).sum();
+        (price * 2 <= cost(self.w, self.h).max(2)).then_some(out)
+    }
+
+    /// One piece of it as a picture of its own.
+    pub fn piece(&self, p: &Piece) -> View {
+        let px = (p.y..p.y + p.h)
+            .flat_map(|row| {
+                let at = ((row * self.w + p.x) * 4) as usize;
+                &self.px[at..at + (p.w * 4) as usize]
+            })
+            .copied()
+            .collect();
+        View {
+            window: self.window,
+            area: self.area,
+            w: p.w,
+            h: p.h,
+            px,
+        }
+    }
+}
+
+/// A part of a picture, in its pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Piece {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+impl Piece {
+    /// Around some squares of the grid, with a little of what's beside them.
+    fn over(squares: &[(u32, u32)], w: u32, h: u32) -> Piece {
+        let span = |vals: Vec<u32>, len: u32| {
+            let from = (vals.iter().min().unwrap_or(&0) * PATCH).saturating_sub(PATCH);
+            let to = ((vals.iter().max().unwrap_or(&0) + 2) * PATCH).min(len);
+            let size = (to - from).max(MIN_PIECE.min(len));
+            let from = (from + (to - from) / 2)
+                .saturating_sub(size / 2)
+                .min(len - size);
+            (from, size)
+        };
+        let (x, w) = span(squares.iter().map(|s| s.0).collect(), w);
+        let (y, h) = span(squares.iter().map(|s| s.1).collect(), h);
+        Piece { x, y, w, h }
+    }
+
+    fn meets(&self, o: &Piece) -> bool {
+        self.x < o.x + o.w && o.x < self.x + self.w && self.y < o.y + o.h && o.y < self.y + self.h
+    }
+
+    fn with(&self, o: &Piece) -> Piece {
+        let (x, y) = (self.x.min(o.x), self.y.min(o.y));
+        Piece {
+            x,
+            y,
+            w: (self.x + self.w).max(o.x + o.w) - x,
+            h: (self.y + self.h).max(o.y + o.h) - y,
+        }
+    }
+
+    pub fn holds(&self, x: u32, y: u32) -> bool {
+        (self.x..self.x + self.w).contains(&x) && (self.y..self.y + self.h).contains(&y)
+    }
+}
+
+/// A place Claude noted in a picture, to click later without another one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mark {
+    pub name: String,
+    pub x: u32,
+    pub y: u32,
+}
+
+/// What Claude gets to see of the window before its next lines.
+#[derive(Debug, PartialEq)]
+pub enum Show {
+    /// Nothing: it's as the session last saw it.
+    Same,
+    /// Only the places noted earlier: the window still looks like that.
+    Marks,
+    /// Those, and the parts that changed.
+    Pieces(Vec<Piece>),
+    Whole,
+}
+
+/// Choose the least that will do. `old`: the last picture of this window;
+/// `told`: the session knows how that one looked, and `whole`: it holds all
+/// of it. `marks`: places were noted in it. `asked`: Claude asked to see it.
+pub fn show(old: Option<&View>, now: &View, told: bool, whole: bool, marks: bool, asked: bool) -> Show {
+    let Some(old) = old else {
+        return Show::Whole;
+    };
+    match old.pieces(now) {
+        Some(p) if p.is_empty() && told && (whole || marks && !asked) => Show::Same,
+        _ if asked || !marks => Show::Whole,
+        None => Show::Whole,
+        Some(p) if p.is_empty() => Show::Marks,
+        Some(p) => Show::Pieces(p),
+    }
+}
+
+/// A picture of the window once it stands still. One that only flickers or
+/// plays is taken as it is after a few tries; one that's being moved or
+/// resized isn't taken at all. `take` waits a moment before each picture.
+pub fn steady(
+    mut take: impl FnMut() -> Result<View, String>,
+    stop: impl Fn() -> bool,
+) -> Result<View, String> {
+    let mut view = take()?;
+    let (mut flickers, mut moves) = (0, 0);
+    loop {
+        let now = take()?;
+        let moved = view.area != now.area;
+        let still = !moved && view.changed(&now) < SAME;
+        view = now;
+        if still || stop() {
+            return Ok(view);
+        }
+        if moved {
+            (flickers, moves) = (0, moves + 1);
+        } else {
+            flickers += 1;
+        }
+        if flickers >= STILL_TRIES {
+            return Ok(view);
+        }
+        if moves >= MOVING_TRIES {
+            return Err(MOVING.into());
+        }
     }
 }
 
@@ -323,6 +513,17 @@ pub struct Spot {
     pub y: u32,
     /// What it says is there.
     pub what: String,
+    /// Another click on the same picture came before it.
+    pub later: bool,
+}
+
+impl Spot {
+    /// Whether the place can still be trusted. After another click it takes
+    /// more: that one may have opened something elsewhere in the window.
+    pub fn holds(&self, now: &View) -> bool {
+        self.view.still_there(now, self.x, self.y)
+            && !(self.later && self.view.changed(now) > OTHER)
+    }
 }
 
 /// A place checked against the window just now.
@@ -600,11 +801,150 @@ mod tests {
         }
         assert!(!v.still_there(&now, 50, 30));
         assert!(v.still_there(&now, 50, 90));
-        // A window that moved is another picture.
+        // A window that moved takes its places along; another size doesn't.
         let mut moved = v.clone();
         moved.area.x = 5;
+        assert!(v.pieces(&moved) == Some(vec![]) && v.still_there(&moved, 50, 50));
+        moved.area.w = 120;
         assert_eq!(v.changed(&moved), 1.0);
         assert!(!v.still_there(&moved, 50, 50));
+    }
+
+    /// Paint a square in it.
+    fn paint(v: &mut View, x: u32, y: u32, side: u32, colour: u8) {
+        for row in y..y + side {
+            for col in x..x + side {
+                let at = ((row * v.w + col) * 4) as usize;
+                v.px[at..at + 3].fill(colour);
+            }
+        }
+    }
+
+    /// A full HD window with three buttons.
+    fn dots() -> View {
+        let (w, h) = fit(1920, 1080);
+        let mut v = view(w, h, (0, 0, 1920, 1080), 250);
+        for x in [200, 600, 1000] {
+            paint(&mut v, x, 300, 60, 90);
+        }
+        v
+    }
+
+    fn dot(v: &View, x: u32, later: bool) -> Spot {
+        Spot {
+            view: Arc::new(v.clone()),
+            state: "s1".into(),
+            x: x + 30,
+            y: 330,
+            what: "dot".into(),
+            later,
+        }
+    }
+
+    #[test]
+    fn a_noted_place_is_only_clicked_while_it_looks_the_same() {
+        let was = dots();
+        // The first click changed its own button: the second still stands.
+        let mut now = was.clone();
+        paint(&mut now, 200, 300, 60, 10);
+        assert!(dot(&was, 600, true).holds(&now));
+        assert!(!dot(&was, 200, true).holds(&now));
+        // A menu over it: no click there.
+        paint(&mut now, 560, 280, 200, 255);
+        assert!(!dot(&was, 600, true).holds(&now));
+        // The button didn't change, but most of the window did.
+        let mut now = view(was.w, was.h, (0, 0, 1920, 1080), 20);
+        paint(&mut now, 560, 260, 140, 250);
+        paint(&mut now, 600, 300, 60, 90);
+        assert!(dot(&was, 600, false).holds(&now));
+        assert!(!dot(&was, 600, true).holds(&now));
+    }
+
+    #[test]
+    fn only_what_changed_is_sent_again() {
+        let was = dots();
+        let whole = cost(was.w, was.h);
+        assert_eq!(was.pieces(&was), Some(vec![]));
+        // A blinking cursor is nothing new.
+        let mut now = was.clone();
+        for y in 500..520 {
+            paint(&mut now, 700, y, 1, 0);
+        }
+        assert_eq!(was.pieces(&now), Some(vec![]));
+        // Two buttons change colour: two small pictures.
+        let mut now = was.clone();
+        paint(&mut now, 200, 300, 60, 10);
+        paint(&mut now, 1000, 300, 60, 10);
+        let p = was.pieces(&now).unwrap();
+        assert_eq!(p.len(), 2);
+        assert!(p[0].holds(230, 330) && p[1].holds(1030, 330));
+        assert!(!p.iter().any(|p| p.holds(630, 330)));
+        let price: u32 = p.iter().map(|p| cost(p.w, p.h)).sum();
+        assert!(price * 8 < whole, "{price} of {whole}");
+        let cut = now.piece(&p[0]);
+        assert_eq!(cut.px.len(), (cut.w * cut.h * 4) as usize);
+        let at = ((230 - p[0].x) + (330 - p[0].y) * cut.w) as usize * 4;
+        assert_eq!(cut.px[at], 10);
+        // In a corner it stays inside the picture.
+        let mut now = was.clone();
+        paint(&mut now, was.w - 20, was.h - 20, 20, 0);
+        let p = was.pieces(&now).unwrap()[0];
+        assert_eq!((p.x + p.w, p.y + p.h), (was.w, was.h));
+        // Changes all over: never more than three.
+        let mut now = was.clone();
+        for x in [20, 320, 620, 920] {
+            paint(&mut now, x, 20, 30, 0);
+        }
+        assert!(was.pieces(&now).unwrap().len() <= MAX_PIECES);
+        // Another page: the whole picture.
+        let now = view(was.w, was.h, (0, 0, 1920, 1080), 20);
+        assert_eq!(was.pieces(&now), None);
+    }
+
+    #[test]
+    fn claude_sees_the_least_that_will_do() {
+        let was = dots();
+        let mut now = was.clone();
+        paint(&mut now, 200, 300, 60, 10);
+        // Never seen, or nothing noted in it: all of it, as before.
+        assert_eq!(show(None, &now, false, false, true, false), Show::Whole);
+        assert_eq!(show(Some(&was), &now, true, true, false, false), Show::Whole);
+        assert_eq!(show(Some(&was), &was, true, true, false, false), Show::Same);
+        // Noted in an earlier task: no picture, or what changed since.
+        assert_eq!(show(Some(&was), &was, false, false, true, false), Show::Marks);
+        let part = show(Some(&was), &now, false, false, true, false);
+        assert!(matches!(part, Show::Pieces(p) if p.len() == 1));
+        assert_eq!(show(Some(&was), &was, true, false, true, false), Show::Same);
+        // It wants to see for itself, and hasn't got the picture.
+        assert_eq!(show(Some(&was), &was, true, false, true, true), Show::Whole);
+        assert_eq!(show(Some(&was), &now, true, true, true, true), Show::Whole);
+        assert_eq!(show(Some(&was), &was, true, true, true, true), Show::Same);
+        // A window that only moved is the same one.
+        let mut moved = was.clone();
+        moved.area.x += 400;
+        assert_eq!(show(Some(&was), &moved, true, false, true, false), Show::Same);
+    }
+
+    #[test]
+    fn a_moving_window_is_waited_for() {
+        let run = |at: &dyn Fn(i32) -> (i32, u8)| {
+            let mut n = 0;
+            let r = steady(
+                || {
+                    n += 1;
+                    let (x, fill) = at(n);
+                    Ok(view(40, 40, (x, 0, 40, 40), fill))
+                },
+                || false,
+            );
+            (r.map(|v| v.area.x), n)
+        };
+        assert_eq!(run(&|_| (0, 0)), (Ok(0), 2));
+        // Moved for a while, then let go.
+        assert_eq!(run(&|n| (n.min(8), 0)), (Ok(8), 9));
+        // Never still where it is: a game, so take it as it is.
+        assert_eq!(run(&|n| (0, (n % 2 * 200) as u8)), (Ok(0), 4));
+        assert_eq!(run(&|n| (n, 0)).0, Err(MOVING.to_string()));
     }
 
     #[test]
