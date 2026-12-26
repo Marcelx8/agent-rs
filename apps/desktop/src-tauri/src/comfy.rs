@@ -1139,15 +1139,19 @@ fn apply(flow: &mut Flow, values: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn write_new(folder: &Path, name: &str, flow: &Flow) -> Result<PathBuf, String> {
+/// A name that can be a file's on any computer.
+pub(crate) fn plain_name(name: &str, or: &str) -> String {
     let name: String = name
         .chars()
         .map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { ' ' } else { c })
         .collect();
     let name = name.trim().trim_matches('.').trim();
-    let name = if name.is_empty() { "workflow" } else { name };
+    crate::mcp::clip(if name.is_empty() { or } else { name }, 60)
+}
+
+fn write_new(folder: &Path, name: &str, flow: &Flow) -> Result<PathBuf, String> {
     let text = serde_json::to_string_pretty(&Value::Object(flow.clone())).map_err(|e| e.to_string())?;
-    crate::make::beside(&folder.join(format!("{}.comfy.json", crate::mcp::clip(name, 60))), "comfy.json", text.as_bytes())
+    crate::make::beside(&folder.join(format!("{}.comfy.json", plain_name(name, "workflow"))), "comfy.json", text.as_bytes())
 }
 
 /// `comfy_run`: make or change a workflow, open it, start it. Returns at once.

@@ -193,7 +193,7 @@ fn few_lines(list: &mut Vec<String>, most: usize) {
     list.truncate(most);
 }
 
-fn slug(s: &str) -> String {
+pub(crate) fn slug(s: &str) -> String {
     let mut out = String::new();
     for c in s.trim().to_lowercase().chars() {
         if c.is_ascii_alphanumeric() {
@@ -1636,7 +1636,7 @@ fn project_dir(folder: &Path) -> PathBuf {
     folder.join(".agentrs").join("methods")
 }
 
-fn data_dir(core: &Core) -> PathBuf {
+pub(crate) fn data_dir(core: &Core) -> PathBuf {
     core.store.lock().unwrap().dir().to_path_buf()
 }
 

@@ -24,6 +24,8 @@ interface Strand extends Lock {
   swing?: Swing;
   /** Where a tail is tied, in heads from the chin, when it doesn't grow from the skull. */
   tie?: V3;
+  /** Lies flat on the head from its root to the tie, and ends there. */
+  combed?: boolean;
   thick?: number;
   blunt?: number;
 }
@@ -79,12 +81,21 @@ export function strandsOf(c: Character): Strand[] {
         const a = (i / 8) * 360;
         add({ from: [180 + 34 * Math.sin(a * rad), 0.8 + 0.12 * Math.cos(a * rad)], long: reach * (0.9 + (i % 3) * 0.06), wide: 0.24, tie, out: 0.05, group: "ponytail", swing: "tail" });
       }
-      back(100, 260, 9, 0.3, 0.2, 0.12, { curl: 0.1 });
+      // The rest is combed up into it from the hairline all around.
+      for (let i = 0; i < 15; i++) {
+        const a = 84 + i * (192 / 14);
+        const low = Math.abs(a - 180) < 62 ? 0.25 : 0.25 + 0.36 * ((Math.abs(a - 180) - 62) / 34);
+        add({ from: [a, low + (i % 2) * 0.03], long: 0.6, wide: 0.17, tie, combed: true, out: 0 });
+      }
       break;
     }
     case "twintails":
       for (const s of [1, -1]) {
         const tie: V3 = [s * 0.41, 0.74, -0.12];
+        // From the parting down the back of the head, each half is combed to its own side.
+        for (let i = 0; i < 7; i++) add({ from: [180 - s * (i ? 3 : 7), 0.97 - i * 0.122], long: 0.6, wide: 0.2, tie, combed: true, thick: 0.2, out: 0 });
+        add({ from: [s * 142, 0.21], long: 0.5, wide: 0.16, tie, combed: true, out: 0 });
+        add({ from: [s * 116, 0.33], long: 0.5, wide: 0.15, tie, combed: true, out: 0 });
         for (let i = 0; i < 6; i++) {
           const a = (i / 6) * 360;
           add({ from: [s * (102 + 20 * Math.sin(a * rad)), 0.74 + 0.08 * Math.cos(a * rad)], long: reach * (0.9 + (i % 3) * 0.07), wide: 0.2, tie, out: 0.04, lean: s * 8, group: s > 0 ? "left tail" : "right tail", swing: "tail" });
@@ -164,10 +175,12 @@ export function buildHair(f: Frame, parts: HeadParts, chains: Chain[], outside: 
     const line = ([x, y, z]: V3) => {
       const a = Math.abs(Math.atan2(x, z + 0.03)) / rad;
       const edge = a < 60 ? 0.82 - 0.1 * (a / 60) ** 2 : a < 82 ? mix(0.72, 0.5, (a - 60) / 22) : a < 102 ? mix(0.5, 0.5, 0) : a < 125 ? mix(0.5, 0.16, (a - 102) / 23) : 0.16 - 0.02 * Math.min(1, (a - 125) / 40);
-      return edge - y;
+      return edge - y + 0.012 * Math.sin(a * 0.42) * smooth(100, 130, a);
     };
     const cut = clip(cap, (x, y, z) => line([x, y, z])).skin;
-    pieces.push({ ...onBone(placed(f, cut), headBone), c: onEach(cut, () => base.map((q) => q / shine.floor)) });
+    // Both sides wear the same half of the picture, so it has no seam at the back.
+    const u = onEach(cut, (x, y, z) => [0.5 + Math.abs(Math.atan2(x, z + 0.03)) / (Math.PI * 2), Math.max(0.004, Math.min(0.996, y / 1.15))]);
+    pieces.push({ ...onBone(placed(f, cut), headBone), u, c: onEach(cut, () => base.map((q) => q / shine.floor)) });
   }
 
   // Each lock walks down from its root. Where the head or a shoulder is in the way, it slides over it.
@@ -184,6 +197,23 @@ export function buildHair(f: Frame, parts: HeadParts, chains: Chain[], outside: 
     const STEPS = Math.max(14, Math.min(46, Math.round(s.long * 17)));
     const ds = (s.long * H) / STEPS;
     const path: V3[] = [];
+    if (s.tie && s.combed) {
+      // Drawn tight over the head to the tie.
+      const t: V3 = [cx + s.tie[0] * H, f.chin[1] + s.tie[1] * H, f.chin[2] + s.tie[2] * H];
+      const flat = (lift * 0.66 + 0.004) * H;
+      for (let i = 0; i <= 14; i++) {
+        const u = i / 14;
+        let q = [0, 1, 2].map((k) => mix(p[k], t[k], u)) as V3;
+        for (let r = 0; r < 4; r++) {
+          const g = slope(skull, q);
+          const d = skull(...q) - flat;
+          if (d > 0 && u > 0.8) break;
+          q = [0, 1, 2].map((k) => q[k] - g[k] * d) as V3;
+        }
+        path.push(q);
+      }
+      return { s, path, ds };
+    }
     if (s.tie) {
       // From the skull up to the tie, then out of it.
       const t: V3 = [cx + s.tie[0] * H, f.chin[1] + s.tie[1] * H, f.chin[2] + s.tie[2] * H];
@@ -276,7 +306,7 @@ export function buildHair(f: Frame, parts: HeadParts, chains: Chain[], outside: 
       const outwards = unit([0, 1, 2].map((k) => mix(round[k], g0[k], onHead)) as V3);
       const across = unit(cross(along, outwards));
       const up = cross(across, along);
-      const size = (0.4 + 0.6 * smooth(0, 0.28, t)) * tip(t, blunt) + 0.003;
+      const size = (s.combed ? 0.5 + 0.5 * Math.sin(Math.PI * Math.min(1, 0.1 + t * 0.9)) : s.tie ? (0.22 + 0.78 * smooth(0.02, 0.36, t)) * tip(t, blunt) : (0.4 + 0.6 * smooth(0, 0.28, t)) * tip(t, blunt)) + 0.003;
       for (let k = 0; k < N; k++) {
         const q = (k / N) * Math.PI * 2;
         const [u, v] = [Math.cos(q) * size * wide * 0.5, Math.sin(q) * (0.35 + 0.65 * size) * Math.min(1, size * 2.4) * thick * (Math.sin(q) > 0 ? 0.62 : 0.3)];

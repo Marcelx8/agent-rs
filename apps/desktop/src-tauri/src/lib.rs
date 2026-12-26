@@ -10,6 +10,7 @@
 pub(crate) const APP: &str = env!("APP_NAME");
 
 mod apps;
+mod builders;
 mod capture;
 mod changes;
 mod chat;
@@ -900,6 +901,10 @@ pub fn run() {
             make::studio_save,
             make::studio_export,
             make::studio_look,
+            builders::builders_list,
+            builders::builder_save,
+            builders::builder_delete,
+            builders::studio_new,
             offline::studio_offline,
             comfy::comfy_status,
             comfy::comfy_look,

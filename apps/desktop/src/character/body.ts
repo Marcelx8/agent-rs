@@ -55,7 +55,7 @@ export function frameOf(c: Character): Frame {
   const sides = [1, -1] as const;
   for (const s of sides) {
     const n = s > 0 ? "left" : "right";
-    const shoulder: V3 = [s * wide, y(1.278), -0.008 * unit];
+    const shoulder: V3 = [s * wide, y(1.266), -0.008 * unit];
     put(`${n} shoulder`, [s * 0.03 * unit, y(1.285), -0.006 * unit], "chest");
     put(`${n} upper arm`, shoulder, `${n} shoulder`);
     const elbow = reach(shoulder, s, armLong[0]);
@@ -97,7 +97,7 @@ export function frameOf(c: Character): Frame {
     if (b.bust > 0.02) torso.push(lump([s * 0.062 * k * b.chest, y(1.165), (0.052 + 0.016 * b.bust) * k * b.chest], [0.058 * k * (0.8 + b.bust * 0.35), 0.06 * k * (0.75 + b.bust * 0.35), (0.028 + 0.045 * b.bust) * k], bone("chest")));
     torso.push(lump([s * 0.062 * k * b.hips, y(0.835), -0.036 * k], [0.078 * k * b.hips, 0.082 * k, 0.074 * k * b.hips], bone("hips")));
     // The slope from the neck to the shoulder.
-    torso.push(form([s * 0.015 * unit, y(1.325), -0.018 * unit], at(`${n} upper arm`), [[0, 0.03 * k, 0.03 * k, 0.034 * k], [1, 0.036 * k, 0.034 * k, 0.036 * k]], [[0, bone("chest")], [0.35, bone(`${n} shoulder`)]], [0.02 * k, 0.02 * k]));
+    torso.push(form([s * 0.012 * unit, y(1.338), -0.02 * unit], at(`${n} upper arm`), [[0, 0.03 * k, 0.03 * k, 0.034 * k], [1, 0.036 * k, 0.034 * k, 0.036 * k]], [[0, bone("chest")], [0.35, bone(`${n} shoulder`)]], [0.02 * k, 0.02 * k]));
   }
   const a = b.arms * k;
   const arms = sides.map((s): Form[] => {

@@ -326,6 +326,9 @@ export function dress(f: Frame, chains: Chain[]): Dressed {
     put(i, `${name} ${kind} inside`, follow(lining(s, 0.004 * U), follows, 0.02 * U), w.inside ?? w.color);
   };
 
+  /** How high a shoe or a boot reaches. */
+  const bootTop = (w: Wear) => mix(f.at("left foot")[1] - 0.012 * U, y(0.72), Math.max(wearNumber(w, "high"), wearWord(w, "style") === "boots" && w.high == null ? 0.42 : 0));
+
   // What's further in the list goes on top.
   let layer = 0;
   c.wear.forEach((w, i) => {
@@ -353,7 +356,7 @@ export function dress(f: Frame, chains: Chain[]): Dressed {
         const arms0 = all.torso.length;
         const puff = n("flare");
         const extra = base + (coat ? 0.006 : 0);
-        const own = melted(forms, (0.03 + 0.03 * loose) * U, (k, t) => {
+        const blown = melted(forms, (0.03 + 0.03 * loose) * U, (k, t) => {
           if (k >= arms0) {
             const s = Math.min(1, (t * armLong) / Math.max(0.05 * U, sleeve));
             return U * (extra + loose * (0.005 + 0.009 * s) + puff * 0.045 * smooth(0.55, 1, s) ** 1.5);
@@ -362,6 +365,13 @@ export function dress(f: Frame, chains: Chain[]): Dressed {
           return k === 1 ? U * (neck === "high" ? extra + 0.002 : 0) : U * (extra + loose * 0.004);
         });
         const beneath = [...tops];
+        // Cloth rests on the shoulders, however loose it is: it only stands off lower down.
+        const ridge = f.at("left upper arm")[1];
+        const own: Field = (x, yy, z) => {
+          const d = blown(x, yy, z);
+          const up = smooth(ridge - 0.09 * U, ridge + 0.012 * U, yy);
+          return up <= 0 || d > 0.05 * U ? d : mix(d, Math.max(d, f.skin(x, yy, z) - U * (extra + 0.004 * loose)), up);
+        };
         tops.push(own);
         const smoothField: Field = beneath.length ? (x, yy, z) => Math.min(own(x, yy, z), ...beneath.map((g) => g(x, yy, z) - 0.006 * U)) : own;
         const elbow = armLong * 0.53;
@@ -426,11 +436,14 @@ export function dress(f: Frame, chains: Chain[]): Dressed {
         const high = y(0.985);
         const forms = [...all.torso.filter((_, k) => k !== 1), ...all.legs];
         const legs0 = forms.length - all.legs.length;
-        const smoothField = melted(forms, 0.026 * U, (k, t) => (k < legs0 ? U * (base + 0.002 * loose) : U * (base + loose * (0.006 + 0.022 * t) + wide * 0.06 * smooth(0.5, 1, t))));
+        // Boots over them: they narrow to go in.
+        const boot = Math.max(0, ...c.wear.map((o, k) => (k > i && !o.hide && o.kind === "shoes" ? bootTop(o) : 0)));
+        const into = boot > ankle + 0.05 * U ? (hip - boot) / (hip - ankle) : 9;
+        const smoothField = melted(forms, 0.026 * U, (k, t) => (k < legs0 ? U * (base + 0.002 * loose) : U * (base + (loose * (0.006 + 0.022 * t) + wide * 0.06 * smooth(0.5, 1, t)) * smooth(into + 0.01, into - 0.14, t))));
         const knee = f.at("left lower leg")[1];
         const field: Field = (x, yy, z) => {
           const d = smoothField(x, yy, z);
-          return loose < 0.05 || d > 0.03 * U ? d : d + fold(x, yy, z, 0.0032 * Math.min(1.3, loose)) * (Math.exp(-(((yy - knee) / (0.06 * U)) ** 2)) * 0.8 + smooth(low + 0.12 * U, low, yy));
+          return loose < 0.05 || d > 0.03 * U ? d : d + fold(x, yy, z, 0.0032 * Math.min(1.3, loose)) * (Math.exp(-(((yy - knee) / (0.06 * U)) ** 2)) * 0.8 + (into < 9 ? 0 : smooth(low + 0.12 * U, low, yy)));
         };
         const keep: Field = (_, yy) => Math.max(low - yy, yy - high);
         const box: [V3, V3] = [[-0.3 * U, low - 0.02 * U, -0.24 * U], [0.3 * U, high + 0.02 * U, 0.24 * U]];
@@ -468,8 +481,7 @@ export function dress(f: Frame, chains: Chain[]): Dressed {
         const boot = style === "boots";
         const sole = Math.max(n("sole"), style === "sneakers" ? 0.026 : 0) * U;
         lift = Math.max(lift, sole);
-        const ankle = f.at("left foot")[1];
-        const top = mix(ankle - 0.012 * U, y(0.72), Math.max(n("high"), boot && w.high == null ? 0.42 : 0));
+        const top = bootTop(w);
         const forms = [...f.feet.flat(), ...all.legs];
         const feet = f.feet.flat().length;
         const fat = boot ? 0.0085 : style === "sneakers" ? 0.0085 : 0.0055;
