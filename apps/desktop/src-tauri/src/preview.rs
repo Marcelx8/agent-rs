@@ -45,7 +45,7 @@ fn csp() -> String {
          media-src 'self' {me} https: data: blob:; \
          connect-src 'self' {me} data: blob:; \
          frame-src 'self' {me} https: data: blob:; \
-         worker-src 'self' {me} blob:; \
+         worker-src 'self' {me} data: blob:; \
          object-src 'none'; \
          form-action 'none'; \
          base-uri 'self' {me}"
@@ -56,6 +56,8 @@ fn csp() -> String {
 const KEEP: usize = 24;
 /// Files larger than this aren't served to a page.
 const MAX_FILE: u64 = 20_000_000;
+/// The opened page itself: one that works offline has everything inside.
+const MAX_PAGE: u64 = 250_000_000;
 /// Nor larger than this in one piece to the app's own viewers.
 const MAX_WHOLE: u64 = 600_000_000;
 /// The most handed out at once to a player that asks for part of a file.
@@ -159,7 +161,7 @@ impl Previews {
         let rest = decode(parts.next().unwrap_or_default());
         // Files are read after the lock is let go: a big model mustn't hold
         // up the other previews.
-        let (root, media) = {
+        let (root, media, is_page) = {
             let mut map = self.map.lock().unwrap();
             let Some((_, entry)) = map.iter_mut().find(|(t, _)| t == token) else {
                 return not_found();
@@ -183,7 +185,7 @@ impl Previews {
             let Some(root) = entry.root.clone() else {
                 return not_found();
             };
-            (root, media.then_some(is_page))
+            (root, media.then_some(is_page), is_page)
         };
         let Some(file) = inside(&root, &rest) else {
             return not_found();
@@ -195,7 +197,7 @@ impl Previews {
             return not_found();
         };
         match std::fs::metadata(&file) {
-            Ok(m) if m.is_file() && m.len() <= MAX_FILE => {}
+            Ok(m) if m.is_file() && m.len() <= if is_page { MAX_PAGE } else { MAX_FILE } => {}
             _ => return not_found(),
         }
         match std::fs::read(&file) {
@@ -333,7 +335,7 @@ pub fn base_url() -> String {
 }
 
 /// `rel` under `root`, if it stays there once links are followed.
-fn inside(root: &Path, rel: &str) -> Option<PathBuf> {
+pub(crate) fn inside(root: &Path, rel: &str) -> Option<PathBuf> {
     let rel = Path::new(rel);
     if rel.as_os_str().is_empty()
         || rel.components().any(|c| match c {
@@ -371,6 +373,12 @@ fn mime(p: &Path) -> Option<&'static str> {
         "ogg" => "audio/ogg",
         "mp4" => "video/mp4",
         "webm" => "video/webm",
+        // What a 3D page or game loads.
+        "glb" => "model/gltf-binary",
+        "gltf" => "model/gltf+json",
+        "wasm" => "application/wasm",
+        "bin" | "ktx2" | "hdr" | "exr" | "fbx" | "stl" => "application/octet-stream",
+        "obj" | "mtl" => "text/plain; charset=utf-8",
         _ => return None,
     })
 }
@@ -382,10 +390,7 @@ fn media_mime(p: &Path) -> Option<&'static str> {
     }
     let ext = p.extension()?.to_str()?.to_ascii_lowercase();
     Some(match ext.as_str() {
-        "glb" => "model/gltf-binary",
-        "gltf" => "model/gltf+json",
-        "bin" | "ktx2" | "tga" | "hdr" | "exr" => "application/octet-stream",
-        "mtl" => "text/plain; charset=utf-8",
+        "tga" => "application/octet-stream",
         "bmp" => "image/bmp",
         "mov" => "video/quicktime",
         "m4v" => "video/mp4",
@@ -428,7 +433,7 @@ fn token() -> String {
 }
 
 /// Percent-decoding for a URL path.
-fn decode(s: &str) -> String {
+pub(crate) fn decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

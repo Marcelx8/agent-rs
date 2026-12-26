@@ -218,7 +218,7 @@ The Studio is the space beside the chat for looking at what a session makes, and
 
 **Files** lists what this session made first, then the rest of the folder. What opens, and what you can do with it:
 
-- **Pages** (HTML): phone, tablet or full width, and it reloads as the file changes. Click **something on the page** to write about it: the message gets its place in the page, so "this button" is never a guess.
+- **Pages** (HTML): phone, tablet or full width, and it reloads as the file changes. Click **something on the page** to write about it: the message gets its place in the page, so "this button" is never a guess. The button with the crossed-out Wi-Fi sign, or "make it work offline", makes `name.offline.html` beside it: one file with the libraries, fonts, pictures, sounds and models inside. It opens in the Studio or with a double-click, on any computer, with no internet. The page itself isn't changed, so make the copy again after you change it. What can't go inside (a server it talks to, an address it puts together while it runs, a site in a frame) is listed.
 - **3D** (GLB, glTF, FBX, OBJ, STL, PLY, 3MF): turn it, play its animations, change the light, see the wireframe. **What's in it** lists size, triangles, textures and materials, and warns about what will be slow on a phone. Click a part to write about that part, or hide it.
 - **Video:** step one frame at a time with `,` and `.`, repeat a piece, change the speed. MP4 plays where Windows has the codec, which is nearly always.
 - **Sound:** the waveform, its loudness in LUFS with the peak (what Spotify and YouTube go by), and drag over a piece to repeat it or write about it.

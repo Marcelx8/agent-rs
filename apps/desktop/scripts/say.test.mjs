@@ -66,3 +66,12 @@ test("notes are held, moved and never land on each other", () => {
   assert.deepEqual([1, 1.25, 0.5].map(harder), [1.25, 0.5, 1]);
   for (const rows of [rowsFor([], true), rowsFor(partOf(b, "A").lines.Bass, true)]) assert.ok(rows.length >= 13 && rows[0] > rows.at(-1));
 });
+
+test("a page hears its own orders and leaves the rest", async () => {
+  const { hearPage, SAYS } = await import("../src/pageSay.ts");
+  for (const s of SAYS) assert.ok(hearPage(s), s);
+  assert.equal(hearPage("Can you make this game work without the internet, please?")?.order, "offline");
+  assert.equal(hearPage("show it on a phone")?.order, "phone");
+  assert.equal(hearPage("reload")?.order, "again");
+  for (const s of ["start it", "make the header work on a phone", "make it blue", "full stop now it's broken", "point the arrow left"]) assert.equal(hearPage(s), null, s);
+});

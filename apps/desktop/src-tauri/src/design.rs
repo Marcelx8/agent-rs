@@ -189,7 +189,7 @@ pub async fn design_read(
 // ---- A web page ----
 
 /// An address on this computer or the network it's on.
-fn near(u: &reqwest::Url) -> bool {
+pub(crate) fn near(u: &reqwest::Url) -> bool {
     let Some(host) = u.host_str() else {
         return true;
     };
@@ -247,7 +247,7 @@ fn address(typed: &str) -> Result<reqwest::Url, String> {
 }
 
 /// The value of one attribute of an HTML tag.
-fn attr(tag: &str, name: &str) -> Option<String> {
+pub(crate) fn attr(tag: &str, name: &str) -> Option<String> {
     let low = tag.to_ascii_lowercase();
     let mut at = 0;
     while let Some(i) = low[at..].find(name).map(|i| i + at) {

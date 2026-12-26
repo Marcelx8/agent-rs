@@ -610,6 +610,13 @@ export interface Opened extends Creation {
   url: string;
   full: string;
 }
+/** A page packed to work without the internet, and what it may still ask the web for. */
+export interface Packed {
+  file: Creation;
+  got: number;
+  left: string[];
+}
+
 // ComfyUI
 
 export interface ModelNeed {
@@ -907,6 +914,8 @@ export const api = {
   /** Puts a file made from this one beside it. */
   studioExport: (from: { taskId: string | null; path: string }, ending: "wav" | "mid" | "glb" | "png" | "json", bytes: Uint8Array<ArrayBuffer>) =>
     invoke<Creation>("studio_export", bytes, { headers: { "x-path": encodeURIComponent(from.path), "x-task": encodeURIComponent(from.taskId ?? ""), "x-ending": ending } }),
+  /** One file with everything the page loads inside, beside it. */
+  studioOffline: (taskId: string | null, path: string) => invoke<Packed>("studio_offline", { taskId, path }),
   comfyStatus: () => invoke<ComfyInfo>("comfy_status"),
   /** What a workflow takes, and what's missing before it can run. */
   comfyLook: (taskId: string | null, path: string, text: string) => invoke<FlowLook>("comfy_look", { taskId, path, text }),

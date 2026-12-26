@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Bug, Camera, Monitor, MousePointerClick, RotateCw, Smartphone, Tablet } from "lucide-react";
-import { api, type Opened } from "../../api";
+import { Bug, Camera, Monitor, MousePointerClick, RotateCw, Smartphone, Tablet, WifiOff, X } from "lucide-react";
+import { api, type Opened, type Packed } from "../../api";
+import { offer } from "../../controls";
+import { hearPage, SAYS, type PageOrder } from "../../pageSay";
 import { isWindows } from "../../platform";
-import { elementNote, errorsNote, pictureNote, type PageError, type PickedElement } from "../../studio";
+import { openFile } from "../../state";
+import { elementNote, errorsNote, pictureNote, sizeText, type PageError, type PickedElement } from "../../studio";
 import { keepStill } from "../../thumbs";
 import { Button } from "../ui";
 import { Bar, Gap, Tool, useStudio, whereIs } from "./parts";
@@ -46,6 +49,8 @@ export function PageView({ opened, version, onReload }: { opened: Opened; versio
   const [pointing, setPointing] = useState(false);
   const [errors, setErrors] = useState<PageError[]>([]);
   const [showErrors, setShowErrors] = useState(false);
+  const [packing, setPacking] = useState(false);
+  const [packed, setPacked] = useState<Packed | null>(null);
   const scroll = useRef({ x: 0, y: 0 });
   const point = useRef(pointing);
   point.current = pointing;
@@ -107,6 +112,42 @@ export function PageView({ opened, version, onReload }: { opened: Opened; versio
       fail,
     );
 
+  const isPacked = /\.offline( \d+)?\.html?$/i.test(opened.name);
+  const pack = () => {
+    if (packing || isPacked) return;
+    setPacking(true);
+    setPacked(null);
+    void api
+      .studioOffline(opened.taskId, opened.path)
+      .then(setPacked, fail)
+      .finally(() => setPacking(false));
+  };
+
+  const act = (order: PageOrder) => {
+    if (order === "offline") pack();
+    else if (order === "again") onReload();
+    else if (order === "point") setPointing(true);
+    else setWidth(order);
+  };
+  const latest = useRef(act);
+  latest.current = act;
+  useEffect(
+    () =>
+      offer({
+        what: `${opened.name}, a page`,
+        says: SAYS,
+        hear: (text) => {
+          const h = hearPage(text);
+          if (!h) return null;
+          if (h.order === "offline" && isPacked) return "This one already works offline";
+          latest.current(h.order);
+          return h.said;
+        },
+        owner: { taskId: opened.taskId, path: opened.path },
+      }),
+    [opened.taskId, opened.path, opened.name, isPacked],
+  );
+
   return (
     <>
       <Bar>
@@ -122,6 +163,11 @@ export function PageView({ opened, version, onReload }: { opened: Opened; versio
             {errors.length} {errors.length === 1 ? "error" : "errors"}
           </Button>
         )}
+        {!isPacked && (
+          <Tool label={packing ? "Packing the page…" : "Make it work offline: one file with everything inside"} on={packing} onClick={pack}>
+            <WifiOff className={packing ? "motion-safe:animate-pulse" : ""} />
+          </Tool>
+        )}
         {isWindows && (
           <Tool label="Picture of the page, to mark up and send" onClick={picture}>
             <Camera />
@@ -131,6 +177,40 @@ export function PageView({ opened, version, onReload }: { opened: Opened; versio
           <RotateCw />
         </Tool>
       </Bar>
+      {(packing || packed) && (
+        <div className="border-b border-line px-3 py-2 text-[12.5px] bg-panel flex items-start gap-2" role="status">
+          {packed ? (
+            <>
+              <div className="flex-1 min-w-0">
+                <p>
+                  <b className="font-medium break-words">{packed.file.name}</b> is saved beside it, {sizeText(packed.file.size)}.{" "}
+                  {packed.left.length === 0 ? "It works without the internet." : "Most of it works without the internet."}
+                </p>
+                {packed.left.length > 0 && (
+                  <details className="mt-1 text-muted">
+                    <summary className="cursor-pointer">
+                      Not inside: {packed.left.length} web {packed.left.length === 1 ? "address" : "addresses"} it may still ask for
+                    </summary>
+                    <ul className="mt-1 max-h-32 overflow-auto font-mono break-all">
+                      {packed.left.map((l) => (
+                        <li key={l}>{l}</li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </div>
+              <Button small onClick={() => openFile({ taskId: packed.file.taskId, path: packed.file.path, name: packed.file.name })}>
+                Open it
+              </Button>
+              <Tool label="Close this line" onClick={() => setPacked(null)}>
+                <X />
+              </Tool>
+            </>
+          ) : (
+            <p className="text-muted">Getting everything the page loads…</p>
+          )}
+        </div>
+      )}
       {showErrors && errors.length > 0 && (
         <div className="border-b border-line px-3 py-2.5 text-[12.5px] bg-panel">
           <ul className="space-y-1 max-h-40 overflow-auto font-mono">

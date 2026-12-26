@@ -32,6 +32,7 @@ mod local;
 mod make;
 mod mcp;
 mod methods;
+mod offline;
 mod planner;
 mod preview;
 mod pty;
@@ -894,6 +895,7 @@ pub fn run() {
             studio::studio_outside,
             make::studio_save,
             make::studio_export,
+            offline::studio_offline,
             comfy::comfy_status,
             comfy::comfy_look,
             comfy::comfy_fit,
