@@ -189,7 +189,7 @@ The Studio is the space beside the chat for looking at what a session makes, and
 - **3D** (GLB, glTF, FBX, OBJ, STL, PLY, 3MF): turn it, play its animations, change the light, see the wireframe. **What's in it** lists size, triangles, textures and materials, and warns about what will be slow on a phone. Click a part to write about that part, or hide it.
 - **Video:** step one frame at a time with `,` and `.`, repeat a piece, change the speed. MP4 plays where Windows has the codec, which is nearly always.
 - **Sound:** the waveform, its loudness in LUFS with the peak (what Spotify and YouTube go by), and drag over a piece to repeat it or write about it.
-- **Pictures:** zoom, read a colour off any pixel, the main colours, and the size on disk. When git has an older version, a slider shows before and after.
+- **Pictures:** zoom, the main colours with their codes, and the size on disk. When git has an older version, a slider shows before and after.
 - **Tables** (CSV, TSV, JSON rows): sort, search, a short summary of each column, and a chart you can put in the message.
 - **Documents and code:** read or see the source. Click a line's number to write about it.
 
