@@ -1049,6 +1049,20 @@ pub fn run() {
         .expect("error while building agent-rs");
 
     app.run(|app, event| {
+        // Closed from the taskbar while the orb is out: without this window
+        // nothing hears or moves the orb, so it goes too and the app ends.
+        if let RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Destroyed,
+            ..
+        } = &event
+        {
+            if label == "main" {
+                if let Some(orb) = app.get_webview_window(companion::LABEL) {
+                    let _ = orb.destroy();
+                }
+            }
+        }
         if let RunEvent::Exit = event {
             // Closing the window quits: end every session we started.
             let core = app.state::<Arc<Core>>();
