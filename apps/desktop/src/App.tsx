@@ -32,7 +32,7 @@ import { Button, Dialog } from "./components/ui";
 import type { SectionId } from "./components/settingsIndex";
 import { AGENTS, api, type Method } from "./api";
 import { AGENT_INFO, statusLine } from "./agents";
-import { Archive, ArchiveRestore, Blocks, BookOpen, CircleStop, FileDiff, Files, FolderTree, Globe, Keyboard, LayoutGrid, Network, Orbit, PanelLeft, PanelRight, Plus, Route, ScanEye, Settings2, Shapes } from "lucide-react";
+import { Archive, ArchiveRestore, Blocks, BookOpen, CircleStop, FileDiff, Files, FolderTree, Globe, Keyboard, LayoutGrid, Network, Orbit, Palette, PanelLeft, PanelRight, Plus, Route, ScanEye, Settings2, Shapes } from "lucide-react";
 import { MOD, hasMod, isMac, shortcut } from "./platform";
 import { paletteOf } from "./themes";
 
@@ -273,6 +273,7 @@ export default function App() {
       task && { id: "files-folders", label: "Group files by folder, or stop", words: "studio creations sort view", icon: <FolderTree />, run: () => (setFilesLook({ folders: !filesLook().folders }), showFiles()) },
       task && { id: "changes", label: "Go through the code changes", words: "git diff review commit branch studio", icon: <FileDiff />, run: () => openStudio({ tab: "changes" }) },
       task && { id: "site", label: "Show a dev server", words: "localhost site web preview browser vite next studio", icon: <Globe />, run: () => openStudio({ tab: "site" }) },
+      task && { id: "design", label: "Show the design system", words: "colors fonts type spacing tokens theme palette contrast components css tailwind design.md studio", icon: <Palette />, run: () => openStudio({ tab: "design" }) },
       !isMac && {
         id: "companion",
         label: companionOn ? "Turn the companion off" : "Turn the companion on",

@@ -409,8 +409,26 @@ export type PastedImage = { mediaType: string; data: string; thumb: string };
 /** One of the apps "Weather or WhatsApp?" offers. */
 export type AppOption = { name: string; appId: string | null; windowId: number | null };
 
+/** The files a design system is read from. */
+export interface DesignFiles {
+  name: string;
+  files: { path: string; text: string }[];
+  /** Folders in it that are an app or a package of their own. */
+  places: string[];
+  /** True when there was too much to read all of it. */
+  cut: boolean;
+}
+/** A design system the user kept in the app. */
+export interface KeptDesign {
+  id: string;
+  name: string;
+  from: string;
+  saved: number;
+  colors: string[];
+}
+
 /** The app's own pages that a spoken command can open. */
-export type AppPage = "methods" | "runs" | "learn" | "studio" | "creations" | "changes" | "site";
+export type AppPage = "methods" | "runs" | "learn" | "studio" | "creations" | "changes" | "site" | "design";
 
 export type Intent =
   | { kind: "stopVoice" }
@@ -750,6 +768,19 @@ export const api = {
   studioOutside: (taskId: string | null, path: string, folder: boolean) => invoke<void>("studio_outside", { taskId, path, folder }),
   /** A picture of part of the app's own window (Windows). Sizes in CSS pixels. */
   studioShot: (x: number, y: number, w: number, h: number) => invoke<string>("studio_shot", { x, y, w, h, scale: window.devicePixelRatio }),
+  designRead: (taskId: string, path?: string) => invoke<DesignFiles>("design_read", { taskId, path: path ?? null }),
+  designPage: (url: string) => invoke<DesignFiles>("design_page", { url }),
+  designFont: (taskId: string, sheet: string, what: string) => invoke<ArrayBuffer>("design_font", { taskId, sheet, what }),
+  designKeep: (name: string, from: string, colors: string[], system: unknown) => invoke<KeptDesign>("design_keep", { name, from, colors, system }),
+  designKept: () => invoke<KeptDesign[]>("design_kept"),
+  designOpen: (id: string) => invoke<unknown>("design_open", { id }),
+  designForget: (id: string) => invoke<void>("design_forget", { id }),
+  /** Tells this folder's sessions to follow a design system, or none. */
+  designFollow: (taskId: string, name: string | null, digest: string | null) => invoke<void>("design_follow", { taskId, name, digest }),
+  designFollowing: (taskId: string) => invoke<string | null>("design_following", { taskId }),
+  designExport: (name: string, text: string) => invoke<string | null>("design_export", { name, text }),
+  /** What the Design tab shows, in words, for the main session. */
+  designReport: (text: string) => invoke<void>("design_report", { text }),
   changesList: (taskId: string, wholeBranch: boolean) => invoke<Changes>("changes_list", { taskId, wholeBranch }),
   changesDiff: (taskId: string, path: string, from: string | null, wholeBranch: boolean) => invoke<string>("changes_diff", { taskId, path, from, wholeBranch }),
   sites: (also?: number) => invoke<LocalSite[]>("sites", { also: also ?? null }),

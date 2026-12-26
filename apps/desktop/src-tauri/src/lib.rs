@@ -14,6 +14,7 @@ mod collections;
 mod companion;
 mod conn;
 mod correct;
+mod design;
 mod gpu_whisper;
 mod graph;
 mod hands;
@@ -818,6 +819,7 @@ pub fn run() {
         .manage(listen::Listener::default())
         .manage(companion::Hits::default())
         .manage(studio::Picked::default())
+        .manage(design::Showing::default())
         // Off the window's own thread: a big model or video would freeze it.
         .register_asynchronous_uri_scheme_protocol(preview::SCHEME, |ctx, req, answer| {
             let app = ctx.app_handle().clone();
@@ -885,6 +887,17 @@ pub fn run() {
             changes::changes_list,
             changes::changes_diff,
             sites::sites,
+            design::design_read,
+            design::design_page,
+            design::design_font,
+            design::design_keep,
+            design::design_kept,
+            design::design_open,
+            design::design_forget,
+            design::design_follow,
+            design::design_following,
+            design::design_export,
+            design::design_report,
             app_info,
             list_tasks,
             live_states,

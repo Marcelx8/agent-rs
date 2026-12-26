@@ -535,6 +535,17 @@ const PAGES: &[(&str, &[&str])] = &[
             "localhost",
         ],
     ),
+    (
+        "design",
+        &[
+            "design system",
+            "design tokens",
+            "design",
+            "design tab",
+            "color palette",
+            "colour palette",
+        ],
+    ),
 ];
 const PAGE_LEADS: &[&str] = &["show me", "show", "open", "go to"];
 
@@ -1536,6 +1547,7 @@ mod tests {
             ("Show me what it made.", "creations"),
             ("show me the changes", "changes"),
             ("open my dev server", "site"),
+            ("Show me the design system.", "design"),
         ] {
             assert_eq!(
                 what(said),

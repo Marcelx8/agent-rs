@@ -200,7 +200,7 @@ Widths and what's open are remembered between runs.
 
 ## The Studio
 
-The Studio is the space beside the chat for looking at what a session makes, and for pointing at what should change. Open it with **Ctrl+O**, the Studio button above the chat, or by saying "open the studio". It has three tabs: **Files**, **Changes** and **Site**.
+The Studio is the space beside the chat for looking at what a session makes, and for pointing at what should change. Open it with **Ctrl+O**, the Studio button above the chat, or by saying "open the studio". It has four tabs: **Files**, **Changes**, **Site** and **Design**.
 
 **New work opens by itself.** When a session has made something to see or hear, it ends its reply with a card for it, and the Studio opens on it, unless you're in another session, going through changes or comparing versions. Turn that off under **Settings > Replies > Open new work beside the chat**: the card then waits for a click. With more than one thing to show, **Compare** puts them side by side, up to four.
 
@@ -219,6 +219,26 @@ The Studio is the space beside the chat for looking at what a session makes, and
 **Changes** shows the git diff of the session's folder: what isn't committed, or the whole branch. Click a line to leave a note, leave as many as you like, and send them in one message. The Studio only reads: it never stages, commits or undoes anything.
 
 **Site** shows dev servers running on this computer, like Vite or Next, and frames them beside the chat. A page that refuses to be framed has **Open in your browser**.
+
+### Design: see and try a design system
+
+**Design** reads a project's look and draws it as one sheet: colors with their jobs, type in the real fonts, spacing, corners, shadows, and buttons, fields and messages built from them. Say "show me the design system", pick it from **Ctrl+K**, or open the tab. It's read on this computer in well under a second, with no model and no cost.
+
+**Where it can come from.** The session's project, one app inside it, a web page or your dev server, a file (design tokens, a stylesheet, a `DESIGN.md`, a saved page), or a picture, which gives its colors. For a new one, describe it: the app writes the request in the message box for a session to make. A page that builds itself with scripts has little to read from outside; use its project or a picture instead.
+
+**Read or worked out.** Click any value to see the file and line it was read from. Some things are worked out, like which gray is the border, and the sheet says so.
+
+**Hard to read text** is listed with its contrast, for text and backgrounds that are really used together. 4.5 is the usual lowest for text.
+
+**Try a change.** Click a color, font, size or corner and change it; everything on the sheet follows at once. **Ctrl+Z** undoes, the eye shows how it was. Changes are only on the sheet. From there you can:
+
+- **Ask to apply:** writes the changes, with their files and lines, in the message box. The project only changes when you send it.
+- **Keep:** saves a copy in the app, to open in any session.
+- **Drop them:** back to how it was read.
+
+**Use it.** In the menu, **Have sessions here follow it** gives every session in this folder these colors, fonts and sizes when it builds something. **Export** writes design tokens (the W3C format, which Figma and Style Dictionary read), CSS variables, a Tailwind theme, or a `DESIGN.md` that coding tools understand.
+
+**With your voice or the main session:** "show me the design system", "make the accent greener", "show the light theme", "undo that", "keep it".
 
 The main session can open things here too ("show me the logo it made"), and so can your voice: "show me what it made", "show me the changes", "open my dev server".
 

@@ -93,7 +93,18 @@ export interface Snippet {
   chart?: string;
   markdown?: string;
 }
-export type StudioTab = "files" | "changes" | "site";
+export type StudioTab = "files" | "changes" | "site" | "design";
+/** Something asked of the Design tab from outside it: by a reply, a voice command or the main session. */
+export interface DesignAsk {
+  /** The session whose folder it's about. */
+  taskId: string;
+  path?: string;
+  /** A page to fill in. The user presses Read. */
+  address?: string;
+  theme?: string;
+  change?: { name: string; value: string }[];
+  then?: "undo" | "redo" | "keep";
+}
 export interface StudioAt {
   tab: StudioTab;
   /** The button pressed above the list of files, "Pictures" for one. Kept while a file is open. */
@@ -102,6 +113,9 @@ export interface StudioAt {
   snippet?: Snippet | null;
   /** The page of a dev server you're on. */
   site?: string;
+  design?: DesignAsk | null;
+  /** The session whose design system is open, when it isn't this one: the main session can show any. */
+  designOf?: string;
   /** A few versions of one thing, side by side. */
   takes?: { title: string; files: StudioFile[] } | null;
 }
@@ -364,16 +378,19 @@ export function openStudio(at?: Partial<StudioAt>, opts: { full?: boolean; taskI
   set((s) => {
     const was = s.studio.at[id] ?? { tab: "files" as const };
     // One thing at a time: a file, a snippet or a few takes.
-    const next = at && ("file" in at || "snippet" in at || "takes" in at) ? { file: null, snippet: null, takes: null } : {};
+    const next = at && ("file" in at || "snippet" in at || "takes" in at) ? { file: null, snippet: null, takes: null } : at?.design ? { designOf: at.design.taskId } : {};
     return { studio: { open: true, full: opts.full ?? s.studio.full, at: { ...s.studio.at, [id]: { ...was, ...next, ...at } } } };
   });
 }
 export const openFile = (file: StudioFile, opts?: { full?: boolean; taskId?: string }) => openStudio({ tab: "files", file }, opts);
 /** Something a reply points at: a file of that session, or a page of a dev server. */
 export function openShown(taskId: string, what: Shown, opts?: { full?: boolean; taskId?: string }) {
+  if ("path" in what && isDesign(what.path)) return openStudio({ tab: "design", design: { taskId, path: what.path } }, { taskId, ...opts });
   if ("site" in what) openStudio({ tab: "site", site: what.site }, { taskId, ...opts });
   else openFile({ taskId, path: what.path, name: nameOf(what.path) }, { taskId, ...opts });
 }
+/** Files that say a design system rather than hold content. */
+const isDesign = (path: string) => /\.(?:tokens|resolver)\.json$|(?:^|[/\\])DESIGN\.md$/i.test(path);
 /** Puts what a session just made beside the chat, unless you're busy with something there. */
 async function showNew(taskId: string, lines: string[]) {
   const what = lines.map(shownAt).find((x) => x);
@@ -619,8 +636,9 @@ async function start() {
       });
     }),
     // The main session's show_file.
-    on<{ taskId: string; path?: string; site?: string }>("studio-show", ({ taskId, path, site }) => {
+    on<{ taskId: string; path?: string; site?: string; design?: Omit<DesignAsk, "taskId"> }>("studio-show", ({ taskId, path, site, design }) => {
       const at = state.selected ?? taskId;
+      if (design) return openStudio({ tab: "design", design: { ...design, taskId } }, { taskId: at });
       openShown(taskId, site ? { site } : { path: path ?? "" }, { taskId: at });
     }),
     on<{ taskId: string; text: string }>("task-delta", ({ taskId, text }) => queueDelta(taskId, text)),
