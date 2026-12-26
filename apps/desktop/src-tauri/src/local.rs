@@ -665,7 +665,7 @@ async fn turn(
     // Idle before telling the main session, so a reply to the report runs.
     core.set_live(app, task_id, |l| l.state = "idle".into());
     crate::mcp::report_to_main(app, core, task_id, &r);
-    crate::methods::finished(app, core, task_id, &r);
+    crate::methods::finished(app, core, task_id, &r, 0.0);
     Ok(())
 }
 

@@ -3,9 +3,10 @@
 //! A method is data (a JSON file): stages with a brief each, who does the
 //! work (a new session or the one before), how many side by side, and what
 //! has to happen before the next stage: nothing, the user's yes, or a check
-//! by another session that can send the work back. The app ships some, the
-//! user writes their own, and a project can carry its own in
-//! `.agentrs/methods/`.
+//! by another session that can send the work back. Stages follow each other
+//! unless a stage says where it leads: one of several paths, or several at
+//! the same time (see `graph.rs`). The app ships some, the user writes their
+//! own, and a project can carry its own in `.agentrs/methods/`.
 //!
 //! A run plays a method with real sessions. Claude Code's own workflows do
 //! the same inside one conversation but can't stop for the user half way;
@@ -20,6 +21,7 @@ use crate::chat::send_text;
 use crate::mcp::fence;
 use crate::{Core, CoreState};
 use agent_cc::{Agent, Backend, Mode, TurnResult};
+use agent_core::Level;
 use agent_store::{now_ms, write_private, NewTask};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -32,12 +34,22 @@ use tauri::{AppHandle, Emitter};
 const BUILTIN: &str = include_str!("../methods/builtin.json");
 /// Sessions side by side in one stage.
 const MAX_COPIES: usize = 6;
-const MAX_STAGES: usize = 12;
+const MAX_STAGES: usize = 20;
 const MAX_ROUNDS: u32 = 20;
+/// Sessions at work at the same time in one run. More wait their turn.
+const AT_ONCE: usize = 8;
+/// Steps in one run. Checks inside checks multiply; past this the user decides.
+const MAX_STEPS: usize = 200;
+/// The most a cost limit can be, in cents.
+const MAX_LIMIT: u32 = 100_000;
+/// One dollar, the way runs count what they used.
+const DOLLAR: f64 = 1_000_000.0;
 /// Earlier results passed to a stage, in characters, all together.
 const MATERIAL: usize = 14_000;
 /// Finished runs kept.
 const KEEP_RUNS: usize = 60;
+/// What a session that hit its part of the cost limit is left with.
+const AT_LIMIT: &str = "It stopped here because the run reached its cost limit.";
 const SKILL_MARK: &str =
     "<!-- Made by agent-rs from a method. Exporting it again replaces this file. -->";
 
@@ -72,6 +84,31 @@ pub enum Gate {
     Check,
 }
 
+/// One way on from a stage.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Way {
+    /// What it's called on the line, and what the session answers with.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// When to take it. With this on any of a stage's ways, one way is
+    /// taken: the one that fits, or the one without a `when`. With it on
+    /// none, all are taken at the same time.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub when: String,
+    /// The stage it leads to. None ends here.
+    pub to: Option<String>,
+}
+
+/// Tools a stage goes without.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Off {
+    Commands,
+    Web,
+    Helpers,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Stage {
@@ -94,7 +131,27 @@ pub struct Stage {
     /// the one that did it before.
     pub new_each_round: bool,
     pub model: Option<String>,
+    /// How hard the model thinks: Claude Code's effort levels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// How much it does without asking. None follows the app's setting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<Level>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub off: Vec<Off>,
+    /// Commands it may run without asking, by how they start.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub allow: Vec<String>,
+    /// Claude Code skills it should use.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
+    /// Where it leads. None is the next stage in the list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<Vec<Way>>,
 }
+
+/// The effort levels Claude Code takes.
+const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -109,7 +166,27 @@ pub struct Method {
     pub from: String,
     pub good_for: Vec<String>,
     pub stages: Vec<Stage>,
+    /// What a run may use before it stops and asks, in US cents. It's
+    /// Claude Code's own estimate, not a bill.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit_cents: Option<u32>,
     pub source: Source,
+}
+
+fn some_text(s: &mut Option<String>) {
+    *s = s
+        .take()
+        .map(|x| x.trim().to_string())
+        .filter(|x| !x.is_empty());
+}
+
+fn few_lines(list: &mut Vec<String>, most: usize) {
+    for x in list.iter_mut() {
+        *x = x.split_whitespace().collect::<Vec<_>>().join(" ");
+    }
+    list.retain(|x| !x.is_empty() && x.len() <= 200);
+    list.dedup();
+    list.truncate(most);
 }
 
 fn slug(s: &str) -> String {
@@ -170,38 +247,83 @@ impl Method {
                     s.name
                 ));
             }
-            if s.gate == Gate::Check {
-                let known = s
-                    .back_to
-                    .as_deref()
-                    .is_some_and(|b| seen.iter().any(|x| x == b));
-                if !known {
-                    // The stage before is what a check nearly always means.
-                    s.back_to = seen.last().cloned();
-                }
-                if s.back_to.is_none() {
+            some_text(&mut s.model);
+            some_text(&mut s.effort);
+            if let Some(e) = &s.effort {
+                if !EFFORTS.contains(&e.as_str()) {
                     return Err(format!(
-                        "\"{}\" is a check, so it needs a stage before it to send work back to.",
-                        s.name
+                        "\"{}\" asks for the effort \"{e}\". It can be {}.",
+                        s.name,
+                        EFFORTS.join(", ")
                     ));
                 }
-                s.rounds = s.rounds.clamp(1, MAX_ROUNDS);
-                // A check has fresh eyes, or it isn't one.
-                s.session = Who::Fresh;
-            } else {
-                s.back_to = None;
-                s.rounds = 0;
             }
-            if i == 0 {
-                s.session = Who::Fresh;
+            few_lines(&mut s.allow, 30);
+            few_lines(&mut s.skills, 10);
+            for k in &mut s.skills {
+                *k = k.trim_start_matches('/').to_string();
             }
             seen.push(s.id.clone());
+        }
+        self.limit_cents = self
+            .limit_cents
+            .filter(|c| *c > 0)
+            .map(|c| c.min(MAX_LIMIT));
+        self.arrange()?;
+        self.stages[0].session = Who::Fresh;
+        for i in 0..self.stages.len() {
+            if self.stages[i].gate != Gate::Check {
+                self.stages[i].back_to = None;
+                self.stages[i].rounds = 0;
+                continue;
+            }
+            let named = self.stages[i]
+                .back_to
+                .as_deref()
+                .and_then(|b| self.stage(b));
+            let back = match named.map(|b| (b, self.loop_problem(b, i))) {
+                Some((b, None)) => b,
+                // A real stage the work can't go back to is worth a word.
+                Some((b, Some(why))) if self.reaches(b, i) => return Err(why),
+                // The stage before is what a check nearly always means.
+                _ => match self.default_back(i) {
+                    Some(b) => b,
+                    None if i == 0 => {
+                        return Err(format!(
+                        "\"{}\" is a check, so it needs a stage before it to send work back to.",
+                        self.stages[i].name
+                    ))
+                    }
+                    None => {
+                        return Err(self
+                            .before(i)
+                            .last()
+                            .and_then(|b| self.loop_problem(*b, i))
+                            .unwrap_or_else(|| "A check has nowhere to send work back to.".into()))
+                    }
+                },
+            };
+            let back = self.stages[back].id.clone();
+            let s = &mut self.stages[i];
+            s.back_to = Some(back);
+            s.rounds = s.rounds.clamp(1, MAX_ROUNDS);
+            // A check has fresh eyes, or it isn't one.
+            s.session = Who::Fresh;
         }
         Ok(self)
     }
 
-    fn stage(&self, id: &str) -> Option<usize> {
-        self.stages.iter().position(|s| s.id == id)
+    /// A method that came with a project can ask for less than the user's
+    /// settings give, never for more: opening someone's folder isn't a yes
+    /// to what they wrote in it.
+    pub fn tightened(mut self, usual: Level) -> Method {
+        if self.source == Source::Project {
+            for s in &mut self.stages {
+                s.allow.clear();
+                s.level = s.level.map(|l| l.min(usual));
+            }
+        }
+        self
     }
 
     /// The method as a Claude Code skill, for the plain CLI and for anyone
@@ -214,16 +336,26 @@ impl Method {
             one(&self.when)
         ))
         .unwrap_or_default();
+        let graph = self.is_graph();
         let mut o = format!(
-            "---\nname: {}\ndescription: {quoted}\n---\n\n{SKILL_MARK}\n\n# {}\n\n{}\n\nTake this through the stages below, in order: $ARGUMENTS\n\nTell the user which stage you're on as you go. Never skip a stage or a stop.\n",
+            "---\nname: {}\ndescription: {quoted}\n---\n\n{SKILL_MARK}\n\n# {}\n\n{}\n\nTake this through the stages below, {}: $ARGUMENTS\n\nTell the user which stage you're on as you go. Never skip a stage or a stop{}.\n",
             self.id,
             one(&self.name),
             self.about.trim(),
+            if graph { "following the paths between them" } else { "in order" },
+            if graph { " on the path you're on" } else { "" },
         );
+        if let Some(c) = self.limit_cents {
+            o += &format!("\nThe user doesn't want this to use more than about {}. You can't see what it costs, so keep to what the stages need, and ask before starting anything big.\n", dollars(c));
+        }
         for (i, s) in self.stages.iter().enumerate() {
             o += &format!("\n## {}. {}\n\n", i + 1, one(&s.name));
             if !s.why.trim().is_empty() {
                 o += &format!("Why: {}\n\n", one(&s.why));
+            }
+            let from = self.before(i);
+            if graph && from.len() > 1 {
+                o += &format!("Start this when {} are finished. Don't wait for one on a path you didn't take.\n\n", self.places(&from));
             }
             let who = match (s.angles.len(), s.session) {
                 (n, _) if n > 1 => format!(
@@ -244,6 +376,12 @@ impl Method {
             if s.reads_only {
                 o += "\nThis stage changes no files.\n";
             }
+            if !s.skills.is_empty() {
+                o += &format!("\nUse {} for it.\n", skill_names(&s.skills));
+            }
+            if let (Some(m), true) = (&s.model, i > 0) {
+                o += &format!("\nGive the subagent the model {m}.\n");
+            }
             match s.gate {
                 Gate::None => {}
                 Gate::You if s.angles.len() > 1 => o += "\n**Stop here.** Show the user the results side by side and ask which one to go on with (AskUserQuestion). Go on only with their pick.\n",
@@ -253,8 +391,67 @@ impl Method {
                     o += &format!("\nThe answer is pass or fix. On fix, go back to {back} with the list of problems, then check again with a new subagent. After {} checks without a pass, stop and ask the user.\n", s.rounds);
                 }
             }
+            if graph {
+                o += &self.ways_in_words(i);
+            }
         }
         o
+    }
+
+    fn places(&self, stages: &[usize]) -> String {
+        let all: Vec<String> = stages
+            .iter()
+            .map(|t| format!("stage {} ({})", t + 1, self.stages[*t].name))
+            .collect();
+        match all.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+            _ => all.concat(),
+        }
+    }
+
+    /// Where a stage leads, for the skill.
+    fn ways_in_words(&self, i: usize) -> String {
+        let after = self.after(i);
+        if self.chooses(i) {
+            let mut o = String::from("\nThen take one path, and say which and why:\n");
+            for w in self.stages[i].next.iter().flatten() {
+                let to = match w.to.as_deref().and_then(|t| self.stage(t)) {
+                    Some(t) => format!("go to {}", self.places(&[t])),
+                    None => "end here".into(),
+                };
+                let when = if w.otherwise() {
+                    "none of the others fits".to_string()
+                } else {
+                    w.when.split_whitespace().collect::<Vec<_>>().join(" ")
+                };
+                o += &format!("- {}, when {when}: {to}.\n", w.name);
+            }
+            return o;
+        }
+        match after.len() {
+            0 => "\nThis path ends here.\n".into(),
+            1 => format!("\nThen go to {}.\n", self.places(&after)),
+            _ => format!(
+                "\nThen start {} at the same time, each with its own subagent.\n",
+                self.places(&after)
+            ),
+        }
+    }
+}
+
+fn skill_names(list: &[String]) -> String {
+    match list {
+        [one] => format!("the skill {one}"),
+        many => format!("the skills {}", many.join(", ")),
+    }
+}
+
+/// Cents, the way people write them.
+pub fn dollars(cents: u32) -> String {
+    if cents.is_multiple_of(100) {
+        format!("${}", cents / 100)
+    } else {
+        format!("${}.{:02}", cents / 100, cents % 100)
     }
 }
 
@@ -287,6 +484,10 @@ pub enum Why {
     Unclear,
     /// The app was closed in the middle.
     Closed,
+    /// It's done, but nothing says which path to take.
+    Path,
+    /// The run reached its cost limit.
+    Cost,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -307,10 +508,21 @@ pub struct Copy {
     pub angle: Option<String>,
     #[serde(default)]
     pub output: String,
+    /// What this session used on it, in millionths of a dollar.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub spent: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// One time round one stage.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Step {
     pub stage: usize,
@@ -327,6 +539,28 @@ pub struct Step {
     #[serde(default)]
     pub note: Option<String>,
     pub at: u64,
+    /// Still the run's business: working, or waiting for the user. Several
+    /// can be open at once.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub open: bool,
+    /// Why this one waits for the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<Why>,
+    /// The steps that led to it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub from: Vec<usize>,
+    /// The stages it led to; while it's open, the ones it would lead to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub took: Vec<usize>,
+    /// Which way was taken, where there was a choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub way: Option<String>,
+    /// Why that way, in the words of whoever chose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub because: Option<String>,
+    /// The user went on without it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub skipped: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -342,10 +576,12 @@ pub struct Run {
     #[serde(default)]
     pub why: Option<Why>,
     pub steps: Vec<Step>,
-    /// While work goes back and forth with a check: that check's stage. The
-    /// user already said yes to the stages in between.
-    #[serde(default)]
-    pub fixing: Option<usize>,
+    /// What it used so far, in millionths of a dollar.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub spent: u64,
+    /// What it may use, in cents. Starts as the method's; the user can raise it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_cents: Option<u32>,
     /// The main session that started it, if the user didn't.
     #[serde(default)]
     pub main: Option<String>,
@@ -357,6 +593,8 @@ pub struct Run {
 /// already knows the work.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Begin {
+    /// Its place in the run's steps, there already but with no sessions yet.
+    pub step: usize,
     pub stage: usize,
     pub round: u32,
     pub message: Message,
@@ -365,9 +603,10 @@ pub struct Begin {
     pub from_step: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Message {
     /// The stage's own brief.
+    #[default]
     Brief,
     /// The user wants changes.
     Changes(String),
@@ -376,46 +615,238 @@ pub enum Message {
 }
 
 impl Run {
-    fn now(&self) -> Option<&Step> {
-        self.steps.last()
+    pub fn stage_now(&self) -> usize {
+        self.steps
+            .iter()
+            .rev()
+            .find(|s| s.open)
+            .or(self.steps.last())
+            .map(|s| s.stage)
+            .unwrap_or(0)
     }
 
-    pub fn stage_now(&self) -> usize {
-        self.now().map(|s| s.stage).unwrap_or(0)
+    pub fn over(&self) -> bool {
+        matches!(self.state, RunState::Done | RunState::Stopped)
     }
 
     fn rounds_of(&self, stage: usize) -> u32 {
         self.steps.iter().filter(|s| s.stage == stage).count() as u32
     }
 
-    fn wait(&mut self, why: Why) -> Option<Begin> {
-        self.state = RunState::Waiting;
-        self.why = Some(why);
-        None
+    /// Checks of this stage since it last passed. A check that passed and is
+    /// reached again, in a bigger loop, starts counting afresh.
+    fn tries_of(&self, stage: usize) -> u32 {
+        self.steps
+            .iter()
+            .rev()
+            .filter(|s| s.stage == stage)
+            .take_while(|s| s.passed != Some(true))
+            .count() as u32
     }
 
-    fn go(&mut self) {
-        self.state = RunState::Running;
-        self.why = None;
+    fn at_limit(&self) -> bool {
+        self.limit_cents
+            .is_some_and(|c| self.spent >= u64::from(c) * 10_000)
+    }
+
+    /// Work out where the whole run stands from its open steps.
+    fn mark(&mut self) {
+        if self.over() || self.steps.is_empty() {
+            return;
+        }
+        let open = self.steps.iter().any(|s| s.open);
+        let why = self.steps.iter().filter(|s| s.open).find_map(|s| s.why);
+        let due = !self.due().is_empty();
+        (self.state, self.why) = match why {
+            Some(w) => (RunState::Waiting, Some(w)),
+            None if open => (RunState::Running, None),
+            None if due && self.at_limit() => (RunState::Waiting, Some(Why::Cost)),
+            None if due => (RunState::Running, None),
+            None => (RunState::Done, None),
+        };
     }
 
     /// The first stage.
-    pub fn first(&self) -> Begin {
-        Begin {
-            stage: 0,
-            round: 1,
+    pub fn first(&mut self) -> Begin {
+        self.limit_cents = self.method.limit_cents;
+        self.push(0, Vec::new());
+        self.mark();
+        self.begin_of(0)
+    }
+
+    fn push(&mut self, stage: usize, from: Vec<usize>) {
+        self.steps.push(Step {
+            stage,
+            round: self.rounds_of(stage) + 1,
+            from,
+            open: true,
+            at: now_ms(),
+            ..Default::default()
+        });
+    }
+
+    /// Stages that finished work leads to and that haven't started yet, each
+    /// with the steps it comes from.
+    fn due(&self) -> Vec<(usize, Vec<usize>)> {
+        let mut out: Vec<(usize, Vec<usize>)> = Vec::new();
+        for (i, s) in self.steps.iter().enumerate().filter(|(_, s)| !s.open) {
+            for t in &s.took {
+                let started = self.steps[i + 1..]
+                    .iter()
+                    .any(|x| x.stage == *t && x.from.contains(&i));
+                if started {
+                    continue;
+                }
+                match out.iter_mut().find(|(d, _)| d == t) {
+                    Some((_, from)) => from.push(i),
+                    None => out.push((*t, vec![i])),
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// Start every stage that has all it waits for. A stage several paths
+    /// lead to waits for as long as anything still under way can get there;
+    /// a path nobody took is never waited for.
+    pub fn flow(&mut self) -> Vec<Begin> {
+        let mut out = Vec::new();
+        while !self.over() && !self.at_limit() {
+            let due = self.due();
+            let busy: Vec<usize> = self
+                .steps
+                .iter()
+                .filter(|s| s.open)
+                .map(|s| s.stage)
+                .chain(due.iter().map(|d| d.0))
+                .collect();
+            let working: usize = self
+                .steps
+                .iter()
+                .filter(|s| s.open)
+                .map(|s| {
+                    if s.copies.is_empty() {
+                        self.method.stages[s.stage].angles.len().max(1)
+                    } else {
+                        s.copies
+                            .iter()
+                            .filter(|c| c.state == CopyState::Running)
+                            .count()
+                    }
+                })
+                .sum();
+            let next = due.into_iter().find(|(t, _)| {
+                let n = self.method.stages[*t].angles.len().max(1);
+                (working == 0 || working + n <= AT_ONCE)
+                    && !busy.iter().any(|b| self.method.reaches(*b, *t))
+            });
+            let Some((stage, from)) = next else { break };
+            self.push(stage, from);
+            out.push(self.begin_of(self.steps.len() - 1));
+        }
+        self.mark();
+        out
+    }
+
+    /// What the sessions of a step are told and who they are. All of it
+    /// follows from the steps before, so it can be worked out again when the
+    /// app was closed at the wrong moment.
+    pub fn begin_of(&self, at: usize) -> Begin {
+        let step = &self.steps[at];
+        let stage = step.stage;
+        let mut b = Begin {
+            step: at,
+            stage,
+            round: step.round,
             message: Message::Brief,
             sessions: None,
             from_step: 0,
+        };
+        let Some((from, x)) = step.from.first().map(|i| (*i, &self.steps[*i])) else {
+            return b;
+        };
+        let s = &self.method.stages[stage];
+        let sent_back = x.passed == Some(false);
+        if x.stage == stage || sent_back {
+            b.message = if sent_back {
+                Message::Fix(self.found(from))
+            } else {
+                Message::Changes(x.note.clone().unwrap_or_default())
+            };
+            // Once more, in the sessions that did it before.
+            let earlier = self.steps[..at].iter().rposition(|s| s.stage == stage);
+            if let Some(i) = earlier.filter(|_| !(sent_back && s.new_each_round)) {
+                let e = &self.steps[i];
+                b.sessions = Some(match e.picked {
+                    Some(p) => vec![p],
+                    None => (0..e.copies.len()).collect(),
+                });
+            }
+            b.from_step = earlier.unwrap_or(0);
+        } else {
+            b.from_step = from;
+            // Where paths come together there's no one session before.
+            if s.session == Who::Previous && s.angles.len() <= 1 && step.from.len() == 1 {
+                let k = x.picked.unwrap_or(0);
+                b.sessions = x.copies.get(k).map(|_| vec![k]);
+            }
         }
+        // A session at work somewhere else in the run can't take this too.
+        let taken = b.sessions.iter().flatten().any(|k| {
+            let task = self.steps[b.from_step].copies.get(*k).map(|c| &c.task);
+            self.steps
+                .iter()
+                .enumerate()
+                .any(|(j, o)| j != at && o.open && o.copies.iter().any(|c| Some(&c.task) == task))
+        });
+        if taken {
+            b.sessions = None;
+        }
+        b
     }
 
-    /// A session ended a turn. `None` output means it was ended or failed.
-    /// Returns the stage to start next, if the run goes on by itself.
-    pub fn turn_ended(&mut self, task: &str, output: Result<&str, &str>) -> Option<Begin> {
-        let step = self.steps.last_mut()?;
-        let copy = step.copies.iter_mut().find(|c| c.task == task)?;
-        let waiting_at_gate = self.state == RunState::Waiting && self.why == Some(Why::Gate);
+    /// A check's list of problems.
+    fn found(&self, at: usize) -> String {
+        let step = &self.steps[at];
+        let mut found = step
+            .copies
+            .iter()
+            .filter(|c| verdict(&c.output) != Some(true))
+            .map(|c| match &c.angle {
+                Some(a) => format!("From the critic on {}:\n{}", clip(a, 60), c.output),
+                None => c.output.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        if let Some(n) = &step.note {
+            found += &format!("\n\nThe user adds: {n}");
+        }
+        found
+    }
+
+    /// The step a session's words belong to: the newest it worked on.
+    fn step_of(&self, task: &str) -> Option<usize> {
+        self.steps
+            .iter()
+            .rposition(|s| s.copies.iter().any(|c| c.task == task))
+    }
+
+    /// A session ended a turn. `Err` means it was ended or failed.
+    /// Returns the stages to start next, if the run goes on by itself.
+    pub fn turn_ended(&mut self, task: &str, output: Result<&str, &str>) -> Vec<Begin> {
+        let Some(at) = self.step_of(task) else {
+            return Vec::new();
+        };
+        let over = self.over();
+        let step = &mut self.steps[at];
+        // Work that others already build on stays what it was.
+        if !step.open && !(over && step.took.is_empty()) {
+            return Vec::new();
+        }
+        let Some(copy) = step.copies.iter_mut().find(|c| c.task == task) else {
+            return Vec::new();
+        };
         match output {
             Ok(text) => {
                 copy.output = text.trim().to_string();
@@ -426,174 +857,217 @@ impl Run {
                 };
             }
             // Ending a finished session takes nothing away from its result.
-            Err(_) if copy.state != CopyState::Running => return None,
+            Err(_) if copy.state != CopyState::Running => return Vec::new(),
             Err(why) => {
                 copy.output = why.to_string();
                 copy.state = CopyState::Failed;
             }
         }
-        if matches!(self.state, RunState::Done | RunState::Stopped) || waiting_at_gate {
+        if over {
+            return Vec::new();
+        }
+        if step.why == Some(Why::Gate) {
             // Just a talk with the session; its newest reply is the result.
-            return None;
+            self.propose(at);
+            self.mark();
+            return Vec::new();
         }
-        self.settle()
+        self.settle(at)
     }
 
-    /// Look at where the current stage stands and decide.
-    fn settle(&mut self) -> Option<Begin> {
-        let step = self.steps.last()?;
-        let any = |s: CopyState| step.copies.iter().any(|c| c.state == s);
-        if any(CopyState::Running) {
+    /// Look at where a step stands and decide.
+    pub fn settle(&mut self, at: usize) -> Vec<Begin> {
+        let step = &mut self.steps[at];
+        if step.open && !step.copies.is_empty() {
+            let any = |s: CopyState| step.copies.iter().any(|c| c.state == s);
+            let (running, needs, failed) = (
+                any(CopyState::Running),
+                any(CopyState::Needs),
+                any(CopyState::Failed),
+            );
             // One of several asked something: say so now, the rest carry on.
-            return if any(CopyState::Needs) {
-                self.wait(Why::Needs)
-            } else {
-                self.go();
-                None
+            step.why = match () {
+                _ if needs => Some(Why::Needs),
+                _ if running => None,
+                _ if failed && step.copies.iter().any(|c| c.output == AT_LIMIT) => Some(Why::Cost),
+                _ if failed => Some(Why::Failed),
+                _ => None,
             };
+            if step.why.is_none() && !running {
+                let stage = step.stage;
+                match self.method.stages[stage].gate {
+                    Gate::None => self.go_on(at, None),
+                    Gate::You if self.said_yes(at) => self.go_on(at, None),
+                    Gate::You => {
+                        self.steps[at].why = Some(Why::Gate);
+                        self.propose(at);
+                    }
+                    Gate::Check => self.judge(at),
+                }
+            }
         }
-        if any(CopyState::Needs) {
-            return self.wait(Why::Needs);
-        }
-        if any(CopyState::Failed) {
-            return self.wait(Why::Failed);
-        }
-        let stage = step.stage;
-        match self.method.stages[stage].gate {
-            Gate::None => self.next(),
-            Gate::You if self.fixing.is_some_and(|c| stage < c) => self.next(),
-            Gate::You => self.wait(Why::Gate),
-            Gate::Check => self.judge(),
-        }
+        self.flow()
     }
 
-    fn judge(&mut self) -> Option<Begin> {
-        let at = self.steps.len() - 1;
+    /// While work goes back and forth with a check, the user already said yes
+    /// to the stages in between.
+    fn said_yes(&self, at: usize) -> bool {
+        let stage = self.steps[at].stage;
+        let mut todo = self.steps[at].from.clone();
+        let mut seen = Vec::new();
+        while let Some(i) = todo.pop() {
+            if seen.contains(&i) {
+                continue;
+            }
+            seen.push(i);
+            let s = &self.steps[i];
+            if s.passed == Some(false) && self.method.reaches(stage, s.stage) {
+                return true;
+            }
+            todo.extend(&s.from);
+        }
+        false
+    }
+
+    fn judge(&mut self, at: usize) {
         let step = &self.steps[at];
         let stage = step.stage;
         let verdicts: Vec<Option<bool>> = step.copies.iter().map(|c| verdict(&c.output)).collect();
         if verdicts.iter().all(|v| *v == Some(true)) {
             self.steps[at].passed = Some(true);
-            self.fixing = None;
-            return self.next();
-        }
-        if verdicts.contains(&Some(false)) {
+            self.go_on(at, None);
+        } else if verdicts.contains(&Some(false)) {
             self.steps[at].passed = Some(false);
-            if self.rounds_of(stage) >= self.method.stages[stage].rounds {
-                return self.wait(Why::Rounds);
+            if self.tries_of(stage) >= self.method.stages[stage].rounds
+                || self.steps.len() >= MAX_STEPS
+            {
+                self.steps[at].why = Some(Why::Rounds);
+            } else {
+                self.send_back(at);
             }
-            return self.send_back();
+        } else {
+            self.steps[at].why = Some(Why::Unclear);
         }
-        self.wait(Why::Unclear)
     }
 
     /// Hand a check's problems to the stage it sends work back to.
-    fn send_back(&mut self) -> Option<Begin> {
-        let step = self.steps.last()?;
-        let stage = step.stage;
+    fn send_back(&mut self, at: usize) {
+        let stage = self.steps[at].stage;
         let back = self.method.stages[stage]
             .back_to
             .as_deref()
             .and_then(|b| self.method.stage(b))
+            // On another path than the one it names, the work goes back to
+            // whoever did it on this one.
+            .filter(|b| self.steps[..at].iter().any(|s| s.stage == *b))
+            .or_else(|| self.steps[at].from.last().map(|i| self.steps[*i].stage))
             .unwrap_or(0);
-        let found: Vec<String> = step
+        let step = &mut self.steps[at];
+        step.passed = Some(false);
+        step.took = vec![back];
+        step.way = None;
+        step.because = None;
+        step.open = false;
+        step.why = None;
+    }
+
+    /// Which way the work itself says to go, where there's a choice.
+    fn propose(&mut self, at: usize) {
+        let step = &self.steps[at];
+        let stage = step.stage;
+        if !self.method.chooses(stage) {
+            let after = self.method.after(stage);
+            self.steps[at].took = after;
+            return;
+        }
+        let ways = self.method.stages[stage].next.clone().unwrap_or_default();
+        let named: Vec<Option<(usize, Option<String>)>> = step
             .copies
             .iter()
-            .filter(|c| verdict(&c.output) != Some(true))
-            .map(|c| match &c.angle {
-                Some(a) => format!("From the critic on {}:\n{}", clip(a, 60), c.output),
-                None => c.output.clone(),
-            })
+            .enumerate()
+            .filter(|(k, _)| step.picked.is_none_or(|p| p == *k))
+            .map(|(_, c)| path_named(&c.output, &ways))
             .collect();
-        let found = found.join("\n\n");
-        self.fixing = Some(stage);
-        self.go();
-        Some(self.again(back, Message::Fix(found)))
-    }
-
-    /// Do a stage once more, in the sessions that did it before.
-    fn again(&self, stage: usize, message: Message) -> Begin {
-        let from = self.steps.iter().rposition(|s| s.stage == stage);
-        let new = self.method.stages[stage].new_each_round && matches!(message, Message::Fix(_));
-        let sessions = from.filter(|_| !new).map(|i| {
-            let s = &self.steps[i];
-            match s.picked {
-                Some(p) => vec![p],
-                None => (0..s.copies.len()).collect(),
-            }
+        let first = named.first().cloned().flatten();
+        let agreed = first.filter(|(i, _)| {
+            named
+                .iter()
+                .all(|n| n.as_ref().is_some_and(|(j, _)| j == i))
         });
-        Begin {
-            stage,
-            round: self.rounds_of(stage) + 1,
-            message,
-            sessions,
-            from_step: from.unwrap_or(0),
-        }
+        let (way, because) = match agreed {
+            Some((i, why)) => (Some(i), why),
+            None => (
+                ways.iter().position(Way::otherwise),
+                Some(
+                    if named.iter().flatten().count() > 1 {
+                        "The sessions didn't agree on a path."
+                    } else {
+                        "It didn't name one of the other paths."
+                    }
+                    .to_string(),
+                ),
+            ),
+        };
+        self.take(at, way, because);
     }
 
-    /// The stage after the current one, or the end.
-    fn next(&mut self) -> Option<Begin> {
-        let stage = self.stage_now() + 1;
-        if stage >= self.method.stages.len() {
-            self.state = RunState::Done;
-            self.why = None;
-            self.fixing = None;
-            return None;
-        }
-        self.go();
-        let s = &self.method.stages[stage];
-        let from_step = self.steps.len() - 1;
-        let last = &self.steps[from_step];
-        let round = self.rounds_of(stage) + 1;
-        let sessions = (s.session == Who::Previous && s.angles.len() <= 1)
-            .then(|| vec![last.picked.unwrap_or(0)]);
-        Some(Begin {
-            stage,
-            round,
-            message: Message::Brief,
-            sessions,
-            from_step,
-        })
+    fn take(&mut self, at: usize, way: Option<usize>, because: Option<String>) {
+        let w = way.and_then(|i| {
+            self.method.stages[self.steps[at].stage]
+                .next
+                .as_ref()?
+                .get(i)
+                .cloned()
+        });
+        let to = w
+            .as_ref()
+            .and_then(|w| w.to.as_deref())
+            .and_then(|t| self.method.stage(t));
+        let step = &mut self.steps[at];
+        step.took = to.into_iter().collect();
+        step.because = because.filter(|_| w.is_some());
+        step.way = w.map(|w| w.name);
     }
 
-    /// The user says yes at a gate, with a pick when there were several.
-    pub fn approve(&mut self, pick: Option<usize>, note: &str) -> Result<Option<Begin>, String> {
-        if self.state != RunState::Waiting {
+    /// Close a step and head for what comes after it. Without a way to take,
+    /// it stays open and asks.
+    fn go_on(&mut self, at: usize, path: Option<usize>) {
+        match path {
+            Some(_) => self.take(at, path, Some("You chose it.".into())),
+            None => self.propose(at),
+        }
+        let step = &mut self.steps[at];
+        if self.method.chooses(step.stage) && step.way.is_none() {
+            step.why = Some(Why::Path);
+            return;
+        }
+        step.open = false;
+        step.why = None;
+    }
+
+    /// The step the user means: the one they name, or the only one waiting.
+    fn asked(&self, step: Option<usize>) -> Result<usize, String> {
+        if self.over() {
             return Err("Nothing here is waiting for you.".into());
         }
-        let step = self.steps.last_mut().ok_or("This run has no steps yet.")?;
-        if step.copies.iter().any(|c| c.state == CopyState::Running) {
-            return Err("It's still working. Wait for it to finish, or stop the run.".into());
-        }
-        let several = step.copies.len() > 1;
-        let gate = self.method.stages[step.stage].gate;
-        if several && gate == Gate::You {
-            match pick {
-                Some(p) if p < step.copies.len() => step.picked = Some(p),
-                _ => return Err("Pick the one to go on with.".into()),
+        let waits = |i: &usize| self.steps[*i].open && self.steps[*i].why.is_some();
+        let at = match step {
+            Some(i) if i < self.steps.len() && waits(&i) => i,
+            Some(_) => return Err("That stage isn't waiting for you any more.".into()),
+            None => {
+                let mut all = (0..self.steps.len()).filter(waits);
+                match (all.next(), all.next()) {
+                    (Some(i), None) => i,
+                    (None, _) => return Err("Nothing here is waiting for you.".into()),
+                    _ => {
+                        return Err(
+                            "More than one stage waits for you. Open the run and pick which."
+                                .into(),
+                        )
+                    }
+                }
             }
-        }
-        step.note = Some(note.trim().to_string()).filter(|n| !n.is_empty());
-        if gate == Gate::Check {
-            // The user overrules the check.
-            step.passed = Some(true);
-        }
-        self.fixing = None;
-        Ok(self.next())
-    }
-
-    /// The user wants changes before it goes on.
-    pub fn change(&mut self, pick: Option<usize>, note: &str) -> Result<Begin, String> {
-        if self.state != RunState::Waiting {
-            return Err("Nothing here is waiting for you.".into());
-        }
-        let note = note.trim();
-        let at = self
-            .steps
-            .len()
-            .checked_sub(1)
-            .ok_or("This run has no steps yet.")?;
-        let stage = self.steps[at].stage;
+        };
         if self.steps[at]
             .copies
             .iter()
@@ -601,54 +1075,187 @@ impl Run {
         {
             return Err("It's still working. Wait for it to finish, or stop the run.".into());
         }
+        Ok(at)
+    }
+
+    /// The user says yes at a gate, with a pick when there were several and
+    /// a path when there's a choice.
+    pub fn approve(
+        &mut self,
+        step: Option<usize>,
+        pick: Option<usize>,
+        path: Option<&str>,
+        note: &str,
+    ) -> Result<Vec<Begin>, String> {
+        let at = self.asked(step)?;
+        let stage = self.steps[at].stage;
+        if self.steps[at].copies.is_empty() {
+            return Err("This stage hasn't started yet. Try it again first.".into());
+        }
+        let several = self.steps[at].copies.len() > 1;
+        let gate = self.method.stages[stage].gate;
+        if several && gate == Gate::You {
+            match pick {
+                Some(p) if p < self.steps[at].copies.len() => self.steps[at].picked = Some(p),
+                _ => return Err("Pick the one to go on with.".into()),
+            }
+        }
+        let path = match path.map(str::trim).filter(|p| !p.is_empty()) {
+            Some(p) if self.method.chooses(stage) => Some(
+                self.method.stages[stage]
+                    .next
+                    .iter()
+                    .flatten()
+                    .position(|w| w.name.eq_ignore_ascii_case(p))
+                    .ok_or_else(|| format!("There's no path called \"{p}\" here."))?,
+            ),
+            _ => None,
+        };
+        // Their agreeing with what the work said isn't a choice of their own.
+        let path = path.filter(|p| {
+            self.steps[at].way.as_deref()
+                != self.method.stages[stage]
+                    .next
+                    .as_ref()
+                    .map(|w| w[*p].name.as_str())
+        });
+        let note = Some(note.trim().to_string()).filter(|n| !n.is_empty());
+        self.steps[at].note = note;
+        if gate == Gate::Check {
+            // The user overrules the check.
+            self.steps[at].passed = Some(true);
+        }
+        self.go_on(at, path);
+        if self.steps[at].open {
+            return Err("Pick which path to take.".into());
+        }
+        Ok(self.flow())
+    }
+
+    /// The user wants changes before it goes on.
+    pub fn change(
+        &mut self,
+        step: Option<usize>,
+        pick: Option<usize>,
+        note: &str,
+    ) -> Result<Vec<Begin>, String> {
+        let at = self.asked(step)?;
+        let note = note.trim();
+        let stage = self.steps[at].stage;
         if self.method.stages[stage].gate == Gate::Check {
             // Changes after a check go to whoever does the work.
             if !note.is_empty() {
                 self.steps[at].note = Some(note.to_string());
             }
-            let mut b = self.send_back().ok_or("There's nothing to send back.")?;
-            if let (Message::Fix(f), false) = (&mut b.message, note.is_empty()) {
-                *f = format!("{f}\n\nThe user adds: {note}");
-            }
-            return Ok(b);
+            self.send_back(at);
+            return Ok(self.flow());
         }
         if note.is_empty() {
             return Err("Say what should change.".into());
         }
-        if let Some(p) = pick.filter(|p| *p < self.steps[at].copies.len()) {
-            self.steps[at].picked = Some(p);
+        let step = &mut self.steps[at];
+        if let Some(p) = pick.filter(|p| *p < step.copies.len()) {
+            step.picked = Some(p);
         }
-        self.go();
-        Ok(self.again(stage, Message::Changes(note.to_string())))
+        step.note = Some(note.to_string());
+        step.took = vec![stage];
+        step.way = None;
+        step.because = None;
+        step.open = false;
+        step.why = None;
+        Ok(self.flow())
     }
 
-    /// The sessions of the current stage that didn't finish, to try again.
-    fn unfinished(&self) -> Vec<usize> {
-        self.now()
-            .map(|s| {
-                (0..s.copies.len())
-                    .filter(|i| {
-                        matches!(s.copies[*i].state, CopyState::Failed | CopyState::Running)
-                    })
-                    .collect()
+    /// Would the run have anything left without this step? Only then can the
+    /// user go on without it.
+    pub fn can_skip(&self, at: usize) -> bool {
+        let others = self
+            .steps
+            .iter()
+            .enumerate()
+            .any(|(i, s)| s.open && i != at)
+            || !self.due().is_empty();
+        self.steps
+            .get(at)
+            .is_some_and(|s| s.open && s.why.is_some())
+            && others
+    }
+
+    /// Go on without a path that failed or isn't wanted any more.
+    pub fn skip(&mut self, step: Option<usize>) -> Result<Vec<Begin>, String> {
+        let at = self.asked(step)?;
+        if !self.can_skip(at) {
+            return Err("Nothing else is under way in this run. Stop it instead.".into());
+        }
+        let step = &mut self.steps[at];
+        step.skipped = true;
+        step.took.clear();
+        step.way = None;
+        step.because = None;
+        step.open = false;
+        step.why = None;
+        Ok(self.flow())
+    }
+
+    /// Steps with sessions that failed or were cut off, or that never got any.
+    fn broken(&self) -> Vec<usize> {
+        (0..self.steps.len())
+            .filter(|i| {
+                let s = &self.steps[*i];
+                s.open
+                    && s.why.is_some()
+                    && (s.copies.is_empty()
+                        || s.copies.iter().any(|c| c.state == CopyState::Failed))
             })
-            .unwrap_or_default()
+            .collect()
     }
 
     /// The app closed while it ran.
     fn found_after_restart(&mut self) {
-        let cut_off = self
-            .now()
-            .is_some_and(|s| s.copies.iter().any(|c| c.state == CopyState::Running));
-        if self.state == RunState::Running || (self.state == RunState::Waiting && cut_off) {
+        self.catch_up();
+        if self.over() {
+            return;
+        }
+        for s in self.steps.iter_mut().filter(|s| s.open) {
+            let cut_off =
+                s.copies.is_empty() || s.copies.iter().any(|c| c.state == CopyState::Running);
+            if !cut_off {
+                continue;
+            }
+            s.why = Some(Why::Closed);
+            for c in &mut s.copies {
+                if c.state == CopyState::Running {
+                    c.state = CopyState::Failed;
+                }
+            }
+        }
+        self.mark();
+        if self.state == RunState::Running {
+            // Between two stages, with nothing left that would move it on.
             self.state = RunState::Waiting;
             self.why = Some(Why::Closed);
+        }
+    }
+
+    /// Runs saved before methods had paths: one step after the other, and
+    /// only the last one could be under way.
+    fn catch_up(&mut self) {
+        let old = self
+            .steps
+            .iter()
+            .all(|s| !s.open && s.from.is_empty() && s.took.is_empty());
+        if !old {
+            return;
+        }
+        for i in 1..self.steps.len() {
+            self.steps[i].from = vec![i - 1];
+            self.steps[i - 1].took = vec![self.steps[i].stage];
+        }
+        if !self.over() {
+            let why = self.why;
             if let Some(s) = self.steps.last_mut() {
-                for c in &mut s.copies {
-                    if c.state == CopyState::Running {
-                        c.state = CopyState::Failed;
-                    }
-                }
+                s.open = true;
+                s.why = why;
             }
         }
     }
@@ -656,10 +1263,20 @@ impl Run {
     /// What earlier stages came to, for a session that wasn't there.
     fn material(&self, stage: usize, skip_task: Option<&str>) -> String {
         let mut parts: Vec<(String, String)> = Vec::new();
-        for (i, s) in self.method.stages.iter().enumerate().take(stage) {
+        for (i, s) in self.method.stages.iter().enumerate() {
+            if !self.method.reaches(i, stage) {
+                continue;
+            }
             let Some(step) = self.steps.iter().rev().find(|x| x.stage == i) else {
                 continue;
             };
+            if step.skipped {
+                parts.push((
+                    s.name.clone(),
+                    "This didn't finish, and the user went on without it.".into(),
+                ));
+                continue;
+            }
             for (k, c) in step.copies.iter().enumerate() {
                 if step.picked.is_some_and(|p| p != k) || c.output.is_empty() {
                     continue;
@@ -730,10 +1347,42 @@ impl Run {
         }
         if s.reads_only {
             o += "- Don't create, change or delete any files.\n";
+        } else {
+            let beside: Vec<String> = self
+                .method
+                .beside(b.stage)
+                .into_iter()
+                .filter(|i| !self.method.stages[*i].reads_only)
+                .map(|i| self.method.stages[i].name.clone())
+                .collect();
+            if !beside.is_empty() {
+                o += &format!("- Other sessions may be at work in the same folder right now, on: {}. Change only the files your own job needs, and leave theirs alone.\n", beside.join(", "));
+            }
+        }
+        if !s.skills.is_empty() {
+            o += &format!(
+                "- Use {} for this, with the Skill tool.\n",
+                skill_names(&s.skills)
+            );
         }
         o += "- Your last message is passed on, so it has to make sense to someone who sees nothing else.\n- If you can't go on without an answer from the user, stop and end your message with a line that starts with NEEDS: and the question.\n";
         if s.gate == Gate::Check {
             o += "- End your message with one line: VERDICT: pass when nothing important is wrong, or VERDICT: fix when something is, with a numbered list of the problems above it, worst first. Don't hold work back over taste.\n";
+        }
+        if self.method.chooses(b.stage) {
+            o += &format!("- What comes next depends on what you found. {} one line: PATH: and the name of the path that fits, then a comma and why, in a few words. The paths:\n",
+                if s.gate == Gate::Check { "When it passes, put above the verdict" } else { "End your message with" });
+            for w in s.next.iter().flatten() {
+                o += &format!(
+                    "  - {}: {}\n",
+                    w.name,
+                    if w.otherwise() {
+                        "none of the others fits"
+                    } else {
+                        &w.when
+                    }
+                );
+            }
         }
         o
     }
@@ -751,28 +1400,76 @@ impl Run {
 
     /// One line on where it stands, for the main session.
     fn status(&self) -> String {
-        let s = &self.method.stages[self.stage_now()];
-        let place = format!(
-            "stage {} of {} ({})",
-            self.stage_now() + 1,
-            self.method.stages.len(),
-            s.name
-        );
-        match (self.state, self.why) {
-            (RunState::Running, _) => format!("working on {place}"),
-            (RunState::Done, _) => "finished".into(),
-            (RunState::Stopped, _) => format!("stopped by the user at {place}"),
-            (_, Some(Why::Gate)) => format!("waiting for the user to approve {place}"),
-            (_, Some(Why::Needs)) => format!("a session has a question for the user at {place}"),
-            (_, Some(Why::Failed)) => format!("a session failed at {place}"),
-            (_, Some(Why::Rounds)) => format!(
-                "the check at {place} still finds problems after {} rounds",
-                s.rounds
-            ),
-            (_, Some(Why::Unclear)) => format!("the check at {place} gave no clear pass or fix"),
-            (_, Some(Why::Closed)) => format!("paused at {place} because the app was closed"),
-            _ => format!("waiting at {place}"),
+        if self.over() || self.steps.is_empty() {
+            return match self.state {
+                RunState::Stopped => {
+                    format!("stopped by the user at {}", self.place(self.stage_now()))
+                }
+                _ => "finished".into(),
+            };
         }
+        let mut all: Vec<String> = self
+            .steps
+            .iter()
+            .filter(|s| s.open)
+            .map(|s| self.step_status(s))
+            .collect();
+        if self.at_limit() {
+            all.push(format!(
+                "at its cost limit of {}, so nothing new starts until the user raises it",
+                dollars(self.limit_cents.unwrap_or(0))
+            ));
+        } else if all.is_empty() {
+            all.push("paused because the app was closed".into());
+        }
+        all.join("; ")
+    }
+
+    fn place(&self, stage: usize) -> String {
+        format!(
+            "stage {} of {} ({})",
+            stage + 1,
+            self.method.stages.len(),
+            self.method.stages[stage].name
+        )
+    }
+
+    fn step_status(&self, step: &Step) -> String {
+        let place = self.place(step.stage);
+        match step.why {
+            None => format!("working on {place}"),
+            Some(Why::Gate) => format!("waiting for the user to approve {place}"),
+            Some(Why::Needs) => format!("a session has a question for the user at {place}"),
+            Some(Why::Failed) => format!("a session failed at {place}"),
+            Some(Why::Rounds) => format!(
+                "the check at {place} still finds problems after {} rounds",
+                self.tries_of(step.stage)
+            ),
+            Some(Why::Unclear) => format!("the check at {place} gave no clear pass or fix"),
+            Some(Why::Closed) => format!("paused at {place} because the app was closed"),
+            Some(Why::Path) => format!("waiting for the user to pick a path after {place}"),
+            Some(Why::Cost) => format!("{place} stopped at the run's cost limit"),
+        }
+    }
+
+    /// How the work got where it is, stage by stage.
+    fn paths_taken(&self) -> String {
+        self.steps
+            .iter()
+            .filter(|s| !s.open)
+            .filter_map(|s| {
+                let w = s.way.as_ref()?;
+                Some(format!(
+                    "After {} it took the path \"{w}\"{}",
+                    self.method.stages[s.stage].name,
+                    s.because
+                        .as_ref()
+                        .map(|b| format!(" ({})", b.trim_end_matches('.')))
+                        .unwrap_or_default()
+                ))
+            })
+            .collect::<Vec<_>>()
+            .join(". ")
     }
 }
 
@@ -804,6 +1501,39 @@ pub fn needs(text: &str) -> Option<&str> {
                 "none" | "nothing" | "n/a"
             )
     })
+}
+
+/// Which way a session's answer names, and what it said about why. The
+/// longest name wins, so "Bug" doesn't take what was meant for "Bug fix".
+pub fn path_named(text: &str, ways: &[Way]) -> Option<(usize, Option<String>)> {
+    let said = marked(text, "PATH:")?.trim_start_matches(|c: char| "\"'“‘[(".contains(c));
+    let low = said.to_lowercase();
+    let (i, len) = ways
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| !w.name.is_empty())
+        .filter_map(|(i, w)| {
+            let name = w.name.to_lowercase();
+            let rest = low.strip_prefix(&name)?;
+            // The whole name, not the start of a longer word.
+            (!rest.starts_with(char::is_alphanumeric)).then_some((i, name.chars().count()))
+        })
+        .max_by_key(|(_, n)| *n)?;
+    let mut why: String = said.chars().skip(len).collect();
+    loop {
+        let t = why
+            .trim_start_matches(|c: char| c.is_whitespace() || "*_`\"'”’]),.:;-–—".contains(c))
+            .to_string();
+        let t = match t.get(..8) {
+            Some(b) if b.eq_ignore_ascii_case("because ") => t[8..].to_string(),
+            _ => t,
+        };
+        if t == why {
+            break;
+        }
+        why = t;
+    }
+    Some((i, Some(clip(&why, 300)).filter(|w| !w.is_empty())))
 }
 
 /// What a check decided.
@@ -949,9 +1679,12 @@ fn with_run<T>(
     let (out, run) = {
         let mut runs = core.runs.lock().unwrap();
         let r = runs.0.get_mut(id).ok_or("That run is gone.")?;
-        let out = f(r)?;
-        r.updated = now_ms();
-        (out, r.clone())
+        // A refusal changes nothing, not even half.
+        let mut new = r.clone();
+        let out = f(&mut new)?;
+        new.updated = now_ms();
+        *r = new.clone();
+        (out, new)
     };
     save(app, core, &run);
     Ok(out)
@@ -999,7 +1732,7 @@ pub fn start(
     if !folder.is_dir() {
         return Err(format!("The folder {} doesn't exist.", folder.display()));
     }
-    let method = method.check()?;
+    let method = method.check()?.tightened(core.settings().default_level);
     let name = match name.trim() {
         "" => {
             let first = idea.lines().next().unwrap_or(idea);
@@ -1013,7 +1746,7 @@ pub fn start(
         n => n.chars().take(60).collect(),
     };
     let now = now_ms();
-    let run = Run {
+    let mut run = Run {
         id: new_id(),
         name,
         idea: idea.to_string(),
@@ -1022,14 +1755,16 @@ pub fn start(
         state: RunState::Running,
         why: None,
         steps: Vec::new(),
-        fixing: None,
+        spent: 0,
+        limit_cents: None,
         main,
         created: now,
         updated: now,
     };
     let id = run.id.clone();
-    core.runs.lock().unwrap().0.insert(id.clone(), run.clone());
-    if let Err(e) = begin(app, core, &id, run.first()) {
+    let first = run.first();
+    core.runs.lock().unwrap().0.insert(id.clone(), run);
+    if let Err(e) = begin(app, core, &id, first) {
         core.runs.lock().unwrap().0.remove(&id);
         let _ = app.emit("run-deleted", json!({ "id": id }));
         return Err(e);
@@ -1037,11 +1772,24 @@ pub fn start(
     get(core, &id)
 }
 
+/// Start the stages the run goes on to. One that can't start waits for the
+/// user and leaves the others be.
+fn begin_all(app: &AppHandle, core: &Arc<Core>, id: &str, all: Vec<Begin>) -> Result<(), String> {
+    let mut first = Ok(());
+    for b in all {
+        let step = b.step;
+        if let Err(e) = begin(app, core, id, b) {
+            stuck(app, core, id, step, &e);
+            first = first.and(Err(e));
+        }
+    }
+    first
+}
+
 /// Start a stage: make or find its sessions, note them, then brief them.
 fn begin(app: &AppHandle, core: &Arc<Core>, id: &str, b: Begin) -> Result<(), String> {
     let run = get(core, id)?;
     let stage = run.method.stages[b.stage].clone();
-    let level = core.settings().default_level;
     let old: Vec<Copy> = run
         .steps
         .get(b.from_step)
@@ -1057,21 +1805,21 @@ fn begin(app: &AppHandle, core: &Arc<Core>, id: &str, b: Begin) -> Result<(), St
             b.sessions = None;
         }
     }
+    let copy = |task: String, angle: Option<String>| Copy {
+        task,
+        state: CopyState::Running,
+        angle,
+        output: String::new(),
+        spent: 0,
+    };
     let mut copies = Vec::new();
     match &b.sessions {
         Some(ix) => {
             for i in ix {
                 let c = &old[*i];
-                if !stage.reads_only {
-                    lift_reads_only(app, core, &c.task)?;
-                }
+                fit(app, core, &run, &stage, &c.task)?;
                 core.update_task(app, &c.task, true, |t| t.archived = false);
-                copies.push(Copy {
-                    task: c.task.clone(),
-                    state: CopyState::Running,
-                    angle: c.angle.clone(),
-                    output: String::new(),
-                });
+                copies.push(copy(c.task.clone(), c.angle.clone()));
             }
         }
         None => {
@@ -1103,21 +1851,16 @@ fn begin(app: &AppHandle, core: &Arc<Core>, id: &str, b: Begin) -> Result<(), St
                         mode: Mode::Chat,
                         backend: Backend::Native,
                         model: stage.model.clone(),
-                        level,
+                        level: core.settings().default_level,
                         parent: run.main.clone(),
                     })
                     .map_err(|e| e.to_string())?;
                 core.update_task(app, &task.id, false, |t| {
                     t.goal = Some(clip(&run.idea, 300));
                     t.run = Some(run.id.clone());
-                    t.reads_only = stage.reads_only;
                 });
-                copies.push(Copy {
-                    task: task.id,
-                    state: CopyState::Running,
-                    angle: stage.angles.get(i).cloned(),
-                    output: String::new(),
-                });
+                fit(app, core, &run, &stage, &task.id)?;
+                copies.push(copy(task.id, stage.angles.get(i).cloned()));
             }
         }
     }
@@ -1130,22 +1873,18 @@ fn begin(app: &AppHandle, core: &Arc<Core>, id: &str, b: Begin) -> Result<(), St
         })
         .collect();
     // Noted before anything is sent, so a quick answer finds its place.
-    with_run(app, core, id, |r| {
-        r.state = RunState::Running;
-        r.why = None;
-        r.steps.push(Step {
-            stage: b.stage,
-            round: b.round,
-            copies,
-            passed: None,
-            picked: None,
-            note: None,
-            at: now_ms(),
-        });
-        Ok(())
+    let go = with_run(app, core, id, |r| {
+        let s = r.steps.get_mut(b.step).ok_or("That run is gone.")?;
+        s.copies = copies;
+        s.why = None;
+        s.at = now_ms();
+        r.mark();
+        Ok(!r.over())
     })?;
-    for (task, text) in texts {
-        tell(app, core, id, &stage.name, &task, &text);
+    if go {
+        for (task, text) in texts {
+            tell(app, core, id, &stage.name, &task, &text);
+        }
     }
     Ok(())
 }
@@ -1158,26 +1897,111 @@ fn tell(app: &AppHandle, core: &Arc<Core>, run: &str, stage: &str, task: &str, t
     }
 }
 
-/// A session that only read may now write: its process restarts with the
-/// full set of tools and the same conversation.
-fn lift_reads_only(app: &AppHandle, core: &Arc<Core>, task: &str) -> Result<(), String> {
-    if !core.task(task)?.reads_only {
-        return Ok(());
+/// Give a session what this stage asks for. One that's open already starts
+/// again with the same conversation when something changed, because Claude
+/// Code takes these only at the start.
+fn fit(
+    app: &AppHandle,
+    core: &Arc<Core>,
+    run: &Run,
+    stage: &Stage,
+    task: &str,
+) -> Result<(), String> {
+    let old = core.task(task)?;
+    let budget = run.share();
+    let mut new = old.clone();
+    new.reads_only = stage.reads_only;
+    new.off = stage
+        .off
+        .iter()
+        .map(|o| {
+            match o {
+                Off::Commands => "commands",
+                Off::Web => "web",
+                Off::Helpers => "helpers",
+            }
+            .to_string()
+        })
+        .collect();
+    new.effort = stage.effort.clone();
+    new.allow = stage.allow.clone();
+    new.skills = stage.skills.clone();
+    new.level = stage.level.unwrap_or(core.settings().default_level);
+    new.budget_usd = budget;
+    if stage.model.is_some() {
+        new.model = stage.model.clone();
     }
-    core.update_task(app, task, false, |t| t.reads_only = false);
-    if let Some(run) = core.chats.lock().unwrap().remove(task) {
-        let s = run.session.clone();
-        tauri::async_runtime::spawn(async move { s.kill().await });
+    // A limit is counted from when the session's process started.
+    let restart = budget.is_some()
+        || (new.reads_only, &new.off, &new.effort, &new.model)
+            != (old.reads_only, &old.off, &old.effort, &old.model)
+        || old.budget_usd.is_some();
+    core.update_task(app, task, false, |t| {
+        t.reads_only = new.reads_only;
+        t.off = new.off;
+        t.effort = new.effort;
+        t.allow = new.allow;
+        t.skills = new.skills;
+        t.level = new.level;
+        t.budget_usd = new.budget_usd;
+        t.model = new.model;
+    });
+    if restart {
+        if let Some(run) = core.chats.lock().unwrap().remove(task) {
+            let s = run.session.clone();
+            tauri::async_runtime::spawn(async move { s.kill().await });
+        }
     }
     Ok(())
 }
 
-/// A session ended a turn, or ended. Called for every session; only those in
-/// a run's current stage matter here.
-pub fn finished(app: &AppHandle, core: &Arc<Core>, task: &str, r: &TurnResult) {
+impl Run {
+    /// What one session may use of what's left under the limit, in dollars:
+    /// an equal part for each at work now. Claude Code stops itself there, so
+    /// one long turn can't run far past the limit.
+    fn share(&self) -> Option<f64> {
+        let limit = u64::from(self.limit_cents?) * 10_000;
+        let working: usize = self
+            .steps
+            .iter()
+            .filter(|s| s.open)
+            .map(|s| match s.copies.len() {
+                0 => self.method.stages[s.stage].angles.len().max(1),
+                _ => s
+                    .copies
+                    .iter()
+                    .filter(|c| c.state == CopyState::Running)
+                    .count(),
+            })
+            .sum();
+        let left = limit.saturating_sub(self.spent) as f64 / DOLLAR;
+        Some((left / working.max(1) as f64).max(0.05))
+    }
+}
+
+/// A session ended a turn, or ended. Called for every session; only those a
+/// run is waiting on matter here. `spent` is what the turn used, in dollars.
+pub fn finished(app: &AppHandle, core: &Arc<Core>, task: &str, r: &TurnResult, spent: f64) {
+    let Some(id) = core.task(task).ok().and_then(|t| t.run) else {
+        return;
+    };
+    if spent > 0.0 {
+        let _ = with_run(app, core, &id, |r| {
+            r.used(task, (spent * DOLLAR).round() as u64);
+            Ok(())
+        });
+    }
     let text = crate::style::clean(r.result.as_deref().unwrap_or(""));
     // An interrupted turn has an error subtype but may not say is_error.
-    if r.is_error || r.subtype.starts_with("error") {
+    if r.subtype == "error_max_budget_usd" {
+        // It would refuse every next message; the next one starts it again
+        // with what's allowed by then.
+        if let Some(c) = core.chats.lock().unwrap().remove(task) {
+            let s = c.session.clone();
+            tauri::async_runtime::spawn(async move { s.kill().await });
+        }
+        turn_ended(app, core, task, Err(AT_LIMIT));
+    } else if r.is_error || r.subtype.starts_with("error") {
         turn_ended(
             app,
             core,
@@ -1193,30 +2017,47 @@ pub fn finished(app: &AppHandle, core: &Arc<Core>, task: &str, r: &TurnResult) {
     }
 }
 
+/// Change a run, start what comes next, and say what now waits for the user.
+fn play(
+    app: &AppHandle,
+    core: &Arc<Core>,
+    id: &str,
+    f: impl FnOnce(&mut Run) -> Result<Vec<Begin>, String>,
+) -> Result<(), String> {
+    let mut before = Vec::new();
+    let mut state = None;
+    let next = with_run(app, core, id, |r| {
+        before = r.steps.iter().map(|s| s.why).collect();
+        state = Some((r.state, r.why));
+        f(r)
+    })?;
+    let out = begin_all(app, core, id, next);
+    let r = get(core, id)?;
+    let news: Vec<usize> = (0..r.steps.len())
+        .filter(|i| {
+            let s = &r.steps[*i];
+            // What couldn't start was announced where that happened.
+            s.open
+                && s.why.is_some()
+                && !s.copies.is_empty()
+                && before.get(*i).copied().flatten() != s.why
+        })
+        .collect();
+    for i in &news {
+        announce(app, core, &r, *i);
+    }
+    let ended = r.over() || r.why == Some(Why::Cost);
+    if news.is_empty() && ended && state != Some((r.state, r.why)) {
+        announce(app, core, &r, r.steps.len().saturating_sub(1));
+    }
+    out
+}
+
 pub fn turn_ended(app: &AppHandle, core: &Arc<Core>, task: &str, output: Result<&str, &str>) {
     let Some(id) = core.task(task).ok().and_then(|t| t.run) else {
         return;
     };
-    let mut before = None;
-    let next = with_run(app, core, &id, |r| {
-        before = Some((r.state, r.why));
-        Ok(r.turn_ended(task, output))
-    });
-    match next {
-        Ok(Some(b)) => {
-            if let Err(e) = begin(app, core, &id, b) {
-                stuck(app, core, &id, &e);
-            }
-        }
-        Ok(None) => {
-            if let Ok(r) = get(core, &id) {
-                if before != Some((r.state, r.why)) {
-                    announce(app, core, &r);
-                }
-            }
-        }
-        Err(_) => {}
-    }
+    let _ = play(app, core, &id, |r| Ok(r.turn_ended(task, output)));
 }
 
 /// The user stepped in: a session of a stage that waited is working again.
@@ -1224,42 +2065,60 @@ pub fn talked_to(app: &AppHandle, core: &Arc<Core>, task: &str) {
     let Some(id) = core.task(task).ok().and_then(|t| t.run) else {
         return;
     };
-    let _ = with_run(app, core, &id, |r| {
-        if r.state != RunState::Waiting {
-            return Err(String::new());
-        }
-        let c = r
-            .steps
-            .last_mut()
-            .and_then(|s| s.copies.iter_mut().find(|c| c.task == task))
-            .ok_or("")?;
-        c.state = CopyState::Running;
-        if r.why != Some(Why::Gate) {
-            r.settle();
-        }
-        Ok(())
-    });
+    let _ = with_run(app, core, &id, |r| r.talked_to(task));
 }
 
-fn stuck(app: &AppHandle, core: &Arc<Core>, id: &str, why: &str) {
+impl Run {
+    fn used(&mut self, task: &str, spent: u64) {
+        self.spent += spent;
+        if let Some(at) = self.step_of(task) {
+            if let Some(c) = self.steps[at].copies.iter_mut().find(|c| c.task == task) {
+                c.spent += spent;
+            }
+        }
+    }
+
+    fn talked_to(&mut self, task: &str) -> Result<(), String> {
+        let at = self.step_of(task).ok_or("")?;
+        let step = &mut self.steps[at];
+        if self.state != RunState::Waiting || !step.open || step.why.is_none() {
+            return Err(String::new());
+        }
+        let c = step.copies.iter_mut().find(|c| c.task == task).ok_or("")?;
+        c.state = CopyState::Running;
+        if step.why != Some(Why::Gate) {
+            let asked = step.copies.iter().any(|c| c.state == CopyState::Needs);
+            step.why = asked.then_some(Why::Needs);
+        }
+        self.mark();
+        Ok(())
+    }
+}
+
+fn stuck(app: &AppHandle, core: &Arc<Core>, id: &str, step: usize, why: &str) {
     let r = with_run(app, core, id, |r| {
-        r.wait(Why::Failed);
+        if let Some(s) = r.steps.get_mut(step) {
+            s.why = Some(Why::Failed);
+            s.note = Some(format!("It couldn't start: {why}"));
+        }
+        r.mark();
         Ok(r.clone())
     });
     if let Ok(r) = r {
-        if let Some(c) = r.now().and_then(|s| s.copies.first()) {
+        let from = r.steps[step].from.first().copied().unwrap_or(step);
+        if let Some(c) = r.steps[from].copies.first() {
             core.record(app, &c.task, json!({ "kind": "notice", "text": format!("Couldn't start the next stage: {why}") }));
         }
-        announce(app, core, &r);
+        announce(app, core, &r, from);
     }
 }
 
 /// Tell the main session, when it started the run.
-fn announce(app: &AppHandle, core: &Arc<Core>, r: &Run) {
+fn announce(app: &AppHandle, core: &Arc<Core>, r: &Run, at: usize) {
     if r.main.is_none() || r.state == RunState::Running {
         return;
     }
-    let Some(step) = r.now() else { return };
+    let Some(step) = r.steps.get(at) else { return };
     let k = step.picked.unwrap_or(0);
     let Some(c) = step.copies.get(k) else { return };
     let tail = if r.state == RunState::Done {
@@ -1429,18 +2288,15 @@ pub async fn run_approve(
     app: AppHandle,
     core: CoreState<'_>,
     id: String,
+    step: Option<usize>,
     pick: Option<usize>,
+    path: Option<String>,
     note: Option<String>,
 ) -> Result<(), String> {
     let note = note.unwrap_or_default();
-    let next = with_run(&app, &core, &id, |r| r.approve(pick, &note))?;
-    match next {
-        Some(b) => begin(&app, &core, &id, b).inspect_err(|e| stuck(&app, &core, &id, e)),
-        None => {
-            announce(&app, &core, &get(&core, &id)?);
-            Ok(())
-        }
-    }
+    play(&app, &core, &id, |r| {
+        r.approve(step, pick, path.as_deref(), &note)
+    })
 }
 
 #[tauri::command]
@@ -1448,59 +2304,172 @@ pub async fn run_change(
     app: AppHandle,
     core: CoreState<'_>,
     id: String,
+    step: Option<usize>,
     pick: Option<usize>,
     note: Option<String>,
 ) -> Result<(), String> {
     let note = note.unwrap_or_default();
-    let b = with_run(&app, &core, &id, |r| r.change(pick, &note))?;
-    begin(&app, &core, &id, b).inspect_err(|e| stuck(&app, &core, &id, e))
+    play(&app, &core, &id, |r| r.change(step, pick, &note))
 }
 
-/// Pick up the sessions that failed or were cut off.
+/// Leave out a path that failed or that nobody needs any more.
 #[tauri::command]
-pub async fn run_retry(app: AppHandle, core: CoreState<'_>, id: String) -> Result<(), String> {
+pub async fn run_skip(
+    app: AppHandle,
+    core: CoreState<'_>,
+    id: String,
+    step: Option<usize>,
+) -> Result<(), String> {
+    play(&app, &core, &id, |r| r.skip(step))
+}
+
+/// Pick up the sessions that failed or were cut off: of one stage, or all.
+#[tauri::command]
+pub async fn run_retry(
+    app: AppHandle,
+    core: CoreState<'_>,
+    id: String,
+    step: Option<usize>,
+) -> Result<(), String> {
     let run = get(&core, &id)?;
-    let Some(step) = run.now().cloned() else {
+    if run.steps.is_empty() {
         return Err("This run has no steps yet.".into());
-    };
-    let todo = run.unfinished();
-    if todo.is_empty() {
-        // Nothing left over: it was cut off between two stages.
-        let next = with_run(&app, &core, &id, |r| Ok(r.settle()))?;
-        return match next {
-            Some(b) => begin(&app, &core, &id, b).inspect_err(|e| stuck(&app, &core, &id, e)),
-            None => Ok(()),
-        };
     }
-    with_run(&app, &core, &id, |r| {
-        r.go();
-        if let Some(s) = r.steps.last_mut() {
-            for i in &todo {
-                s.copies[*i].state = CopyState::Running;
+    if run.over() {
+        return Err("This run is over.".into());
+    }
+    if run.at_limit() {
+        return Err("This run is at its cost limit. Raise that first.".into());
+    }
+    let broken: Vec<usize> = run
+        .broken()
+        .into_iter()
+        .filter(|i| step.is_none_or(|s| s == *i))
+        .collect();
+    if broken.is_empty() {
+        // Nothing left over: it was cut off between two stages.
+        return play(&app, &core, &id, |r| {
+            let mut out = Vec::new();
+            for i in 0..r.steps.len() {
+                if r.steps[i].open && r.steps[i].why.is_none() {
+                    out.extend(r.settle(i));
+                }
             }
+            out.extend(r.flow());
+            Ok(out)
+        });
+    }
+    let mut out = Ok(());
+    for at in broken {
+        out = out.and(retry_step(&app, &core, &id, at));
+    }
+    out
+}
+
+fn retry_step(app: &AppHandle, core: &Arc<Core>, id: &str, at: usize) -> Result<(), String> {
+    let run = get(core, id)?;
+    let step = &run.steps[at];
+    let todo: Vec<usize> = (0..step.copies.len())
+        .filter(|k| step.copies[*k].state == CopyState::Failed)
+        .collect();
+    let gone = todo
+        .iter()
+        .any(|k| core.task(&step.copies[*k].task).is_err());
+    if step.copies.is_empty() || gone {
+        // It never got its sessions, or they were deleted since.
+        with_run(app, core, id, |r| {
+            r.steps[at].copies.clear();
+            r.steps[at].note = None;
+            r.steps[at].why = None;
+            r.mark();
+            Ok(())
+        })?;
+        return begin_all(app, core, id, vec![run.begin_of(at)]);
+    }
+    with_run(app, core, id, |r| {
+        for k in &todo {
+            r.steps[at].copies[*k].state = CopyState::Running;
         }
+        r.steps[at].why = None;
+        r.mark();
         Ok(())
     })?;
+    let now = get(core, id)?;
     let stage = &run.method.stages[step.stage];
-    for i in todo {
-        let c = &step.copies[i];
-        let fresh = core.task(&c.task)?.session_id.is_none();
-        let text = if fresh {
-            let b = Begin {
-                stage: step.stage,
-                round: step.round,
-                message: Message::Brief,
+    let b = run.begin_of(at);
+    for k in todo {
+        let c = &step.copies[k];
+        core.update_task(app, &c.task, false, |t| t.archived = false);
+        fit(app, core, &now, stage, &c.task)?;
+        let text = if core.task(&c.task)?.session_id.is_none() {
+            let k = b
+                .sessions
+                .as_ref()
+                .and_then(|ix| ix.get(k).copied())
+                .unwrap_or(k);
+            let fresh = Begin {
                 sessions: None,
-                from_step: 0,
+                ..b.clone()
             };
-            run.brief(&b, i, None)
+            run.brief(&fresh, k, None)
         } else {
-            "Your last turn was cut off. Look at what's already done, then finish this stage and reply with the whole result.".to_string()
-                + if stage.gate == Gate::Check { " End with the VERDICT line." } else { "" }
+            let mut t = String::from("Your last turn was cut off. Look at what's already done, then finish this stage and reply with the whole result.");
+            if run.method.chooses(step.stage) {
+                t += " Say which way to go on with the PATH line.";
+            }
+            if stage.gate == Gate::Check {
+                t += " End with the VERDICT line.";
+            }
+            t
         };
-        tell(&app, &core, &id, &stage.name, &c.task, &text);
+        tell(app, core, id, &stage.name, &c.task, &text);
     }
     Ok(())
+}
+
+/// Change what a run may use, and go on if it had stopped there. None takes
+/// the limit away.
+#[tauri::command]
+pub async fn run_limit(
+    app: AppHandle,
+    core: CoreState<'_>,
+    id: String,
+    cents: Option<u32>,
+) -> Result<(), String> {
+    let mut stopped = Vec::new();
+    play(&app, &core, &id, |r| {
+        r.set_limit(cents)?;
+        stopped = (0..r.steps.len())
+            .filter(|i| r.steps[*i].open && r.steps[*i].why == Some(Why::Cost))
+            .collect();
+        Ok(r.flow())
+    })?;
+    for at in stopped {
+        retry_step(&app, &core, &id, at)?;
+    }
+    Ok(())
+}
+
+impl Run {
+    fn set_limit(&mut self, cents: Option<u32>) -> Result<(), String> {
+        if self.over() {
+            return Err("This run is over.".into());
+        }
+        if let Some(c) = cents {
+            if c > MAX_LIMIT {
+                return Err(format!("The most it can be is {}.", dollars(MAX_LIMIT)));
+            }
+            if u64::from(c) * 10_000 <= self.spent {
+                return Err(format!(
+                    "It has used about ${:.2} already. Set more than that.",
+                    self.spent as f64 / DOLLAR
+                ));
+            }
+        }
+        self.limit_cents = cents;
+        self.mark();
+        Ok(())
+    }
 }
 
 #[tauri::command]
@@ -1508,15 +2477,13 @@ pub async fn run_stop(app: AppHandle, core: CoreState<'_>, id: String) -> Result
     let working = with_run(&app, &core, &id, |r| {
         r.state = RunState::Stopped;
         r.why = None;
-        Ok(r.now()
-            .map(|s| {
-                s.copies
-                    .iter()
-                    .filter(|c| c.state == CopyState::Running)
-                    .map(|c| c.task.clone())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default())
+        Ok(r.steps
+            .iter()
+            .filter(|s| s.open)
+            .flat_map(|s| &s.copies)
+            .filter(|c| c.state == CopyState::Running)
+            .map(|c| c.task.clone())
+            .collect::<Vec<_>>())
     })?;
     for t in working {
         let _ = crate::chat::interrupt(&app, &core, &t);
@@ -1546,6 +2513,12 @@ pub fn save_from_main(core: &Core, args: &serde_json::Value) -> Result<String, S
     // It names stages the way people do; ids are the app's.
     for s in &mut m.stages {
         s.back_to = s.back_to.as_deref().map(slug);
+        for w in s.next.iter_mut().flatten() {
+            w.to = w.to.as_deref().map(slug).filter(|t| !t.is_empty());
+        }
+        // What a stage may do without asking is the user's to give, in the app.
+        s.allow.clear();
+        s.level = None;
     }
     m.id.clear();
     let m = m.check()?;
@@ -1576,6 +2549,50 @@ pub fn save_from_main(core: &Core, args: &serde_json::Value) -> Result<String, S
     ))
 }
 
+impl Method {
+    /// The stages in a line, with where each leads when that isn't the next.
+    pub fn outline(&self) -> String {
+        let names: Vec<String> = self
+            .stages
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let mut o = match s.gate {
+                    Gate::You => format!("{} (user approves)", s.name),
+                    Gate::Check => format!("{} (check, up to {} rounds)", s.name, s.rounds),
+                    Gate::None => s.name.clone(),
+                };
+                if s.next.is_some() {
+                    let to = |w: &Way| match w.to.as_deref().and_then(|t| self.stage(t)) {
+                        Some(t) => self.stages[t].name.clone(),
+                        None => "the end".into(),
+                    };
+                    let ways: Vec<String> = s
+                        .next
+                        .iter()
+                        .flatten()
+                        .map(|w| {
+                            if w.name.is_empty() {
+                                to(w)
+                            } else {
+                                format!("{} if {}", to(w), w.name)
+                            }
+                        })
+                        .collect();
+                    o += &match (self.chooses(i), ways.len()) {
+                        (true, _) => format!(" [then one of: {}]", ways.join(", ")),
+                        (_, 0) => " [ends here]".into(),
+                        (_, 1) => format!(" [then {}]", ways[0]),
+                        _ => format!(" [then side by side: {}]", ways.join(", ")),
+                    };
+                }
+                o
+            })
+            .collect();
+        names.join(if self.is_graph() { "; " } else { " > " })
+    }
+}
+
 /// The methods in a few lines each.
 pub fn describe(core: &Core, folder: Option<&Path>) -> String {
     let mut o = String::from("Methods (ways of working the user can run):\n");
@@ -1591,16 +2608,11 @@ pub fn describe(core: &Core, folder: Option<&Path>) -> String {
             },
             m.line,
             m.when,
-            m.stages
-                .iter()
-                .map(|s| match s.gate {
-                    Gate::You => format!("{} (user approves)", s.name),
-                    Gate::Check => format!("{} (check, up to {} rounds)", s.name, s.rounds),
-                    Gate::None => s.name.clone(),
-                })
-                .collect::<Vec<_>>()
-                .join(" > ")
+            m.outline()
         );
+        if let Some(c) = m.limit_cents {
+            o += &format!(" It pauses at about {}.", dollars(c));
+        }
     }
     o
 }
@@ -1616,6 +2628,19 @@ pub fn status(core: &Core, id: Option<&str>) -> Result<String, String> {
             r.method.name,
             r.status()
         );
+        let taken = r.paths_taken();
+        if !taken.is_empty() {
+            o += &format!("{taken}.\n");
+        }
+        if r.spent > 0 {
+            o += &format!(
+                "It used about ${:.2} so far, by Claude Code's own estimate{}.\n",
+                r.spent as f64 / DOLLAR,
+                r.limit_cents
+                    .map(|c| format!(", of {}", dollars(c)))
+                    .unwrap_or_default()
+            );
+        }
         for s in &r.steps {
             for (k, c) in s.copies.iter().enumerate() {
                 o += &format!(

@@ -365,7 +365,7 @@ pub(crate) fn tools() -> Value {
         },
         {
             "name": "list_methods",
-            "description": "The methods in agent-rs: named ways of working that take an idea through stages, each done by its own sessions, with the user's approval or an independent check in between. Says when each one fits. Pass the project's folder to include its own.",
+            "description": "The methods in agent-rs: named ways of working that take an idea through stages, each done by its own sessions, with the user's approval or an independent check in between. Some are graphs: a stage can pick one of several paths, or start several stages at the same time that join later. Says when each one fits, where its stages lead and its cost limit if it has one. Pass the project's folder to include its own.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "folder": { "type": "string", "description": "Absolute path of the project" } },
@@ -374,7 +374,7 @@ pub(crate) fn tools() -> Value {
         },
         {
             "name": "run_method",
-            "description": "Start a method on an idea. The app then runs its stages by itself and messages you when the run waits for the user or is finished. You can't approve a stage: only the user can. Use it when the user asks for a method by name, or agrees to one you suggested.",
+            "description": "Start a method on an idea. The app then runs its stages by itself, picks the paths, and messages you when the run waits for the user or is finished. You can't approve a stage, pick a path at a stop or raise a cost limit: only the user can. Use it when the user asks for a method by name, or agrees to one you suggested.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -389,7 +389,7 @@ pub(crate) fn tools() -> Value {
         },
         {
             "name": "run_status",
-            "description": "Where the user's method runs stand. With a run_id: every stage of that run and its result.",
+            "description": "Where the user's method runs stand. With a run_id: every stage of that run and its result, which paths it took and why.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "run_id": { "type": "string" } },
@@ -398,7 +398,7 @@ pub(crate) fn tools() -> Value {
         },
         {
             "name": "save_method",
-            "description": "Save a method the user described, so they can run it again. Write the briefs so each stands alone for a session that saw nothing else. It's saved as the user's own, or in a project's folder when they want to share it. An existing method is only replaced with replace: true, after the user asked for that.",
+            "description": "Save a method the user described, so they can run it again. Write the briefs so each stands alone for a session that saw nothing else. Stages follow each other in the order you give them; use `next` only when the work really splits, because a straight line is easier to follow. Paths only lead forward. To go back, use a check: it sends work back a set number of times. It's saved as the user's own, or in a project's folder when they want to share it. An existing method is only replaced with replace: true, after the user asked for that.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -409,7 +409,7 @@ pub(crate) fn tools() -> Value {
                     "avoid": { "type": "string", "description": "When not to" },
                     "goodFor": { "type": "array", "items": { "type": "string", "enum": ["build", "design", "3d", "video", "audio", "marketing", "data", "research", "agents"] } },
                     "stages": {
-                        "type": "array", "minItems": 1, "maxItems": 12,
+                        "type": "array", "minItems": 1, "maxItems": 20,
                         "items": {
                             "type": "object",
                             "properties": {
@@ -421,12 +421,30 @@ pub(crate) fn tools() -> Value {
                                 "gate": { "type": "string", "enum": ["none", "you", "check"], "description": "none: goes straight on. you: waits for the user's approval. check: this stage judges earlier work and sends it back when it isn't right." },
                                 "backTo": { "type": "string", "description": "For a check: the name of the stage the work goes back to" },
                                 "rounds": { "type": "integer", "minimum": 1, "maximum": 20, "description": "For a check: how many looks before the user decides" },
-                                "readsOnly": { "type": "boolean", "description": "The session gets no tools for changing files" }
+                                "readsOnly": { "type": "boolean", "description": "The session gets no tools for changing files" },
+                                "next": {
+                                    "type": "array", "maxItems": 6,
+                                    "description": "Where this stage leads, when that isn't simply the next in the list. Give any of them a `when` and the session picks one path by what it found. Give none a `when` and they all start at the same time. A stage that several paths lead to waits for all that were taken. An empty list ends here.",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "to": { "type": "string", "description": "The name of the stage it leads to. Leave it out to finish here." },
+                                            "when": { "type": "string", "description": "When to take this path, as something a session can judge from its own work: 'the cause is in the database'. Leave it out on one path, for when none of the others fits." },
+                                            "name": { "type": "string", "description": "What the path is called, one to three words" }
+                                        },
+                                        "additionalProperties": false
+                                    }
+                                },
+                                "model": { "type": "string", "description": "A Claude model: opus, sonnet, haiku or a full name. Leave it out to use the user's own choice." },
+                                "effort": { "type": "string", "enum": ["low", "medium", "high", "xhigh", "max"], "description": "How hard it thinks. Leave it out unless the stage needs more or less than usual." },
+                                "skills": { "type": "array", "items": { "type": "string" }, "maxItems": 10, "description": "Claude Code skills it should use, by name" },
+                                "off": { "type": "array", "items": { "type": "string", "enum": ["commands", "web", "helpers"] }, "description": "Tools it goes without: running commands, the web, its own subagents" }
                             },
                             "required": ["name", "brief"],
                             "additionalProperties": false
                         }
                     },
+                    "limitCents": { "type": "integer", "minimum": 1, "maximum": 100000, "description": "Stop and ask the user once a run has used about this much, in US cents. Only when the user gave a limit." },
                     "project_folder": { "type": "string", "description": "Save in this project instead, to share it" },
                     "replace": { "type": "boolean" }
                 },
