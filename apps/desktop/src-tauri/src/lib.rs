@@ -3,6 +3,8 @@
 //! answered in one place.
 // The list of tools for the main session is one long json!, which nests deep.
 #![recursion_limit = "256"]
+// `as_chunks` says the same but needs a newer Rust than the build asks for.
+#![allow(unknown_lints, clippy::chunks_exact_to_as_chunks)]
 
 /// What the app is called where people see it (src/name.ts).
 pub(crate) const APP: &str = env!("APP_NAME");

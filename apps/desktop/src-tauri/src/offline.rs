@@ -1448,6 +1448,7 @@ mod tests {
     #[test]
     fn packs_a_page_with_all_it_loads() {
         #[cfg(not(windows))]
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let w = web();
         let dir = tempfile::tempdir().unwrap();

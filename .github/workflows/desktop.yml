@@ -33,9 +33,11 @@ jobs:
       - name: Install the app's packages
         working-directory: apps/desktop
         run: npm ci
-      - name: Build the front end
+      - name: Test and build the front end
         working-directory: apps/desktop
-        run: npm run build
+        run: |
+          npm test
+          npm run build
       - name: Fetch the voice engine's libraries
         run: node apps/desktop/scripts/voice-libs.mjs
       - name: Tests
@@ -97,6 +99,9 @@ jobs:
         run: |
           npm ci
           npm run build
+      - name: Front end tests
+        working-directory: apps/desktop
+        run: npm test
       - name: Fetch the voice engine's libraries
         run: node apps/desktop/scripts/voice-libs.mjs
       - name: Tests
