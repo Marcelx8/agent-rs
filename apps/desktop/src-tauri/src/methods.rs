@@ -1262,7 +1262,7 @@ impl Run {
 
     /// Did a check send work back past this stage, and the new round hasn't
     /// come by here? It took another path then, or isn't here yet.
-    fn from_before(&self, stage: usize) -> bool {
+    fn predates_the_loop(&self, stage: usize) -> bool {
         let Some(last) = self.steps.iter().rposition(|x| x.stage == stage) else {
             return false;
         };
@@ -1292,7 +1292,7 @@ impl Run {
                 ));
                 continue;
             }
-            let old = if self.from_before(i) {
+            let old = if self.predates_the_loop(i) {
                 " (from before the work was sent back, so it may not fit any more)"
             } else {
                 ""
