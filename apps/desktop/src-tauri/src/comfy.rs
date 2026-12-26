@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::card_use;
 use crate::comfy_home::{self, HomeLook};
 use crate::fit::{self, Fit};
 use crate::flow::{self, Flow, Info, Knob, Lora, Need, NodeLook, Problem};
@@ -350,12 +351,28 @@ async fn status(core: &Core) -> ComfyInfo {
 
 /// ComfyUI keeps its models on the card between runs, and counts what it could
 /// hand out again as free, so both are taken off before anyone else is blamed.
+/// A newer one leaves its models out of `torch_vram_total`: see `card_use`.
 fn others(card: &Value) -> u64 {
     let n = |k: &str| card[k].as_u64();
     let (Some(total), Some(free), Some(own), Some(spare)) = (n("vram_total"), n("vram_free"), n("torch_vram_total"), n("torch_vram_free")) else {
         return 0;
     };
     total.saturating_sub(free.saturating_sub(spare)).saturating_sub(own)
+}
+
+/// The page says nothing below this, so there's no need to ask who has it.
+const WORTH_ASKING: u64 = 3_000_000_000;
+
+async fn held_by_others(stats: &Value, url: &str) -> u64 {
+    let left = others(&stats["devices"][0]);
+    if left < WORTH_ASKING || card_use::counts_all(stats) {
+        return left;
+    }
+    // Its own models are in there too, so nobody is blamed unless Windows says so.
+    let port = reqwest::Url::parse(url).ok().and_then(|u| u.port_or_known_default());
+    let ask = tokio::task::spawn_blocking(move || port.and_then(card_use::beside));
+    let told = tokio::time::timeout(Duration::from_secs(10), ask).await;
+    told.ok().and_then(Result::ok).flatten().map_or(0, |n| n.min(left))
 }
 
 async fn fill(server: &Server, out: &mut ComfyInfo) -> Result<(), String> {
@@ -379,7 +396,7 @@ async fn fill(server: &Server, out: &mut ComfyInfo) -> Result<(), String> {
         .to_string();
     out.memory = card["vram_total"].as_u64().unwrap_or(0);
     out.memory_free = card["vram_free"].as_u64().unwrap_or(0);
-    out.memory_others = others(card);
+    out.memory_others = held_by_others(&v, &server.url).await;
     for f in FOLDERS {
         let (code, bytes) = server.get(&format!("/models/{f}"), 30).await?;
         if code == 200 {

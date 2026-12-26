@@ -292,6 +292,24 @@ fn only_other_programs_count_as_others() {
 }
 
 #[test]
+fn comfyui_isnt_blamed_for_its_own_models() {
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let held = |torch: &str, used: u64| {
+        // What 0.50 says with a FLUX model on the card: 34 MB of its own.
+        let stats = json!({
+            "system": { "comfyui_version": "0.50.0", "pytorch_version": torch, "argv": ["main.py"],
+                "comfy_package_versions": [{ "name": "comfy-aimdo", "installed": "0.6.2", "required": "0.6.2" }] },
+            "devices": [{ "vram_total": 16_000_000_000u64, "vram_free": 16_000_000_000 - used,
+                "torch_vram_total": 34_000_000, "torch_vram_free": 0 }],
+        });
+        rt.block_on(held_by_others(&stats, "http://127.0.0.1:1"))
+    };
+    assert_eq!(held("2.14.1+cu130", 8_324_000_000), 0, "nobody listens there, so Windows can't tell");
+    assert_eq!(held("2.7.1+cu118", 8_324_000_000), 8_290_000_000, "an older PyTorch counts it all");
+    assert_eq!(held("2.14.1+cu130", 1_034_000_000), 1_000_000_000, "too little to ask about");
+}
+
+#[test]
 fn a_run_says_how_long_it_had_the_card() {
     let mut r = a_run();
     assert_eq!(r.took(), None);

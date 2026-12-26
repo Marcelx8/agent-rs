@@ -307,7 +307,7 @@ By voice, with one open: "set the prompt to a fox in the snow", "make it wider",
 
 For a photo to 3D, use one object, all of it inside the picture. The result opens in the Studio and exports as `.glb`; it has no skeleton, so it can't be animated as it is. Songs are made with ACE Music, whose licence asks for the credit you see under them and allows selling what you make below a yearly revenue of USD 500,000.
 
-If {app} and your local language model share one graphics card, stop that model before a big workflow.
+If {app} and your local language model share one graphics card, stop that model before a big workflow. The workflow's page warns you when other programs hold a lot of the card. A newer ComfyUI doesn't count its own models, so then {app} asks Windows who holds what, and says nothing when Windows can't tell.
 
 Sessions know these files because {app} gives them short skills when they start. Your own Claude Code setup isn't changed. Turn that off in **Settings > Replies > Teach Claude the Studio's beats and 3D**.
 
