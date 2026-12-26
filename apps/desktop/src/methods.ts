@@ -80,7 +80,7 @@ export function stepLine(run: Run, at: number): string {
     case "cost":
       return `${name} stopped at the cost limit`;
     case "closed":
-      return `agent-rs was closed during ${name}`;
+      return `Starleap was closed during ${name}`;
     default:
       return `${name} waits for you`;
   }
@@ -98,8 +98,8 @@ export function runLine(run: Run): string {
   if (run.state === "stopped") return `Stopped at ${stageNow(run).name}`;
   const waiting = waitingSteps(run);
   if (run.state === "waiting") {
-    if (!waiting.length) return run.why === "cost" ? "It reached the cost limit" : run.why === "closed" ? "agent-rs was closed between two stages" : `${stageNow(run).name} waits for you`;
-    if (cutOff(run)) return `agent-rs was closed during ${inWords(run, waiting)}`;
+    if (!waiting.length) return run.why === "cost" ? "It reached the cost limit" : run.why === "closed" ? "Starleap was closed between two stages" : `${stageNow(run).name} waits for you`;
+    if (cutOff(run)) return `Starleap was closed during ${inWords(run, waiting)}`;
     return waiting.length > 1 ? `${waiting.length} stages wait for you: ${waiting.map((i) => stageOf(run, i).name).join(", ")}` : stepLine(run, waiting[0]);
   }
   const work = workingSteps(run);

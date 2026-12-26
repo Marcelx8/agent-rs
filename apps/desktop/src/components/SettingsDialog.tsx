@@ -377,7 +377,7 @@ export function SettingsDialog({
 
               {at === "local" && (
                 <Group>
-                  <Row label="llama-server address" hint="Start llama-server yourself; agent-rs only talks to it.">
+                  <Row label="llama-server address" hint="Start llama-server yourself; Starleap only talks to it.">
                     {(ids) => (
                       <TextInput {...ids} className="!w-[240px]" value={s.localUrl} onCommit={(localUrl) => set({ localUrl })} placeholder="http://127.0.0.1:8080" />
                     )}
@@ -400,7 +400,7 @@ export function SettingsDialog({
               {at === "about" && (
                 <Group>
                   <Row label="Build">{(ids) => <output {...ids} className="text-[13px] text-muted">{info?.build ?? "Checking"}</output>}</Row>
-                  <Row label="Tasks and logs" hint="The folder agent-rs keeps them in." wide>
+                  <Row label="Tasks and logs" hint="The folder Starleap keeps them in." wide>
                     {(ids) => <output {...ids} className="block font-mono text-[12.5px] text-muted break-all select-text">{info?.dataDir ?? "Checking"}</output>}
                   </Row>
                 </Group>

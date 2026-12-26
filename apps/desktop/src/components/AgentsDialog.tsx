@@ -113,7 +113,7 @@ export function AgentsDialog({
     >
       <div className="flex items-center gap-3">
         <p className="flex-1 text-muted text-[13px]">
-          Each agent runs on its own login. agent-rs starts the CLI's own sign-in and never sees a password or key.
+          Each agent runs on its own login. Starleap starts the CLI's own sign-in and never sees a password or key.
         </p>
         {wsl && (
           <div className="flex rounded-md border border-line p-0.5 text-[13px]" role="group" aria-label="Where to check">
@@ -238,7 +238,7 @@ export function AgentsDialog({
                       <Check
                         checked={draft.checkLoginOnStart}
                         onChange={(v) => setDraft({ ...draft, checkLoginOnStart: v })}
-                        label="Check the login when agent-rs starts"
+                        label="Check the login when Starleap starts"
                         hint="Sends one tiny request with Haiku, so an expired login shows up before your first task."
                       />
                     </div>
@@ -312,7 +312,7 @@ function LocalRow({ url, onUrl }: { url: string; onUrl: (v: string) => void }) {
       )}
       {open && (
         <div className="px-4 pb-4 pl-[62px]">
-          <Field label="llama-server address" hint="Where agent-rs looks for your local model.">
+          <Field label="llama-server address" hint="Where Starleap looks for your local model.">
             <input className={inputClass} value={url} onChange={(e) => onUrl(e.target.value)} placeholder="http://127.0.0.1:8080" />
           </Field>
           {!isLoopback(url) && (
@@ -402,7 +402,7 @@ function ClaudeLoginLine({
       {tokenVars.length > 0 && (
         <p className="text-wait flex items-start gap-1.5">
           <TriangleAlert className="size-3.5 shrink-0 mt-0.5" />
-          {tokenVars.join(" and ")} {tokenVars.length > 1 ? "are" : "is"} set where agent-rs started, and Claude uses it
+          {tokenVars.join(" and ")} {tokenVars.length > 1 ? "are" : "is"} set where Starleap started, and Claude uses it
           before your /login. Turn on "Always use my /login" below to ignore it.
         </p>
       )}

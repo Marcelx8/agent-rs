@@ -85,7 +85,7 @@ pub struct Launch {
 pub enum LaunchError {
     #[error("couldn't find `{0}` on PATH. Install it, or set its path in Settings ({1})")]
     NotFound(&'static str, String),
-    #[error("{0} has no chat mode in agent-rs; use a terminal task")]
+    #[error("{0} has no chat mode in Starleap; use a terminal task")]
     NoChat(&'static str),
     #[error("couldn't find wsl.exe; is WSL installed?")]
     NoWsl,

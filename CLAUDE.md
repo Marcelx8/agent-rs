@@ -2,6 +2,8 @@
 
 Personal plan-first agent with trust gates, written in Rust. A single `agent` binary plans work with Claude, runs each step in a cold worker, and checks every tool call against a gate before it runs.
 
+The desktop app is called **Starleap** wherever the user sees or hears its name. The repository, crates, Tauri identifier, productName, exe, data folder, saved keys, the `agentrs` tools and the `[agent-rs]` marker keep the old name, so sessions, settings and installs stay put.
+
 ## Read first
 
 - `docs/PLAN.md` is the source of truth: design, types, gate rules, milestones, verified API details. Don't change the design without asking.

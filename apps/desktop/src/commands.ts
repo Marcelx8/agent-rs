@@ -142,7 +142,7 @@ export async function openMic(id: number, on: { onLevel: (level: number) => void
     });
   } catch (e) {
     const name = (e as DOMException)?.name;
-    throw new Error(name === "NotAllowedError" ? "The mic is blocked for agent-rs. Allow it in Windows' privacy settings." : `The mic couldn't start: ${String(e)}`);
+    throw new Error(name === "NotAllowedError" ? "The mic is blocked for Starleap. Allow it in Windows' privacy settings." : `The mic couldn't start: ${String(e)}`);
   }
   const ctx = new AudioContext();
   // Started from a key press in another app, not a click here: make sure it runs.

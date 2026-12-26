@@ -429,7 +429,7 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
                     {c.argumentHint ? <span className="text-muted"> {c.argumentHint}</span> : null}
                   </span>
                   <span className="text-[12.5px] text-muted truncate flex-1">{c.description}</span>
-                  {c.local && <span className="text-[11px] text-accent shrink-0">agent-rs</span>}
+                  {c.local && <span className="text-[11px] text-accent shrink-0">Starleap</span>}
                 </button>
               ))}
               {!remote?.length && (

@@ -258,7 +258,7 @@ mod imp {
             if SetForegroundWindow(h).as_bool() {
                 Ok(())
             } else {
-                Err("Windows didn't let agent-rs bring that window to the front.".into())
+                Err("Windows didn't let Starleap bring that window to the front.".into())
             }
         }
     }

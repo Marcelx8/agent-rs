@@ -20,7 +20,7 @@ export function afterWords(heard: Heard, words: string): Reply | null {
     case "carryOn":
       return { text: "Carrying on…" };
     case "pressYes":
-      return { text: "Press Yes on the card in agent-rs. Saying it doesn't count.", aloud: true };
+      return { text: "Press Yes on the card in Starleap. Saying it doesn't count.", aloud: true };
     case "no":
       return { text: "OK, not that." };
     default:

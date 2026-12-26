@@ -8,7 +8,7 @@ use agent_store::Settings;
 /// What the app adds to a session's system prompt.
 pub fn prompt(s: &Settings) -> String {
     let mut out = String::from(
-        "How to talk with the user (they set this in agent-rs; follow it over your defaults):\n\
+        "How to talk with the user (they set this in Starleap; follow it over your defaults):\n\
          - Don't restate, summarise or paraphrase what the user just said. Start with the answer or the action.\n",
     );
     out.push_str(match s.reply_style.as_str() {

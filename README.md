@@ -1,4 +1,4 @@
-# agent-rs
+# Starleap
 
 A personal, plan-first agent with trust gates, in Rust.
 
@@ -21,7 +21,7 @@ See [docs/PLAN.md](docs/PLAN.md) for the design and milestones, and [CLAUDE.md](
 - **The Studio (Ctrl+O):** see and hear what a session made beside the chat: pages, 3D, video, sound, pictures, tables, documents, code changes and dev servers. Click or draw on what should change and it goes in your message.
 - **Methods:** run an idea through a way of working (spec first, three takes, red team and more) with real sessions, your yes and independent checks. Write your own.
 - **Rich replies:** tables, Mermaid diagrams and charts render in the conversation; mocks a session writes open in a preview window or your browser.
-- **Local models:** point agent-rs at a running `llama-server` to use your own models, or turn on "Run everything locally" (off by default).
+- **Local models:** point Starleap at a running `llama-server` to use your own models, or turn on "Run everything locally" (off by default).
 - **Guide:** the book icon at the bottom of the sidebar, also in `docs/GUIDE.md`.
 - **Main session (Ctrl+M):** one Claude session that hands work to the others, watches them and keeps notes. Ask it "start a session in C:\code\shop and fix the failing test" and it starts and follows that session. Approvals still come to you.
 - **Quick session (Ctrl+T):** a new Claude chat in the folder you used last, like a new terminal tab.
@@ -29,7 +29,7 @@ See [docs/PLAN.md](docs/PLAN.md) for the design and milestones, and [CLAUDE.md](
 
 ### Agents and sign-in
 
-Open **Agents** (bottom of the sidebar) to see which CLIs are installed and signed in. **Sign in** runs the CLI's own login and walks you through it: approve in your browser, and paste the code back if the page shows one. agent-rs never sees a password or key.
+Open **Agents** (bottom of the sidebar) to see which CLIs are installed and signed in. **Sign in** runs the CLI's own login and walks you through it: approve in your browser, and paste the code back if the page shows one. Starleap never sees a password or key.
 
 | Agent | Install | Sign-in it runs |
 | --- | --- | --- |
@@ -39,7 +39,7 @@ Open **Agents** (bottom of the sidebar) to see which CLIs are installed and sign
 
 Install commands are shown in the app but never run by it.
 
-**If Claude says the login is invalid (401):** click **Sign in again** on the card, or run `claude auth login` in a fresh PowerShell window and press **Check now** in Agents. agent-rs checks the login on start and ignores `ANTHROPIC_API_KEY` and similar variables unless you turn off "Always use my /login" in Agents.
+**If Claude says the login is invalid (401):** click **Sign in again** on the card, or run `claude auth login` in a fresh PowerShell window and press **Check now** in Agents. Starleap checks the login on start and ignores `ANTHROPIC_API_KEY` and similar variables unless you turn off "Always use my /login" in Agents.
 
 Limits: chat mode with in-app approvals is Claude Code only, because it's the only CLI with a permission hook the app can answer. Codex can't be started with a chosen session id, so a Codex task resumes the latest Codex conversation in its folder; two Codex tasks in one folder can pick up each other's conversation.
 

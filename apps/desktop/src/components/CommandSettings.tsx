@@ -90,7 +90,7 @@ export function CommandsSection({
             problem ? (
               <span className="text-err" role="alert">{problem}</span>
             ) : (
-              "Click the box, then press the keys together. The key out of the box is Ctrl+Alt+V. If another app already uses a key, agent-rs says so here."
+              "Click the box, then press the keys together. The key out of the box is Ctrl+Alt+V. If another app already uses a key, Starleap says so here."
             )
           }
         >

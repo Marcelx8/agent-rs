@@ -86,7 +86,7 @@ impl Git {
             .output()
             .map_err(|e| {
                 if e.kind() == std::io::ErrorKind::NotFound {
-                    "git isn't installed, or agent-rs can't find it.".to_string()
+                    "git isn't installed, or Starleap can't find it.".to_string()
                 } else {
                     format!("Couldn't run git: {e}")
                 }

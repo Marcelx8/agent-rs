@@ -121,7 +121,7 @@ function firstWord(cmd: string): string {
 
 /** The service behind a tool call. */
 export function serviceFor(tool: string, input: Record<string, any> | undefined): Service {
-  if (tool.startsWith("mcp__agentrs__")) return plain("agentrs", "agent-rs", <Network />, "var(--c-accent)");
+  if (tool.startsWith("mcp__agentrs__")) return plain("agentrs", "Starleap", <Network />, "var(--c-accent)");
   if (tool.startsWith("mcp__")) {
     const server = tool.split("__")[1] ?? "";
     for (const [re, make] of SERVERS) if (re.test(server)) return make();

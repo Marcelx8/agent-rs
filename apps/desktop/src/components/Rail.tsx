@@ -87,7 +87,7 @@ function Full({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain, onFin
   return (
     <>
       <div className="flex items-center gap-1 pl-4 pr-2 pt-3.5 pb-2">
-        <span className="font-semibold text-[15px] tracking-tight flex-1">agent-rs</span>
+        <span className="font-semibold text-[15px] tracking-tight flex-1">Starleap</span>
         <CompanionButton />
         <ActivityButton />
         <ConnectionsButton onAgents={onAgents} onSettings={() => onSettings("local")} />
@@ -220,7 +220,7 @@ function CompanionButton() {
   if (isMac) return null;
   return (
     <IconButton
-      label={on ? "Companion is on. Click to turn it off." : "Companion mode: shrink agent-rs to a floating orb you can talk to"}
+      label={on ? "Companion is on. Click to turn it off." : "Companion mode: shrink Starleap to a floating orb you can talk to"}
       onClick={() => void (on ? stopCompanion() : startCompanion())}
       aria-pressed={on}
       className={on ? "!text-accent bg-accent/12" : ""}

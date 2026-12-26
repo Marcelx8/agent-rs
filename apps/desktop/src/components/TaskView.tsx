@@ -101,7 +101,7 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
 
   const remove = async () => {
     setMenu(false);
-    if (window.confirm(`Delete "${task.name}" and its log from agent-rs? ${AGENT_INFO[task.agent].label}'s own copy of the conversation stays on disk.`)) {
+    if (window.confirm(`Delete "${task.name}" and its log from Starleap? ${AGENT_INFO[task.agent].label}'s own copy of the conversation stays on disk.`)) {
       await api.deleteTask(task.id);
     }
   };

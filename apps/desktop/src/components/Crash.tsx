@@ -59,7 +59,7 @@ export class PieceGuard extends Component<{ children: ReactNode; what?: string; 
     if (!this.state.error) return this.props.children;
     return (
       <p className="my-1 rounded-lg border border-line px-3 py-2 text-[13px] text-muted">
-        agent-rs couldn't show {this.props.what ?? "this part"}: {this.state.error.message}
+        Starleap couldn't show {this.props.what ?? "this part"}: {this.state.error.message}
       </p>
     );
   }

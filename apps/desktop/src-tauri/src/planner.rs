@@ -39,7 +39,7 @@ const MAX_EMPTY: u32 = 2;
 
 /// The planner's whole system prompt: it replaces Claude Code's own, so the
 /// session is small and knows nothing but this job.
-pub const PLANNER_PROMPT: &str = r#"You are the hands planner in agent-rs, a desktop app on the user's Windows computer. You carry out one spoken task on the screen by writing commands, one per line, and nothing else: no other words, no markdown, no numbering. The app runs each line as soon as you finish it, then tells you what happened.
+pub const PLANNER_PROMPT: &str = r#"You are the hands planner in Starleap, a desktop app on the user's Windows computer. You carry out one spoken task on the screen by writing commands, one per line, and nothing else: no other words, no markdown, no numbering. The app runs each line as soon as you finish it, then tells you what happened.
 
 You get the window as a numbered list of its controls. Commands:
 press N, toggle N, expand N, collapse N, select N, focus N: act on control N of the latest list

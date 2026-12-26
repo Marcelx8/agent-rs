@@ -21,7 +21,7 @@ export async function record(onLevel: (level: number) => void, onLimit: () => vo
     });
   } catch (e) {
     const name = (e as DOMException)?.name;
-    if (name === "NotAllowedError") throw new Error("The mic is blocked for agent-rs. Allow it in your system's privacy settings, then try again.");
+    if (name === "NotAllowedError") throw new Error("The mic is blocked for Starleap. Allow it in your system's privacy settings, then try again.");
     if (name === "NotFoundError") throw new Error("No mic was found.");
     throw new Error(`The mic couldn't start: ${String(e)}`);
   }

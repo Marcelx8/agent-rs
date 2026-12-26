@@ -116,7 +116,7 @@ export function VoiceSection({ voice, onChange }: { voice: VoiceSettings; onChan
                     {status?.folder && (
                       <>
                         {" "}
-                        They're kept in <span className="break-all">{status.folder}</span>, which every build of agent-rs uses, so a new build doesn't download them again.
+                        They're kept in <span className="break-all">{status.folder}</span>, which every build of Starleap uses, so a new build doesn't download them again.
                       </>
                     )}
                   </p>
@@ -135,7 +135,7 @@ export function VoiceSection({ voice, onChange }: { voice: VoiceSettings; onChan
                     <p className="text-[12.5px] text-muted">Checking your servers…</p>
                   ) : (
                     (!status.kokoro.running || !status.whisper.running) && (
-                      <p className="text-[12.5px] text-muted">Start them yourself; the guide has the commands. agent-rs only talks to them on this computer.</p>
+                      <p className="text-[12.5px] text-muted">Start them yourself; the guide has the commands. Starleap only talks to them on this computer.</p>
                     )
                   )}
                 </>

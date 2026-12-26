@@ -300,7 +300,7 @@ export default function App() {
     return list.filter((a): a is Action => !!a);
   }, [task, state, railOpen, contextOpen, studioOpen, companionOn, methodList]);
 
-  if (bootError) return <p className="p-6 text-err">agent-rs couldn't start: {bootError}</p>;
+  if (bootError) return <p className="p-6 text-err">Starleap couldn't start: {bootError}</p>;
   if (!ready) return null;
 
   return (

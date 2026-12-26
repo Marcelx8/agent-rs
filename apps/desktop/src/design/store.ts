@@ -92,7 +92,7 @@ export async function open(task: string, source: Source, given?: File): Promise<
     } else if (source.kind === "page") raw = files(await api.designPage(source.url), "a web page");
     else if (source.kind === "kept") {
       raw = (await api.designOpen(source.id)) as Raw;
-      if (!Array.isArray(raw?.decls) || !raw.themes?.length) throw new Error("This one was kept by another version of agent-rs and can't be opened. Delete it and keep it again.");
+      if (!Array.isArray(raw?.decls) || !raw.themes?.length) throw new Error("This one was kept by another version of Starleap and can't be opened. Delete it and keep it again.");
     }
     else if (source.kind === "picture") raw = readPicture(await pixels(source.blob), last(source.name).replace(/\.\w+$/, ""));
     else {

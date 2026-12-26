@@ -60,7 +60,7 @@ export function Orb() {
     return () => window.removeEventListener("resize", send);
   }, []);
 
-  const label = `${WORDS[s.phase]}. Click to open agent-rs, drag to move.`;
+  const label = `${WORDS[s.phase]}. Click to open Starleap, drag to move.`;
 
   return (
     <div className="h-full w-full relative select-none" style={{ fontFamily: "var(--font-sans)" }}>

@@ -13,12 +13,12 @@ export type SectionId =
   | "about";
 
 export const SECTIONS: { id: SectionId; title: string; about: string }[] = [
-  { id: "general", title: "General", about: "How agent-rs looks and how you send a message." },
+  { id: "general", title: "General", about: "How Starleap looks and how you send a message." },
   { id: "replies", title: "Replies", about: "How the AI talks to you. Claude and local sessions use this. Open sessions pick it up with your next message." },
   { id: "sessions", title: "New sessions", about: "What a new session starts with. You can change it for each one." },
   { id: "local", title: "Local model", about: "A model on your own computer, through llama-server." },
   { id: "voice", title: "Voice", about: "Replies read aloud, and the mic that types for you." },
-  { id: "commands", title: "Voice commands", about: "Talk to agent-rs from any app." },
+  { id: "commands", title: "Voice commands", about: "Talk to Starleap from any app." },
   { id: "companion", title: "Companion", about: "The floating orb listens without a key. Start it with the orb button at the top of the session list." },
   { id: "pictures", title: "Pictures", about: "Pasted and captured pictures are made smaller before they're sent, because their size decides what they cost." },
   { id: "screen", title: "Screen", about: "What the main session may see and do in the windows of your other apps." },

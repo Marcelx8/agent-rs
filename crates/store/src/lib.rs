@@ -1154,7 +1154,7 @@ pub fn redact_str(s: &str) -> Option<String> {
                         .map(|j| 9 + j + 5)
                         .unwrap_or(after.len());
                     out.push_str(&rest[..i]);
-                    out.push_str("[private key hidden by agent-rs]");
+                    out.push_str("[private key hidden by Starleap]");
                     rest = &after[close..];
                     changed = true;
                     continue 'scan;
@@ -1253,7 +1253,7 @@ mod tests {
         let pem = "a\n-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----\nb";
         assert_eq!(
             super::redact_str(pem).unwrap(),
-            "a\n[private key hidden by agent-rs]\nb"
+            "a\n[private key hidden by Starleap]\nb"
         );
         assert_eq!(
             super::redact_str("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig").unwrap(),

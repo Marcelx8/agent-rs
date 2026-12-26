@@ -190,7 +190,7 @@ function ConnectionsPanel({ health, onAgents, onSettings }: { health: Health; on
 
       <Section icon={<Network />} title="Main session's tools" last>
         <p className={c?.toolsServer ? "text-muted" : "text-err"}>
-          {c ? (c.toolsServer ? `Listening on ${c.toolsServer}, for this computer only` : "Didn't start. Restart agent-rs.") : "Checking"}
+          {c ? (c.toolsServer ? `Listening on ${c.toolsServer}, for this computer only` : "Didn't start. Restart Starleap.") : "Checking"}
         </p>
       </Section>
     </div>

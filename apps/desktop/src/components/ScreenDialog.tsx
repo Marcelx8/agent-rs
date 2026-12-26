@@ -40,7 +40,7 @@ export function ScreenDialog() {
   return (
     <Dialog title="Screen reading" icon={<ScanEye />} onClose={closeScreen} wide>
       <p className="text-[12px] text-muted">
-        What agent-rs reads from a window's accessibility tree, exactly as the main session would get it. Password fields
+        What Starleap reads from a window's accessibility tree, exactly as the main session would get it. Password fields
         show their name, never their value. Below the list you can try an action yourself, typing included. A press or key
         that sends, deletes or pays asks you first, and so does typed text with a line break.
       </p>
@@ -51,7 +51,7 @@ export function ScreenDialog() {
           onChange={(e) => setPick(e.target.value ? Number(e.target.value) : null)}
           aria-label="Window to read"
         >
-          <option value="">The window behind agent-rs</option>
+          <option value="">The window behind Starleap</option>
           {windows.map((w) => (
             <option key={w.id} value={w.id}>
               {w.title} ({w.app})

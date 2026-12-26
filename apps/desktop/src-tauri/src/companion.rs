@@ -81,7 +81,7 @@ pub async fn companion_show(app: AppHandle) -> Result<(), String> {
         log(&app, "opening the companion window");
         let mut b =
             WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::App("companion.html".into()))
-                .title("agent-rs companion")
+                .title("Starleap companion")
                 .inner_size(WIDTH, HEIGHT)
                 .decorations(false)
                 .transparent(true)
