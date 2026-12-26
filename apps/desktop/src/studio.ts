@@ -43,6 +43,25 @@ export const KIND_NAMES: Record<Kind, [string, string]> = {
   other: ["File", "Other"],
 };
 
+/** One button above the list of files. Tables and data share one, since both read "Data". */
+export interface Filter {
+  name: string;
+  count: number;
+}
+
+/** The buttons for a list of files, the biggest first. */
+export function filtersOf(files: { kind: Kind }[]): Filter[] {
+  const n = new Map<string, number>();
+  for (const f of files) n.set(KIND_NAMES[f.kind][1], (n.get(KIND_NAMES[f.kind][1]) ?? 0) + 1);
+  return [...n].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count);
+}
+
+/** Only the files a button stands for. No button, or one whose last file has gone, shows them all. */
+export function filterFiles<T extends { kind: Kind }>(files: T[], name: string | null | undefined): T[] {
+  const some = name ? files.filter((f) => KIND_NAMES[f.kind][1] === name) : [];
+  return some.length ? some : files;
+}
+
 export const nameOf = (path: string) => path.replace(/[\\/]+$/, "").replace(/^.*[\\/]/, "");
 export const folderOf = (path: string) => path.replace(/[\\/]?[^\\/]*$/, "");
 

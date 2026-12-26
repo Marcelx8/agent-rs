@@ -13,6 +13,24 @@ test("files are known by their names", () => {
   assert.ok(s.isCreation("x.csv") && !s.isCreation("x.ts"));
 });
 
+test("each button above the files shows its own kind and nothing else", () => {
+  const files = ["a.png", "b/a.png", "c.svg", "spec.json", "sales.csv", "notes.md", "index.html", "ship.glb", "theme.mp3", "clip.mp4"].map((path) => ({ path, kind: s.kindOf(path) }));
+  const filters = s.filtersOf(files);
+  assert.deepEqual(filters[0], { name: "Pictures", count: 3 });
+  // Tables and JSON are one button: two that both read "Data" can't be told apart.
+  assert.deepEqual(filters[1], { name: "Data", count: 2 });
+  assert.equal(new Set(filters.map((f) => f.name)).size, filters.length);
+  for (const f of filters) {
+    const got = s.filterFiles(files, f.name);
+    assert.equal(got.length, f.count, f.name);
+    assert.ok(got.every((x) => s.KIND_NAMES[x.kind][1] === f.name), f.name);
+  }
+  assert.deepEqual(s.filterFiles(files, "Pictures").map((f) => f.path), ["a.png", "b/a.png", "c.svg"]);
+  assert.equal(s.filterFiles(files, null).length, files.length);
+  // The last sound was deleted while Sound was pressed.
+  assert.equal(s.filterFiles(files.slice(0, 2), "Sound").length, 2);
+});
+
 test("times read as a player shows them", () => {
   assert.equal(s.clock(75.32), "1:15");
   assert.equal(s.clock(75.32, true), "1:15.3");

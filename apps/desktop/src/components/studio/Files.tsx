@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { FolderOpen, Sparkles } from "lucide-react";
 import { api, type Creation, type Task } from "../../api";
 import { ago } from "../../format";
-import { getState, openFile, useApp } from "../../state";
-import { folderOf, KIND_NAMES, type Kind } from "../../studio";
+import { getState, openFile, openStudio, useApp } from "../../state";
+import { filterFiles, filtersOf, folderOf, KIND_NAMES } from "../../studio";
 import { Button } from "../ui";
 import { Bar, Empty, Gap, KindIcon, useStudio } from "./parts";
 
@@ -14,7 +14,7 @@ export function FilesTab({ task }: { task: Task }) {
   const { fail } = useStudio();
   const all = task.role === "main";
   const [list, setList] = useState<Found[] | null>(null);
-  const [kind, setKind] = useState<Kind | null>(null);
+  const filter = useApp((s) => s.studio.at[task.id]?.filter);
   const state = useApp((s) => s.live[task.id]?.state);
   const same = useRef("");
 
@@ -22,10 +22,12 @@ export function FilesTab({ task }: { task: Task }) {
     let live = true;
     const look = async () => {
       if (document.hidden) return;
-      const from: Task[] = all ? Object.values(getState().tasks).filter((t) => !t.archived && t.mode === "chat") : [task];
-      const got = await Promise.all(from.map((t) => api.studioList(t.id).then((l) => l.map((c): Found => (all && t.id !== task.id ? { ...c, from: t.name } : c)), () => [])));
+      // The main session's list already holds every session's files, each once.
+      // Asking the other sessions as well listed them twice.
+      const got = await api.studioList(task.id).catch(() => []);
       if (!live) return;
-      const next = got.flat().sort((a, b) => b.modified - a.modified);
+      const { tasks } = getState();
+      const next = got.map((c): Found => (c.taskId && c.taskId !== task.id ? { ...c, from: tasks[c.taskId]?.name } : c));
       const now = JSON.stringify(next);
       if (now !== same.current) (setList(next), (same.current = now));
     };
@@ -37,12 +39,9 @@ export function FilesTab({ task }: { task: Task }) {
     };
   }, [task.id, all, state]);
 
-  const kinds = useMemo(() => {
-    const n = new Map<Kind, number>();
-    for (const c of list ?? []) n.set(c.kind, (n.get(c.kind) ?? 0) + 1);
-    return [...n.entries()].sort((a, b) => b[1] - a[1]);
-  }, [list]);
-  const shown = (list ?? []).filter((c) => !kind || c.kind === kind);
+  const filters = useMemo(() => filtersOf(list ?? []), [list]);
+  const shown = useMemo(() => filterFiles(list ?? [], filter), [list, filter]);
+  const on = filters.some((f) => f.name === filter) ? filter : null;
 
   const pick = async () => {
     try {
@@ -56,16 +55,16 @@ export function FilesTab({ task }: { task: Task }) {
   return (
     <>
       <Bar>
-        {kinds.length > 1 &&
-          [[null, list!.length] as const, ...kinds].map(([k, n]) => (
+        {filters.length > 1 &&
+          [{ name: null, count: list!.length }, ...filters].map(({ name, count }) => (
             <button
-              key={k ?? "all"}
+              key={name ?? "all"}
               type="button"
-              aria-pressed={kind === k}
-              onClick={() => setKind(k)}
-              className={`h-7 px-2.5 rounded-md text-[12.5px] ${kind === k ? "bg-raised text-text" : "text-muted hover:text-text"}`}
+              aria-pressed={on === name}
+              onClick={() => openStudio({ filter: name }, { taskId: task.id })}
+              className={`h-7 px-2.5 rounded-md text-[12.5px] ${on === name ? "bg-raised text-text" : "text-muted hover:text-text"}`}
             >
-              {k ? KIND_NAMES[k][1] : "All"} <span className="text-muted tabular-nums">{n}</span>
+              {name ?? "All"} <span className="text-muted tabular-nums">{count}</span>
             </button>
           ))}
         <Gap />

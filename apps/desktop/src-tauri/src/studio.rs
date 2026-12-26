@@ -361,19 +361,29 @@ fn walk(task_id: &str, cwd: &Path, until: Instant) -> Vec<Creation> {
     out
 }
 
+/// Several sessions often work in one folder. Its files are listed once, under
+/// the session used last: a row that's there twice stays on screen when the
+/// list is filtered.
+fn each_folder_once(sessions: impl Iterator<Item = (String, PathBuf)>) -> Vec<(String, PathBuf)> {
+    let mut seen = HashSet::new();
+    sessions
+        .filter(|(_, cwd)| seen.insert(cwd.clone()))
+        .take(12)
+        .collect()
+}
+
 /// What a session's folder holds that's worth looking at. For the main
 /// session: every session's, so the newest work is in one place.
 #[tauri::command]
 pub async fn studio_list(core: CoreState<'_>, task_id: String) -> Result<Vec<Creation>, String> {
     let t = core.task(&task_id)?;
     let folders: Vec<(String, PathBuf)> = if t.role.as_deref() == Some("main") {
-        let mut seen = HashSet::new();
         let all = core.store.lock().unwrap().tasks();
-        all.into_iter()
-            .filter(|t| !t.archived && seen.insert(t.cwd.clone()))
-            .take(12)
-            .map(|t| (t.id, t.cwd))
-            .collect()
+        each_folder_once(
+            all.into_iter()
+                .filter(|t| !t.archived)
+                .map(|t| (t.id, t.cwd)),
+        )
     } else {
         vec![(t.id, t.cwd)]
     };
@@ -484,6 +494,13 @@ mod tests {
         let p = root.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, "x").unwrap();
+    }
+
+    #[test]
+    fn sessions_in_one_folder_share_its_files() {
+        let s = |id: &str, cwd: &str| (id.to_string(), PathBuf::from(cwd));
+        let got = each_folder_once([s("b", "/shop"), s("a", "/shop"), s("c", "/game")].into_iter());
+        assert_eq!(got, [s("b", "/shop"), s("c", "/game")]);
     }
 
     #[test]
