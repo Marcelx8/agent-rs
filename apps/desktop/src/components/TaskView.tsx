@@ -95,7 +95,15 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
     setMenu(false);
   }, [task.id, task.name]);
 
+  /** The box is closed once: Enter or Esc takes it away, and its leaving counts as a blur too. */
+  const open = useRef(false);
+  const rename = () => {
+    open.current = true;
+    setEditing(true);
+  };
   const save = async () => {
+    if (!open.current) return;
+    open.current = false;
     setEditing(false);
     if (name.trim() && name !== task.name) await api.renameTask(task.id, name);
     else setName(task.name);
@@ -128,8 +136,9 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
               onChange={(e) => setName(e.target.value)}
               onBlur={save}
               onKeyDown={(e) => {
-                if (e.key === "Enter") save();
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) save();
                 if (e.key === "Escape") {
+                  open.current = false;
                   setName(task.name);
                   setEditing(false);
                 }
@@ -139,7 +148,7 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
           ) : (
             <h1
               className="text-[15px] font-semibold truncate leading-tight cursor-text"
-              onDoubleClick={() => setEditing(true)}
+              onDoubleClick={rename}
               title="Double-click to rename"
             >
               {task.name}
@@ -205,7 +214,7 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
           </IconButton>
           {menu && (
             <Popover onClose={() => setMenu(false)} className="w-60 py-1">
-              <MenuItem icon={<Pencil />} onClick={() => { setMenu(false); setEditing(true); }}>Rename</MenuItem>
+              <MenuItem icon={<Pencil />} onClick={() => { setMenu(false); rename(); }}>Rename</MenuItem>
               {task.alwaysAllow.length > 0 && (
                 <MenuItem icon={<RotateCcw />} onClick={() => { setMenu(false); api.forgetAlwaysAllow(task.id); }}>
                   Ask again for {task.alwaysAllow.join(", ")}

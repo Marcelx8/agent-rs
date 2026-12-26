@@ -90,7 +90,7 @@ export function RunAnswer({ run, at = stepNow(run), pick, onPick, small }: { run
           value={note}
           onChange={(e) => setNote(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") send();
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) send();
             if (e.key === "Escape" && changing) {
               e.stopPropagation();
               setChanging(false);

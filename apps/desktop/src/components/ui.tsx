@@ -94,7 +94,7 @@ export function TextInput({
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
-      onKeyDown={(e) => e.key === "Enter" && commit()}
+      onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && commit()}
     />
   );
 }

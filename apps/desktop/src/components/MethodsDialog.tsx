@@ -19,6 +19,8 @@ import { StageBars } from "./StageLine";
 import { GraphMap } from "./GraphMap";
 import { Button, Dialog, IconButton, inputClass } from "./ui";
 import { APP } from "../name";
+import { MOD } from "../platform";
+import { sends } from "../typing";
 
 // Only loaded when something is being written.
 const MethodEditor = lazy(() => import("./MethodEditor").then((m) => ({ default: m.MethodEditor })));
@@ -313,6 +315,9 @@ const Back = ({ to, label }: { to: MethodsAt; label: string }) => (
   </button>
 );
 
+/** An idea typed for a method and not started yet. Kept while the app runs. */
+let unsent = "";
+
 function MethodPage({
   method,
   idea: first = "",
@@ -334,7 +339,13 @@ function MethodPage({
   onKept?: (m: Method) => void;
   onDeleted: () => void;
 }) {
-  const [idea, setIdea] = useState(first);
+  const withEnter = useApp((s) => s.settings?.sendWithEnter ?? true);
+  // What you typed is still there after a look at another method, or at anything else.
+  const [idea, setIdeaState] = useState(first || unsent);
+  const setIdea = (v: string) => {
+    setIdeaState(v);
+    unsent = v;
+  };
   const [open, setOpen] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -350,6 +361,7 @@ function MethodPage({
     try {
       const run = await api.runStart(method, idea.trim(), folder.trim());
       if (from) clearBox(from, first);
+      unsent = "";
       openMethods({ page: "runs", id: run.id });
     } catch (e) {
       setError(String(e));
@@ -508,7 +520,9 @@ function MethodPage({
           value={idea}
           onChange={(e) => setIdea(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void start();
+            if (!sends(e, withEnter)) return;
+            e.preventDefault();
+            void start();
           }}
           aria-label="What you want to make"
           placeholder="What do you want to make or find out?"
@@ -521,7 +535,7 @@ function MethodPage({
           </button>
           <span className="flex-1" />
           {error && <span className="text-[12.5px] text-err-ink min-w-0">{error}</span>}
-          <Button type="submit" tone="primary" disabled={!idea.trim() || !folder || busy}>
+          <Button type="submit" tone="primary" disabled={!idea.trim() || !folder || busy} title={withEnter ? "Start (Enter; Shift+Enter for a new line)" : `Start (${MOD}+Enter)`}>
             <Play />
             Start
           </Button>
