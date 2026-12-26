@@ -368,6 +368,28 @@ export function SettingsDialog({
                       </select>
                     )}
                   </Row>
+                  <Row label="When a conversation gets long" hint="For Claude. Carrying on means the same chat in a fresh session, with short notes and your latest messages, so every step sends far less. Never during a turn, a question or a background job.">
+                    {(ids) => (
+                      <select {...ids} className={`${inputClass} !w-[200px]`} value={s.carry} onChange={(e) => set({ carry: e.target.value as Settings["carry"] })}>
+                        <option value="auto">Carry on by itself</option>
+                        <option value="ask">Offer it</option>
+                        <option value="off">Leave it to me</option>
+                      </select>
+                    )}
+                  </Row>
+                  {s.carry !== "off" && (
+                    <Row label="Long means" hint="What one step sends. Lower is cheaper and forgets fine detail sooner.">
+                      {(ids) => (
+                        <select {...ids} className={`${inputClass} !w-[200px]`} value={s.carryAt} onChange={(e) => set({ carryAt: Number(e.target.value) })}>
+                          {[...new Set([80, 120, 200, 400, s.carryAt])].sort((a, b) => a - b).map((k) => (
+                            <option key={k} value={k}>
+                              {k}k tokens
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </Row>
+                  )}
                   {wsl && (
                     <Row label="Run new sessions in">
                       {(ids) => (
@@ -492,7 +514,7 @@ function ScreenSection({ s, set }: { s: Settings; set: (p: Partial<Settings>) =>
           disabled={!acting}
           onChange={(v) => set({ screenPlanner: v })}
           label="Do spoken screen tasks with the hands planner"
-          hint="Voice commands like “turn on Bluetooth” or “reply thanks to Mom on WhatsApp” go to a small Haiku session that works one step at a time, instead of to the main session. It asks you once before it starts. After that it clicks without asking, but it still asks before it types, presses keys, or does anything that sends, deletes or pays. It stops after 15 steps, a minute of its own work, or 20,000 tokens. A request with several parts becomes a list, with those limits for each part and 60 steps, 5 minutes and 80,000 tokens for the whole list. Touching the mouse or keys stops it. To change what it's doing, hold your voice key and say what you want instead. Off: these commands go to the main session."
+          hint="Voice commands like “turn on Bluetooth” or “reply thanks to Mom on WhatsApp” go to a small Haiku session that works one step at a time, instead of to the main session. It asks you once before it starts. After that it clicks without asking, but it still asks before it types, presses keys, or does anything that sends, deletes or pays. It stops after 15 steps, a minute of its own work, or 20,000 tokens. A request with several parts becomes a list, with those limits for each part and 60 steps, 5 minutes and 80,000 tokens for the whole list. Where Windows has no names for a window's buttons, it sends Claude a small picture of that window and clicks by position. Touching the mouse or keys stops it. To change what it's doing, hold your voice key and say what you want instead. Off: these commands go to the main session."
         />
       </Group>
     </>

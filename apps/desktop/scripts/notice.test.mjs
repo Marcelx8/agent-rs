@@ -53,7 +53,7 @@ test("the loop it builds goes round, and says its finish line", () => {
   assert.deepEqual([e.stages.length, e.stages[2].backTo, e.stages[1].newEachRound], [3, "work", true]);
 });
 
-const calm = { pictures: 0, comfy: true, local: true, tokens: 0, quietMs: 0 };
+const calm = { pictures: 0, comfy: true, local: true, tokens: 0, carryAt: null };
 test("a better tool is named only when it's there and it fits", () => {
   const kind = (t, a = {}) => betterTool(t, { ...calm, ...a })?.kind;
   assert.equal(kind("make a picture of a fox in the snow"), "picture");
@@ -61,7 +61,10 @@ test("a better tool is named only when it's there and it fits", () => {
   assert.equal(kind("turn this into a 3D model", { pictures: 1 }), "photo3d");
   assert.equal(kind("make a song with a singer about the sea"), "song");
   assert.equal(kind(`Summarise this:\n${"A long story about the sea. ".repeat(200)}`), "local");
-  assert.equal(kind("now add the settings page we spoke about", { tokens: 150_000, quietMs: 2 * 3600_000 }), "fresh");
+  const next = "now add the settings page we spoke about";
+  assert.equal(kind(next, { tokens: 150_000, carryAt: 120_000 }), "fresh");
+  assert.equal(kind(next, { tokens: 100_000, carryAt: 120_000 }), undefined);
+  assert.equal(kind(next, { tokens: 150_000 }), undefined, "it happens by itself, or isn't wanted");
   for (const t of ["make an svg icon of a fox", "create an image upload component with a preview of the file", "build the docker image with node 22", "draw a diagram with the data flow", "add a page with a picture of the team", "write a beat for the chorus of the track", "summarise the changes"]) assert.equal(kind(t), undefined, t);
   assert.equal(kind("make this section look 3D with css", { pictures: 1 }), undefined);
 });

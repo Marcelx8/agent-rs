@@ -138,8 +138,8 @@ export interface Around {
   local: boolean;
   /** What the next message sends along: tokens in the conversation so far. */
   tokens: number;
-  /** Since the last word in this session. */
-  quietMs: number;
+  /** Where to offer a fresh session, or null when it happens by itself or isn't wanted. */
+  carryAt: number | null;
 }
 const CODE = /\b(svg|icons?|favicon|logo|diagrams?|charts?|graphs?|screenshots?|component|html|css|canvas|upload|gallery|docker|container|iso|vm|disk|page|website|app|button|tag|alt text|placeholder|api|function|endpoint|field|class|import|npm|code|three\.?js)\b/;
 
@@ -161,8 +161,8 @@ export function betterTool(text: string, a: Around): Tip | null {
     if (/\b(translate|summari[sz]e|summary|proofread|rephrase|reword|shorten|vertaal|opsom)\b/.test(ask) && !/```/.test(text))
       return { kind: "local", text: "Your local model can do this for free: it's only text.", act: "Do it there" };
   }
-  if (a.tokens >= 120_000 && a.quietMs > 60 * 60_000 && low.length > 20)
-    return { kind: "fresh", text: `This conversation is long and has gone quiet: your next message reads about ${Math.round(a.tokens / 10_000) * 10}k tokens again.`, act: "Start fresh, keep my text" };
+  if (a.carryAt && a.tokens >= a.carryAt)
+    return { kind: "fresh", text: `This conversation is long: every step sends about ${Math.round(a.tokens / 10_000) * 10}k tokens again.`, act: "Carry on fresh, keep my text" };
   return null;
 }
 

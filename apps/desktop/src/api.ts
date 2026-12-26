@@ -44,6 +44,21 @@ export interface Task {
   run?: string | null;
   /** It has no tools for changing files. */
   readsOnly?: boolean;
+  /** The sessions this conversation was in before, oldest first. */
+  earlier?: { session: string; at: number; tokens: number }[];
+  /** Tokens it may reach before it carries on by itself again. */
+  carryAfter?: number;
+}
+
+/** What a conversation takes along into a fresh session. */
+export interface KeptNotes {
+  /** Yours, kept until you change them. */
+  yours: string;
+  /** What it noted down last. */
+  kept: string;
+  at: number;
+  /** Who wrote `kept`: "claude", "log" (made from the log) or "you". */
+  by: string;
 }
 
 export type StageGate = "none" | "you" | "check";
@@ -204,6 +219,8 @@ export interface Live {
   since?: number;
   /** When it started what `activity` describes (ms since the epoch). */
   stepSince?: number;
+  /** It's writing its notes, to carry on in a fresh session. */
+  noting?: boolean;
 }
 
 export interface ProgramPaths {
@@ -278,6 +295,10 @@ export interface Settings {
   studioSkills: boolean;
   /** Point out loops, work that could be a skill and better tools. */
   notices: boolean;
+  /** Carry on in a fresh session when a conversation gets long. */
+  carry: "auto" | "ask" | "off";
+  /** How long, in thousands of tokens a step. */
+  carryAt: number;
   /** Where ComfyUI answers, on this computer. */
   comfyUrl: string;
   /** The folder ComfyUI is in. Empty: only talk to it. */
@@ -601,6 +622,8 @@ export type ScreenAsk = {
   start: boolean;
   risky: boolean;
   seconds: number;
+  /** A click by position: the place, ringed, as a PNG in base64. */
+  picture: string | null;
 };
 
 /** Text read from a picture on this computer. */
@@ -874,7 +897,12 @@ export const api = {
   wslAvailable: () => invoke<boolean>("wsl_available"),
   send: (taskId: string, text: string, images: PastedImage[] = []) => invoke<void>("send_message", { taskId, text, images }),
   perfMark: (label: string, detail?: string) => invoke<boolean>("perf_mark", { label, detail }).catch(() => false),
-  freshStart: (taskId: string) => invoke<void>("fresh_start", { taskId }),
+  /** Carry on in a fresh session with the kept notes and the latest messages. */
+  carryOn: (taskId: string) => invoke<void>("carry_on", { taskId }),
+  /** Return to the session before that. */
+  goBack: (taskId: string) => invoke<void>("go_back", { taskId }),
+  keptNotes: (taskId: string) => invoke<KeptNotes>("kept_notes", { taskId }),
+  saveKeptNotes: (taskId: string, yours: string, kept: string) => invoke<KeptNotes>("save_kept_notes", { taskId, yours, kept }),
   react: (taskId: string, emoji: string, target: number) => invoke<void>("react_to_reply", { taskId, emoji, target }),
   respond: (taskId: string, requestId: string, decision: Decision, message?: string) =>
     invoke<void>("respond_permission", { taskId, requestId, decision, message: message ?? null, editedInput: null }),

@@ -17,7 +17,7 @@ export type SectionId =
 export const SECTIONS: { id: SectionId; title: string; about: string }[] = [
   { id: "general", title: "General", about: `How ${APP} looks and how you send a message.` },
   { id: "replies", title: "Replies", about: "How the AI talks to you. Claude and local sessions use this. Open sessions pick it up with your next message." },
-  { id: "sessions", title: "New sessions", about: "What a new session starts with. You can change it for each one." },
+  { id: "sessions", title: "Sessions", about: "What a new session starts with, and what happens when one gets long." },
   { id: "local", title: "Local model", about: "A model on your own computer, through llama-server." },
   { id: "voice", title: "Voice", about: "Replies read aloud, and the mic that types for you." },
   { id: "commands", title: "Voice commands", about: `Talk to ${APP} from any app.` },
@@ -45,6 +45,8 @@ export const SETTINGS: { section: SectionId; label: string; words?: string }[] =
   { section: "sessions", label: "Agent for new sessions", words: "claude codex chatgpt gemini default" },
   { section: "sessions", label: "Trust level for new sessions", words: "permissions approve ask edits default" },
   { section: "sessions", label: "Run new sessions in", words: "wsl windows linux" },
+  { section: "sessions", label: "When a conversation gets long", words: "context tokens compact fresh carry on memory notes cost cheaper" },
+  { section: "sessions", label: "Long means", words: "context tokens limit size carry on fresh" },
   { section: "sessions", label: "Agents and sign-in", words: "login account model install path" },
 
   { section: "local", label: "ComfyUI address", words: "url port pictures images songs 3d lora workflow" },
