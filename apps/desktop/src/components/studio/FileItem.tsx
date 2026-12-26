@@ -1,6 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { FolderMinus, FolderOpen, Library } from "lucide-react";
-import { ago } from "../../format";
 import { endOf, type Found, type View } from "../../files";
 import { isWindows } from "../../platform";
 import { extOf, folderOf, isMade, KIND_NAMES, sizeText } from "../../studio";
@@ -45,6 +44,8 @@ function Still({ c, cover, className }: { c: Found; cover: boolean; className: s
 export interface ItemProps {
   c: Found;
   view: View;
+  /** "5 min ago". Given, so a row is drawn again when its words change. */
+  when: string;
   /** Under a folder's own heading its name isn't said again. */
   grouped: boolean;
   /** The one the Tab key lands on. */
@@ -56,7 +57,7 @@ export interface ItemProps {
   onShow: (c: Found) => void;
 }
 
-export const FileItem = memo(function FileItem({ c, view, grouped, first, collection, onOpen, onPut, onTake, onShow }: ItemProps) {
+export const FileItem = memo(function FileItem({ c, view, when, grouped, first, collection, onOpen, onPut, onTake, onShow }: ItemProps) {
   const thumbs = view === "thumbs";
   const place = c.gone ? "Not there any more" : [c.from, folderOf(c.path)].filter(Boolean).join(", ");
   const facts = [isMade(c.kind) ? KIND_NAMES[c.kind][0] : extOf(c.path).toUpperCase(), c.size ? sizeText(c.size) : ""].filter(Boolean).join(", ");
@@ -104,9 +105,9 @@ export const FileItem = memo(function FileItem({ c, view, grouped, first, collec
           <span className="min-w-0 flex-1">
             <Name name={c.name} className="text-[13.5px]" />
             <span className="block truncate text-[12px] text-muted">{under}</span>
-            {tiles && <span className="block truncate text-[12px] text-muted">{ago(c.modified)}</span>}
+            {tiles && <span className="block truncate text-[12px] text-muted">{when}</span>}
           </span>
-          {!tiles && <span className="text-[12px] text-muted shrink-0 tabular-nums">{c.modified ? ago(c.modified) : ""}</span>}
+          {!tiles && <span className="text-[12px] text-muted shrink-0 tabular-nums">{when}</span>}
         </>,
       )}
       {menu}

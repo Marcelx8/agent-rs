@@ -96,6 +96,8 @@ export interface Snippet {
 export type StudioTab = "files" | "changes" | "site";
 export interface StudioAt {
   tab: StudioTab;
+  /** The button pressed above the list of files, "Pictures" for one. Kept while a file is open. */
+  filter?: string | null;
   file?: StudioFile | null;
   snippet?: Snippet | null;
   /** The page of a dev server you're on. */

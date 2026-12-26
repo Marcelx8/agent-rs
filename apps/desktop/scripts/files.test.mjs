@@ -44,10 +44,10 @@ test("the words for a view, a group, a kind and a collection", () => {
   assert.deepEqual(look("Switch to list view"), { view: "list" });
   assert.deepEqual(look("group by folder"), { folders: true });
   assert.deepEqual(look("stop grouping by folder"), { folders: false });
-  assert.deepEqual(look("only the pictures"), { kind: "image" });
-  assert.deepEqual(look("show me games"), { collection: "Games", kind: null });
-  assert.deepEqual(look("show everything"), { kind: null, collection: null });
-  assert.equal(hearFiles("only videos", here).look, undefined, "there are none, so nothing changes");
+  assert.equal(hearFiles("only the pictures", here).filter, "Pictures");
+  assert.deepEqual(look("show me games"), { collection: "Games" });
+  assert.deepEqual(hearFiles("show everything", here), { say: "Everything.", look: { collection: null }, filter: null });
+  assert.deepEqual(Object.keys(hearFiles("only videos", here)), ["say"], "there are none, so nothing changes");
 });
 
 test("a file opens by its name, without its ending", () => {

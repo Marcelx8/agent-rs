@@ -3,9 +3,10 @@ import { listen } from "@tauri-apps/api/event";
 import { Check, ChevronDown, Folder, FolderOpen, FolderTree, Grid2x2, LayoutGrid, Library, List, Sparkles, X } from "lucide-react";
 import { api, type Collection, type Task } from "../../api";
 import { offer } from "../../controls";
+import { ago } from "../../format";
 import { arrowTo, FILES_SAYS, groupFiles, hearFiles, idOf, newest, setFilesLook, useFilesLook, VIEW_NAMES, VIEWS, type Found, type View } from "../../files";
-import { getState, openFile, useApp } from "../../state";
-import { KIND_NAMES, type Kind } from "../../studio";
+import { getState, openFile, openStudio, useApp } from "../../state";
+import { filterFiles, filtersOf } from "../../studio";
 import { FileItem } from "./FileItem";
 import { Bar, Empty, Gap, Menu, Tool, useStudio } from "./parts";
 import { PutIn } from "./PutIn";
@@ -17,47 +18,58 @@ const GRID: Record<View, string> = {
   thumbs: "grid gap-1 grid-cols-[repeat(auto-fill,minmax(116px,1fr))]",
 };
 /** Where you were in each session's files, for coming back from one of them. */
-const places = new Map<string, { top: number; id: string }>();
+const places = new Map<string, { top: number; id: string; drawn: number }>();
+
+/** What each session's list last held, so coming back to it shows it at once. */
+const known = new Map<string, { list: Found[]; text: string }>();
+/** Files drawn at first, and added each time you scroll near the end. */
+const STEP = 60;
 
 /** Everything a session made that you can look at or listen to. The main session shows them all. */
 export function FilesTab({ task }: { task: Task }) {
   const { fail } = useStudio();
   const all = task.role === "main";
-  const [made, setMade] = useState<Found[] | null>(null);
+  const [made, setMade] = useState<Found[] | null>(() => known.get(task.id)?.list ?? null);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const [putting, setPutting] = useState<Found | null>(null);
-  const { view, folders, kind, collection } = useFilesLook();
+  const { view, folders, collection } = useFilesLook();
+  const filter = useApp((s) => s.studio.at[task.id]?.filter);
+  const setFilter = useCallback((name: string | null) => openStudio({ filter: name }, { taskId: task.id }), [task.id]);
   const state = useApp((s) => s.live[task.id]?.state);
-  const same = useRef("");
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let live = true;
+    let timer = 0;
     const look = async () => {
-      if (document.hidden) return;
-      // For the main session this is already every session's.
-      const got = await api.studioList(task.id).catch(() => null);
-      if (!live || !got) return;
-      const { tasks } = getState();
-      const next = got.map((c): Found => (all && c.taskId !== task.id ? { ...c, from: tasks[c.taskId!]?.name } : c)).sort(newest);
-      const now = JSON.stringify(next);
-      if (now === same.current) return;
-      same.current = now;
-      // What didn't change stays the same object, so its tile isn't drawn again.
-      setMade((was) => {
-        const old = new Map((was ?? []).map((c) => [idOf(c), c]));
-        return next.map((c) => {
-          const o = old.get(idOf(c));
-          return o && o.modified === c.modified && o.size === c.size && o.from === c.from ? o : c;
-        });
-      });
+      const from = performance.now();
+      // The main session's list already holds every session's files, each once.
+      const got = document.hidden ? null : await api.studioList(task.id).catch(() => null);
+      if (!live) return;
+      const was = known.get(task.id);
+      if (got || !(was || document.hidden)) {
+        const { tasks } = getState();
+        const next = (got ?? []).map((c): Found => (c.taskId && c.taskId !== task.id ? { ...c, from: tasks[c.taskId]?.name } : c)).sort(newest);
+        const text = JSON.stringify(next);
+        if (text !== was?.text) {
+          // What didn't change stays the same object, so its tile isn't drawn again.
+          const old = new Map(was?.list.map((c) => [idOf(c), c]));
+          const list = next.map((c) => {
+            const o = old.get(idOf(c));
+            return o && o.modified === c.modified && o.size === c.size && o.from === c.from ? o : c;
+          });
+          known.set(task.id, { list, text });
+          setMade(list);
+        }
+      }
+      // The next look waits for this one to end, and a slow folder gets more rest.
+      timer = window.setTimeout(look, Math.max(all ? 8000 : 3000, (performance.now() - from) * 10));
     };
     void look();
-    const timer = setInterval(look, all ? 8000 : 3000);
     return () => {
       live = false;
-      clearInterval(timer);
+      clearTimeout(timer);
     };
   }, [task.id, all, state]);
 
@@ -74,20 +86,15 @@ export function FilesTab({ task }: { task: Task }) {
 
   const chosen = collections.find((c) => c.name === collection);
   const list: Found[] | null = chosen ? chosen.items : made;
-  const kinds = useMemo(() => {
-    const n = new Map<Kind, number>();
-    for (const c of list ?? []) n.set(c.kind, (n.get(c.kind) ?? 0) + 1);
-    return [...n.entries()].sort((a, b) => b[1] - a[1]);
-  }, [list]);
-  // A kind you filtered on in one session may not be in the next.
-  const only = kinds.some(([k]) => k === kind) ? kind : null;
-  const shown = useMemo(() => (list ?? []).filter((c) => !only || c.kind === only), [list, only]);
+  const filters = useMemo(() => filtersOf(list ?? []), [list]);
+  const shown = useMemo(() => filterFiles(list ?? [], filter), [list, filter]);
+  const on = filters.some((f) => f.name === filter) ? filter : null;
   const groups = useMemo(() => (folders ? groupFiles(shown) : [{ folder: "", from: null, files: shown }]), [folders, shown]);
 
   const here = `${task.id} ${collection ?? ""}`;
   const open = useCallback(
     (c: Found) => {
-      places.set(here, { top: box.current?.scrollTop ?? 0, id: idOf(c) });
+      places.set(here, { top: box.current?.scrollTop ?? 0, id: idOf(c), drawn: box.current?.querySelectorAll("[data-file]").length ?? 0 });
       openFile({ taskId: c.taskId, path: c.path, name: c.name }, { taskId: task.id });
     },
     [here, task.id],
@@ -104,6 +111,26 @@ export function FilesTab({ task }: { task: Task }) {
   }, [shown.length, here]);
 
   const drawn = useMemo(() => groups.flatMap((g) => (closed.has(`${g.from}\n${g.folder}`) ? [] : g.files)), [groups, closed]);
+  // Drawn as far as you've scrolled: hundreds at once make each filter slow.
+  const [upTo, setUpTo] = useState(() => Math.max(STEP, back.current?.drawn ?? 0));
+  const end = useRef<HTMLDivElement>(null);
+  const more = drawn.length > upTo;
+  useEffect(() => {
+    if (!more || !end.current) return;
+    const o = new IntersectionObserver(([e]) => e.isIntersecting && setUpTo((n) => n + STEP), { root: box.current, rootMargin: "800px" });
+    o.observe(end.current);
+    return () => o.disconnect();
+  }, [more, upTo]);
+  // Another filter or collection starts at the top again.
+  const list0 = `${here} ${filter ?? ""}`;
+  const was = useRef(list0);
+  useLayoutEffect(() => {
+    if (was.current === list0) return;
+    was.current = list0;
+    box.current!.scrollTop = 0;
+    setUpTo(STEP);
+  }, [list0]);
+  let room = upTo;
   const first = drawn.some((c) => idOf(c) === at) ? at : drawn[0] && idOf(drawn[0]);
 
   const said = useRef({ files: shown, collections: collections.map((c) => c.name), open });
@@ -117,12 +144,17 @@ export function FilesTab({ task }: { task: Task }) {
         hear: (text) => {
           const a = hearFiles(text, said.current);
           if (a?.look) setFilesLook(a.look);
+          if (a && "filter" in a) setFilter(a.filter!);
           if (a?.open) said.current.open(a.open);
           return a?.say ?? null;
         },
       }),
-    [],
+    [setFilter],
   );
+  const showCollection = (name: string | null) => {
+    setFilesLook({ collection: name });
+    setFilter(null);
+  };
 
   const onKey = (e: KeyboardEvent) => {
     if (!/^(Arrow|Home$|End$)/.test(e.key) || !(e.target as HTMLElement).matches("[data-file]")) return;
@@ -147,7 +179,7 @@ export function FilesTab({ task }: { task: Task }) {
   const items = (files: Found[]) => (
     <ul className={GRID[view]}>
       {files.map((c) => (
-        <FileItem key={idOf(c)} c={c} view={view} grouped={folders} first={idOf(c) === first} collection={chosen ? collection : null} onOpen={open} onPut={setPutting} onTake={take} onShow={show} />
+        <FileItem key={idOf(c)} c={c} view={view} when={c.modified ? ago(c.modified) : ""} grouped={folders} first={idOf(c) === first} collection={chosen ? collection : null} onOpen={open} onPut={setPutting} onTake={take} onShow={show} />
       ))}
     </ul>
   );
@@ -156,22 +188,22 @@ export function FilesTab({ task }: { task: Task }) {
     <>
       <Bar>
         {chosen && (
-          <button type="button" onClick={() => setFilesLook({ collection: null, kind: null })} title="Back to this session's files" className="h-7 pl-2 pr-1.5 mr-1 rounded-md inline-flex items-center gap-1.5 text-[12.5px] font-medium bg-raised text-accent [&_svg]:size-3.5">
+          <button type="button" onClick={() => showCollection(null)} title="Back to this session's files" className="h-7 pl-2 pr-1.5 mr-1 rounded-md inline-flex items-center gap-1.5 text-[12.5px] font-medium bg-raised text-accent [&_svg]:size-3.5">
             <Library />
             {chosen.name}
             <X />
           </button>
         )}
-        {kinds.length > 1 &&
-          [[null, list!.length] as const, ...kinds].map(([k, n]) => (
+        {filters.length > 1 &&
+          [{ name: null, count: list!.length }, ...filters].map(({ name, count }) => (
             <button
-              key={k ?? "all"}
+              key={name ?? "all"}
               type="button"
-              aria-pressed={only === k}
-              onClick={() => setFilesLook({ kind: k })}
-              className={`h-7 px-2.5 rounded-md text-[12.5px] ${only === k ? "bg-raised text-text" : "text-muted hover:text-text"}`}
+              aria-pressed={on === name}
+              onClick={() => setFilter(name)}
+              className={`h-7 px-2.5 rounded-md text-[12.5px] ${on === name ? "bg-raised text-text" : "text-muted hover:text-text"}`}
             >
-              {k ? KIND_NAMES[k][1] : "All"} <span className="text-muted tabular-nums">{n}</span>
+              {name ?? "All"} <span className="text-muted tabular-nums">{count}</span>
             </button>
           ))}
         <Gap />
@@ -190,11 +222,11 @@ export function FilesTab({ task }: { task: Task }) {
           label="Collections"
           icon={<Library />}
           items={[
-            { label: all ? "Everything your sessions made" : "This session's files", icon: chosen ? <Folder /> : <Check />, run: () => setFilesLook({ collection: null, kind: null }) },
+            { label: all ? "Everything your sessions made" : "This session's files", icon: chosen ? <Folder /> : <Check />, run: () => showCollection(null) },
             ...collections.map((c) => ({
               label: c.items.length ? `${c.name} (${c.items.length})` : c.name,
               icon: c.name === collection ? <Check /> : <Library />,
-              run: () => setFilesLook({ collection: c.name, kind: null }),
+              run: () => showCollection(c.name),
             })),
           ]}
         />
@@ -213,9 +245,12 @@ export function FilesTab({ task }: { task: Task }) {
           </Empty>
         )}
         {groups.map((g) => {
-          if (!folders) return <div key="all">{items(g.files)}</div>;
+          if (!folders) return <div key="all">{items(g.files.slice(0, room))}</div>;
+          if (room <= 0) return null;
           const key = `${g.from}\n${g.folder}`;
           const shut = closed.has(key);
+          const part = shut ? [] : g.files.slice(0, room);
+          room -= part.length;
           return (
             <section key={key} className="mb-3">
               <h3 className="sticky -top-2 z-10 bg-panel">
@@ -230,10 +265,11 @@ export function FilesTab({ task }: { task: Task }) {
                   <span className="tabular-nums">{g.files.length}</span>
                 </button>
               </h3>
-              {!shut && items(g.files)}
+              {!shut && items(part)}
             </section>
           );
         })}
+        {more && <div ref={end} className="h-px" />}
       </div>
       {putting && <PutIn file={putting} collections={collections} onClose={() => setPutting(null)} />}
     </>

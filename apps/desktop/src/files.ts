@@ -15,14 +15,13 @@ export interface FilesLook {
   view: View;
   /** Files of one folder together. */
   folders: boolean;
-  kind: Kind | null;
   /** A collection by name, in place of the session's own files. */
   collection: string | null;
 }
 
 const KEY = "agentrs.files";
 function remembered(): FilesLook {
-  const first: FilesLook = { view: "list", folders: false, kind: null, collection: null };
+  const first: FilesLook = { view: "list", folders: false, collection: null };
   try {
     const was = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<FilesLook>;
     return { ...first, view: VIEWS.includes(was.view as View) ? was.view! : "list", folders: was.folders === true };
@@ -117,7 +116,13 @@ const KIND_WORDS: [RegExp, Kind][] = [
   [/\b(workflows?)\b/, "flow"],
 ];
 
-export type FilesAsk = { say: string; look?: Partial<FilesLook>; open?: Found };
+export interface FilesAsk {
+  say: string;
+  look?: Partial<FilesLook>;
+  /** The button above the list, or none of them. */
+  filter?: string | null;
+  open?: Found;
+}
 const FILLER = new Set("a all an and as be by change files file folder have i in into it like made make me my of on only our see set show shown sort studio switch them these things this to use using view want with creations everything display".split(" "));
 /** Every word left over is one we don't know, so the sentence was about something else. */
 const nothingElse = (t: string, known: RegExp) => t.replace(new RegExp(known, "g"), " ").split(" ").every((w) => !w || w === "the" || FILLER.has(w));
@@ -138,7 +143,7 @@ export function hearFiles(text: string, here: { files: Found[]; collections: str
     return { say: folders ? "Grouped by folder." : "No groups now, newest first.", look: { folders } };
   }
   if (!here) return null;
-  if (/^(show |open )?(me )?(everything|all|all files|all of them|all the files)$/.test(t)) return { say: "Everything.", look: { kind: null, collection: null } };
+  if (/^(show |open )?(me )?(everything|all|all files|all of them|all the files)$/.test(t)) return { say: "Everything.", look: { collection: null }, filter: null };
   if (/^(open|show)( me)? (the )?(newest|latest|last)( one| file)?$/.test(t)) {
     const first = [...here.files].sort(newest)[0];
     return first ? { say: `Opening ${first.name}.`, open: first } : { say: "There's nothing here yet." };
@@ -147,9 +152,9 @@ export function hearFiles(text: string, here: { files: Found[]; collections: str
   if (/^\W*(only|just|show|filter)\b/i.test(text)) {
     const words = t.replace(/^(only|show|filter)( me)?( only)?( by)?( the| my)?( files in)? /, "").replace(/ (files|collection|only)$/, "");
     const collection = here.collections.find((c) => c.toLowerCase() === words);
-    if (collection) return { say: `${collection}.`, look: { collection, kind: null } };
+    if (collection) return { say: `${collection}.`, look: { collection }, filter: null };
     const kind = KIND_WORDS.find(([re]) => re.test(words) && !words.replace(re, "").trim())?.[1];
-    if (kind) return here.files.some((f) => f.kind === kind) ? { say: `Only ${KIND_NAMES[kind][1].toLowerCase()}.`, look: { kind } } : { say: `There are no ${KIND_NAMES[kind][1].toLowerCase()} here.` };
+    if (kind) return here.files.some((f) => f.kind === kind) ? { say: `Only ${KIND_NAMES[kind][1].toLowerCase()}.`, filter: KIND_NAMES[kind][1] } : { say: `There are no ${KIND_NAMES[kind][1].toLowerCase()} here.` };
   }
   if (/^(open|show)\b/.test(t)) {
     const asked = t.replace(/^(open|show)( me)?( the)? /, "").replace(/[-_]/g, " ");
