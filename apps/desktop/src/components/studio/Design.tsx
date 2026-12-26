@@ -120,7 +120,7 @@ function Start({ task, s, onClose, onRead }: { task: Task; s: Sheet; onClose?: (
           )}
         </div>
         {s.error && (
-          <p role="alert" className="mt-3 text-[13px] text-err">
+          <p role="alert" className="mt-3 text-[13px] text-err-ink">
             {s.error}
           </p>
         )}
@@ -366,7 +366,7 @@ function Shown({ task, s, onOther }: { task: Task; s: Sheet; onOther: () => void
         />
       </Bar>
       {(s.cut || s.error || s.said) && (
-        <p role={s.error ? "alert" : "status"} className={`px-3 py-1.5 text-[12.5px] border-b border-line ${s.error ? "text-err" : "text-muted"}`}>
+        <p role={s.error ? "alert" : "status"} className={`px-3 py-1.5 text-[12.5px] border-b border-line ${s.error ? "text-err-ink" : "text-muted"}`}>
           {s.error ?? s.said ?? "This project is large, so only part of it was read. Pick one app above to read all of that."}
         </p>
       )}
@@ -463,7 +463,7 @@ function Keep({ task, s, onClose }: { task: Task; s: Sheet; onClose: () => void 
         A copy stays in the app{n ? ` with your ${n === 1 ? "change" : `${n} changes`} in it` : ""}. The project isn't changed.
         {taken.includes(name.trim().toLowerCase()) && " It takes the place of the one already kept under this name."}
       </p>
-      {wrong && <p className="text-[13px] text-err">{wrong}</p>}
+      {wrong && <p className="text-[13px] text-err-ink">{wrong}</p>}
     </Dialog>
   );
 }
@@ -485,7 +485,7 @@ function Export({ s, onClose }: { s: Sheet; onClose: () => void }) {
       panes
       footer={
         <>
-          <span role="status" className={`flex-1 text-[13px] ${wrong ? "text-err" : "text-muted"}`}>
+          <span role="status" className={`flex-1 text-[13px] ${wrong ? "text-err-ink" : "text-muted"}`}>
             {wrong || did}
           </span>
           <Button onClick={() => void navigator.clipboard.writeText(text).then(() => said("Copied."), (e) => setWrong(String(e)))}>

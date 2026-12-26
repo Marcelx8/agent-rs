@@ -164,7 +164,7 @@ export function RunAnswer({ run, at = stepNow(run), pick, onPick, small }: { run
         )}
       </div>
       {(mustPick || mustPath) && !small && !changing && <p className="text-[12px] text-muted">{mustPick ? "Pick one first." : "Pick a path first."}</p>}
-      {error && <p className="text-[12.5px] text-err">{error}</p>}
+      {error && <p className="text-[12.5px] text-err-ink">{error}</p>}
     </div>
   );
 }
@@ -219,7 +219,7 @@ export function RunCard({ run }: { run: Run }) {
         ) : (
           <RunAnswer key={at} run={run} at={at} pick={0} small />
         )}
-        {error && <p className="mt-1.5 text-[12.5px] text-err">{error}</p>}
+        {error && <p className="mt-1.5 text-[12.5px] text-err-ink">{error}</p>}
       </div>
     </div>
   );

@@ -54,7 +54,7 @@ export function TerminalPane({ task, running, themeKey }: { task: Task; running:
               {task.started ? <RotateCcw /> : <Play />}
               {task.started ? `Resume ${label}` : `Start ${label}`}
             </Button>
-            {error && <p className="text-err text-[13px] mt-3 whitespace-pre-wrap">{error}</p>}
+            {error && <p className="text-err-ink text-[13px] mt-3 whitespace-pre-wrap">{error}</p>}
           </div>
         </div>
       )}

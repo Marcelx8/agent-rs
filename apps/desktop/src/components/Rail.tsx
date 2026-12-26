@@ -224,7 +224,7 @@ function CompanionButton() {
       label={on ? "Companion is on. Click to turn it off." : `Companion mode: shrink ${APP} to a floating orb you can talk to`}
       onClick={() => void (on ? stopCompanion() : startCompanion())}
       aria-pressed={on}
-      className={on ? "!text-accent bg-accent/12" : ""}
+      className={on ? "!text-accent-ink bg-accent/12" : ""}
     >
       <Orbit />
     </IconButton>
@@ -256,7 +256,7 @@ function MainCard({ main, onMain }: { main?: Task; onMain: () => void }) {
         isSel ? "border-accent/70 bg-accent/12" : "border-accent/30 bg-accent/6 hover:bg-accent/10 hover:border-accent/50"
       }`}
     >
-      <span className="relative shrink-0 grid place-items-center size-8 rounded-[10px] bg-accent/18 text-accent">
+      <span className="relative shrink-0 grid place-items-center size-8 rounded-[10px] bg-accent/18 text-accent-ink">
         <Network className="size-[17px]" />
         {main && (
           <span className="absolute -right-1 -bottom-1 rounded-full ring-2 ring-panel leading-none">
@@ -316,7 +316,7 @@ function SessionItem({ t, i, selected, fromMain }: { t: Task; i: number; selecte
           )}
         </span>
         <span
-          className={`block text-[12px] truncate ${state === "waiting" ? "text-wait" : state === "error" ? "text-err" : "text-muted"}`}
+          className={`block text-[12px] truncate ${state === "waiting" ? "text-wait" : state === "error" ? "text-err-ink" : "text-muted"}`}
           title={sessionLine(t, l, now)}
         >
           {sessionLine(t, l, now)}
@@ -349,7 +349,7 @@ function Strip({ onNew, onSettings, onAgents, onShortcuts, onGuide, onMain, onFi
         onClick={() => (main ? selectTask(main.id) : onMain())}
         title={`Main session (${shortcut("M")})`}
         aria-label="Main session"
-        className={`relative grid place-items-center size-9 rounded-[10px] text-accent ${
+        className={`relative grid place-items-center size-9 rounded-[10px] text-accent-ink ${
           main && selected === main.id ? "bg-accent/22 ring-1 ring-accent/70" : "bg-accent/12 hover:bg-accent/20"
         }`}
       >

@@ -122,7 +122,7 @@ function ChartBlock({ code }: { code: string }) {
   if (typeof spec === "string")
     return (
       <>
-        <p className="text-[12.5px] text-err">{spec}</p>
+        <p className="text-[12.5px] text-err-ink">{spec}</p>
         <CodeBlock lang="json" code={code} />
       </>
     );
@@ -255,7 +255,7 @@ export function Diagram({ code, fit = true }: { code: string; fit?: boolean }) {
   if (error)
     return (
       <div>
-        <p className="text-[12.5px] text-err mb-1">This diagram has a mistake, so here is its source. {error}</p>
+        <p className="text-[12.5px] text-err-ink mb-1">This diagram has a mistake, so here is its source. {error}</p>
         <pre className="!m-0">
           <code>{code}</code>
         </pre>

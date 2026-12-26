@@ -17,7 +17,7 @@ const tones: Record<Tone, string> = {
   plain: "bg-raised border-line text-text hover:border-muted",
   primary: "bg-accent border-accent text-base font-medium hover:opacity-90",
   quiet: "bg-transparent border-transparent text-muted hover:text-text hover:bg-raised",
-  danger: "bg-transparent border-line text-err hover:border-err",
+  danger: "bg-transparent border-line text-err-ink hover:border-err",
   wait: "bg-wait border-wait text-[#1a1f2b] font-medium hover:opacity-90",
 };
 
@@ -212,7 +212,7 @@ export function Pill({ tone = "muted", children }: { tone?: "muted" | "run" | "w
     muted: "text-muted border-line",
     run: "text-run border-run/40",
     wait: "text-wait border-wait/40",
-    err: "text-err border-err/40",
+    err: "text-err-ink border-err/40",
   }[tone];
   return (
     <span className={`inline-flex items-center gap-1 rounded-full border px-2 h-[22px] text-[12px] whitespace-nowrap [&_svg]:size-3 ${c}`}>

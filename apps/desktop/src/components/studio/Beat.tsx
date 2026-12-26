@@ -512,7 +512,7 @@ const Row = memo(function Row({ track: t, notes, from, steps, picked, off, solo,
         <button type="button" aria-pressed={picked} title={`${t.name}: ${SOUND_NAMES[t.sound]}`} onClick={() => onPick(t.name)} className={`flex-1 min-w-0 h-7 px-2 rounded-md text-left text-[13px] truncate ${picked ? "bg-accent/16 text-text" : "hover:bg-raised"} ${off ? "text-muted line-through decoration-1" : ""}`}>
           {t.name}
         </button>
-        <IconButton label={t.mute ? `Hear ${t.name}` : `Mute ${t.name}`} aria-pressed={t.mute} onClick={() => onMute(t.name)} className={`!size-6 [&_svg]:!size-3.5 ${t.mute ? "!text-err" : ""}`}>
+        <IconButton label={t.mute ? `Hear ${t.name}` : `Mute ${t.name}`} aria-pressed={t.mute} onClick={() => onMute(t.name)} className={`!size-6 [&_svg]:!size-3.5 ${t.mute ? "!text-err-ink" : ""}`}>
           {t.mute ? <VolumeX /> : <Volume2 />}
         </IconButton>
         <IconButton label={solo ? `Hear the others too` : `Hear only ${t.name}`} aria-pressed={solo} onClick={() => onSolo(t.name)} className={`!size-6 [&_svg]:!size-3.5 ${solo ? "!text-accent !bg-raised" : ""}`}>

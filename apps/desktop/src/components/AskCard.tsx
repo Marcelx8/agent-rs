@@ -43,7 +43,7 @@ export function AskCard({ ask, taskName, compact, onOpen }: { ask: Ask; taskName
       )}
       <div className="flex items-baseline gap-2 flex-wrap">
         <span className="font-medium">{toolTitle(ask.toolName)}</span>
-        <span className={`text-[12px] ${ask.risk === "irreversible" || ask.risk === "external" ? "text-err" : "text-muted"}`}>
+        <span className={`text-[12px] ${ask.risk === "irreversible" || ask.risk === "external" ? "text-err-ink" : "text-muted"}`}>
           {RISK_LABEL[ask.risk]}
         </span>
       </div>
@@ -107,7 +107,7 @@ export function AskCard({ ask, taskName, compact, onOpen }: { ask: Ask; taskName
           </Button>
         </div>
       )}
-      {error && <p className="text-err text-[12px] mt-1.5">{error}</p>}
+      {error && <p className="text-err-ink text-[12px] mt-1.5">{error}</p>}
     </div>
   );
 }

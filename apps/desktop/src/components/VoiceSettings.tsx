@@ -215,7 +215,7 @@ export function VoiceSection({ voice, onChange }: { voice: VoiceSettings; onChan
                 {error && needModel(error) ? (
                   <ModelOffer {...needModel(error)!} onReady={() => void tryIt()} />
                 ) : (
-                  error && <span className="text-[12.5px] text-err">{error}</span>
+                  error && <span className="text-[12.5px] text-err-ink">{error}</span>
                 )}
               </div>
             </div>
@@ -330,7 +330,7 @@ function ModelRow({ m, whisperId, onRemove }: { m: ModelState; whisperId: string
           </div>
         )}
         {m.note && !going && p?.phase !== "ready" && <p className="mt-0.5 text-[12px] text-muted">{m.note}</p>}
-        {p?.phase === "error" && <p className="mt-1 text-[12px] text-err">The download failed: {p.error}</p>}
+        {p?.phase === "error" && <p className="mt-1 text-[12px] text-err-ink">The download failed: {p.error}</p>}
       </div>
       <div className="flex items-center gap-1.5">
         {going ? (

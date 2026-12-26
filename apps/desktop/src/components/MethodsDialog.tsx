@@ -108,7 +108,7 @@ export function MethodsDialog({ at }: { at: MethodsAt }) {
           </Button>
         </nav>
         <div className="min-h-0 min-w-0">
-          {error && <p className="px-5 pt-3 text-[13px] text-err">{error}</p>}
+          {error && <p className="px-5 pt-3 text-[13px] text-err-ink">{error}</p>}
           {editing ? (
             <Suspense fallback={null}>
               <MethodEditor
@@ -448,7 +448,7 @@ function MethodPage({
             <span className="truncate">{folder ? shortPath(folder) : "Choose a folder"}</span>
           </button>
           <span className="flex-1" />
-          {error && <span className="text-[12.5px] text-err min-w-0">{error}</span>}
+          {error && <span className="text-[12.5px] text-err-ink min-w-0">{error}</span>}
           <Button type="submit" tone="primary" disabled={!idea.trim() || !folder || busy}>
             <Play />
             Start
@@ -636,7 +636,7 @@ function Cost({ run, over }: { run: Run; over: boolean }) {
           }}
         >
           <CostLimit autoFocus cents={limit} onChange={setLimit} label="Stop and ask at" hint="Claude Code's own estimate. On a subscription it's a measure of use, not a bill." />
-          {error && <p className="text-[12.5px] text-err">{error}</p>}
+          {error && <p className="text-[12.5px] text-err-ink">{error}</p>}
           <div className="flex justify-end">
             <Button small type="submit" tone="primary">
               Set

@@ -57,7 +57,7 @@ function FileView({ file }: { file: StudioFile }) {
       {gone && <p className="px-3 py-2 text-[13px] text-wait border-b border-line">This file isn't there any more. Below is how it last was.</p>}
       {error && (
         <div className="p-4 text-[13px]">
-          <p className="text-err mb-2">{error}</p>
+          <p className="text-err-ink mb-2">{error}</p>
           <Button small onClick={reload}>
             Try again
           </Button>
@@ -125,7 +125,7 @@ function SnippetView({ snippet, task }: { snippet: Snippet; task: Task }) {
             <Diagram code={snippet.mermaid} fit={false} />
           </div>
         ) : chart ? (
-          <div className="p-6 max-w-[1100px] mx-auto">{typeof chart === "string" ? <p className="text-err">{chart}</p> : <Chart spec={chart} tall />}</div>
+          <div className="p-6 max-w-[1100px] mx-auto">{typeof chart === "string" ? <p className="text-err-ink">{chart}</p> : <Chart spec={chart} tall />}</div>
         ) : (
           <div className="p-6">
             <Md text={snippet.markdown ?? ""} />
@@ -209,7 +209,7 @@ export function Studio({ task }: { task: Task }) {
           </IconButton>
         </div>
         {error && (
-          <p role="alert" className="flex gap-3 px-3 py-2 text-[13px] text-err border-b border-line">
+          <p role="alert" className="flex gap-3 px-3 py-2 text-[13px] text-err-ink border-b border-line">
             <span className="flex-1">{error}</span>
             <button type="button" className="text-muted hover:text-text" onClick={() => setError(null)}>
               Close

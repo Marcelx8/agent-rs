@@ -19,7 +19,7 @@ function Take({ file, name, onKeep }: { file: StudioFile; name: string; onKeep: 
         </Button>
       </header>
       {error ? (
-        <p className="p-3 text-[13px] text-err">{error}</p>
+        <p className="p-3 text-[13px] text-err-ink">{error}</p>
       ) : opened && kindOf(file.path) === "page" ? (
         <iframe key={opened.url} title={name} src={opened.url} sandbox="allow-scripts allow-forms allow-modals" referrerPolicy="no-referrer" className="flex-1 w-full bg-white" />
       ) : opened && kindOf(file.path) === "video" ? (

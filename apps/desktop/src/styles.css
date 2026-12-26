@@ -14,13 +14,16 @@
   --c-raised: #2a3144;
   --c-line: #323a4d;
   --c-text: #e6e8ee;
-  --c-muted: #8a93a8;
+  --c-muted: #9099ae;
   --c-run: #5cc8b0;
   --c-wait: #f2b84b;
   /* Amber for small words: dark enough to read on a light page. */
   --c-wait-ink: #f2b84b;
   --c-err: #e5655b;
+  /* Red and the accent for words: they still read on a raised panel or a tint. */
+  --c-err-ink: #ec7a70;
   --c-accent: #8fb3ff;
+  --c-accent-ink: color-mix(in srgb, var(--c-accent) 70%, var(--c-text));
   --c-wait-wash: rgba(242, 184, 75, 0.1);
   --c-err-wash: rgba(229, 101, 91, 0.1);
   /* Agent tiles. Shapes, never circles, so they don't read as lamps. */
@@ -55,6 +58,7 @@
   --c-wait: #b77806;
   --c-wait-ink: #8f5c00;
   --c-err: #c2392f;
+  --c-err-ink: #c2392f;
   --c-accent: #2f5fd0;
   --c-wait-wash: rgba(242, 184, 75, 0.16);
   --c-err-wash: rgba(229, 101, 91, 0.1);
@@ -108,7 +112,7 @@
   --c-raised: #1a343f;
   --c-line: #253f4a;
   --c-text: #e0eaee;
-  --c-muted: #819aa5;
+  --c-muted: #849da8;
   --c-accent: #58cbef;
   --s4: #8fb3ff;
 }
@@ -130,7 +134,7 @@
   --c-raised: #28352f;
   --c-line: #34413a;
   --c-text: #e4e9e7;
-  --c-muted: #8c9993;
+  --c-muted: #909d97;
   --c-accent: #c19eed;
   --s0: #5f97f4;
   --s6: #9ad0ff;
@@ -154,7 +158,7 @@
   --c-raised: #3c2a3a;
   --c-line: #483646;
   --c-text: #ede5ec;
-  --c-muted: #a18e9f;
+  --c-muted: #a593a3;
   --c-accent: #f59ac5;
   --s1: #8fb3ff;
 }
@@ -176,7 +180,7 @@
   --c-raised: #372d27;
   --c-line: #433833;
   --c-text: #ece7e4;
-  --c-muted: #9e938d;
+  --c-muted: #a0958f;
   --c-accent: #90bce9;
 }
 [data-theme="light"][data-palette="walnut"] {
@@ -259,6 +263,8 @@
   --color-wait: var(--c-wait);
   --color-wait-ink: var(--c-wait-ink);
   --color-err: var(--c-err);
+  --color-err-ink: var(--c-err-ink);
+  --color-accent-ink: var(--c-accent-ink);
   --color-accent: var(--c-accent);
   --color-wait-wash: var(--c-wait-wash);
   --color-err-wash: var(--c-err-wash);

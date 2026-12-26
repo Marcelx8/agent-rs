@@ -75,7 +75,7 @@ export function ScreenDialog() {
           Look inside
         </Button>
       </div>
-      {error && <p className="text-[13px] text-err">{error}</p>}
+      {error && <p className="text-[13px] text-err-ink">{error}</p>}
       {look && <Summary look={look} />}
       {look && <ActRow look={look} />}
       {look ? (
@@ -144,7 +144,7 @@ function Remembered() {
           ))}
         </ul>
       )}
-      {error && <p className="text-[12px] text-err">{error}</p>}
+      {error && <p className="text-[12px] text-err-ink">{error}</p>}
     </section>
   );
 }
@@ -315,7 +315,7 @@ function ActRow({ look }: { look: ScreenLook }) {
           </Button>
         </div>
       )}
-      {said && <p className={`text-[13px] whitespace-pre-wrap ${said.ok ? "text-text" : "text-err"}`}>{said.text}</p>}
+      {said && <p className={`text-[13px] whitespace-pre-wrap ${said.ok ? "text-text" : "text-err-ink"}`}>{said.text}</p>}
     </div>
   );
 }

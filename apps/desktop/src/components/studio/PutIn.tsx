@@ -39,7 +39,7 @@ export function PutIn({ file, collections, onClose }: { file: Found; collections
           Add
         </Button>
       </form>
-      {error && <p className="text-err text-[13px] mt-2">{error}</p>}
+      {error && <p className="text-err-ink text-[13px] mt-2">{error}</p>}
     </Dialog>
   );
 }

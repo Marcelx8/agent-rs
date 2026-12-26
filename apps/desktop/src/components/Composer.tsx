@@ -575,7 +575,7 @@ export function Composer({ taskId, state }: { taskId: string; state: LiveState }
                 <ModelOffer {...needModel(error)!} onReady={() => setError(null)} />
               </p>
             ) : (
-              <p className="text-err text-[13px] mt-1.5 px-2 whitespace-pre-wrap">{error}</p>
+              <p className="text-err-ink text-[13px] mt-1.5 px-2 whitespace-pre-wrap">{error}</p>
             ))}
         </div>
       </div>

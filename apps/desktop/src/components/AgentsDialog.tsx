@@ -252,7 +252,7 @@ export function AgentsDialog({
         <LocalRow url={draft.localUrl} onUrl={(localUrl) => setDraft({ ...draft, localUrl })} />
       </ul>
 
-      {error && <p className="text-err text-[13px]">{error}</p>}
+      {error && <p className="text-err-ink text-[13px]">{error}</p>}
 
       {login && (
         <LoginTerminal
@@ -383,7 +383,7 @@ function ClaudeLoginLine({
               Claude accepted the login {ago(check.at)}
             </span>
           ) : (
-            <span className="text-err flex items-center gap-1.5 min-w-0">
+            <span className="text-err-ink flex items-center gap-1.5 min-w-0">
               <TriangleAlert className="size-3.5 shrink-0" />
               <span className="truncate" title={check.message ?? undefined}>
                 Claude rejected the login {ago(check.at)}
@@ -628,7 +628,7 @@ function LoginTerminal({
                     </Button>
                   </form>
                   {sent && !seen.failure && <p className="text-muted">Code sent. Waiting for {label} to confirm.</p>}
-                  {sent && seen.failure && <p className="text-err">{label} didn't accept that. Check the code, or open the page again for a new one.</p>}
+                  {sent && seen.failure && <p className="text-err-ink">{label} didn't accept that. Check the code, or open the page again for a new one.</p>}
                 </div>
               )}
             </SignStep>
@@ -640,7 +640,7 @@ function LoginTerminal({
             </li>
           )}
           {step === "failed" && (
-            <li className="text-err pl-[30px]">
+            <li className="text-err-ink pl-[30px]">
               The sign-in ended before {label} confirmed it. Open the details below to see what it said, then try again.
             </li>
           )}
@@ -665,7 +665,7 @@ function LoginTerminal({
           <div ref={host} className="absolute inset-0" />
         </div>
       </div>
-      {error && <p className="text-err text-[13px] px-3.5 py-2">{error}</p>}
+      {error && <p className="text-err-ink text-[13px] px-3.5 py-2">{error}</p>}
     </section>
   );
 }

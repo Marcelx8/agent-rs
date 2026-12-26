@@ -89,7 +89,7 @@ export function CommandsSection({
           disabled={!voice.commands}
           hint={
             problem ? (
-              <span className="text-err" role="alert">{problem}</span>
+              <span className="text-err-ink" role="alert">{problem}</span>
             ) : (
               `Click the box, then press the keys together. The key out of the box is Ctrl+Alt+V. If another app already uses a key, ${APP} says so here.`
             )

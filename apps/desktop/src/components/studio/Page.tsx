@@ -136,7 +136,7 @@ export function PageView({ opened, version, onReload }: { opened: Opened; versio
           <ul className="space-y-1 max-h-40 overflow-auto font-mono">
             {errors.map((e, i) => (
               <li key={i} className="break-words">
-                <span className="text-err">{e.text}</span>
+                <span className="text-err-ink">{e.text}</span>
                 {e.where && <span className="text-muted"> {e.where}</span>}
                 {e.count > 1 && <span className="text-muted"> ×{e.count}</span>}
               </li>

@@ -99,7 +99,7 @@ function Row({ f, onOpen }: { f: FeedItem; onOpen: () => void }) {
   const task = useApp((s) => s.tasks[f.taskId]);
   const main = task?.role === "main";
   const Icon = ICON[f.kind];
-  const tone = f.kind === "needs_you" ? "text-wait" : f.kind === "error" ? "text-err" : "text-muted";
+  const tone = f.kind === "needs_you" ? "text-wait" : f.kind === "error" ? "text-err-ink" : "text-muted";
   return (
     <li style={main ? { ["--sc" as string]: "var(--c-accent)" } : scVar(task)}>
       <button type="button" onClick={onOpen} className="w-full flex items-start gap-2.5 rounded-lg px-2 py-1.5 hover:bg-raised text-left">

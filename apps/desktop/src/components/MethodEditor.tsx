@@ -318,7 +318,7 @@ export function MethodEditor({
             onChange={setWhere}
           />
         )}
-        <span className="flex-1 min-w-0 text-[12.5px] text-err text-right">{error}</span>
+        <span className="flex-1 min-w-0 text-[12.5px] text-err-ink text-right">{error}</span>
         <Button tone="quiet" onClick={cancel}>
           Cancel
         </Button>

@@ -107,7 +107,7 @@ export function ModelView({ opened, version }: { opened: Opened; version: number
           <Camera />
         </Tool>
       </Bar>
-      {error && <p className="px-3 py-2 text-[13px] text-err border-b border-line">{error}</p>}
+      {error && <p className="px-3 py-2 text-[13px] text-err-ink border-b border-line">{error}</p>}
       <div className="relative flex-1 min-h-0 bg-base">
         <div
           ref={host}

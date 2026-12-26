@@ -63,7 +63,7 @@ export function VoiceButtons({ id, text, always }: { id: string; text: string; a
         </span>
       )}
       {p.error && !needModel(p.error) && (
-        <button className="ml-1 max-w-[520px] text-left text-[12px] text-err hover:underline" title="Dismiss" onClick={clearVoiceError}>
+        <button className="ml-1 max-w-[520px] text-left text-[12px] text-err-ink hover:underline" title="Dismiss" onClick={clearVoiceError}>
           {p.error}
         </button>
       )}

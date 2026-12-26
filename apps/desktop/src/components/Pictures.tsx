@@ -238,7 +238,7 @@ export function CapturePicker({ onPick, onClose }: { onPick: (w: WindowInfo) => 
         <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted" aria-hidden />
         <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a window" className={`${inputClass} pl-8`} />
       </label>
-      {error && <p className="text-err text-[13px]">{error}</p>}
+      {error && <p className="text-err-ink text-[13px]">{error}</p>}
       {!list && !error && (
         <p className="text-muted text-[13px] flex items-center gap-2">
           <Loader2 className="size-3.5 animate-spin" /> Looking for windows…

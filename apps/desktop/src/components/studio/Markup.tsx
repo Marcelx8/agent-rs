@@ -136,7 +136,7 @@ export function Markup({ shot, onDone, onClose }: { shot: Shot; onDone: (blob: B
           <X />
         </IconButton>
       </div>
-      {error && <p className="px-3 py-2 text-[13px] text-err">{error}</p>}
+      {error && <p className="px-3 py-2 text-[13px] text-err-ink">{error}</p>}
       <div className="flex-1 min-h-0 grid place-items-center p-4 bg-base overflow-hidden select-none">
         <canvas
           ref={canvas}

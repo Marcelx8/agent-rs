@@ -167,7 +167,7 @@ export function VideoView({ opened }: { opened: Opened }) {
 
   return (
     <div className="flex-1 min-h-0 flex flex-col outline-none" tabIndex={-1} onKeyDown={key}>
-      {error && <p className="px-3 py-2 text-[13px] text-err border-b border-line">{error}</p>}
+      {error && <p className="px-3 py-2 text-[13px] text-err-ink border-b border-line">{error}</p>}
       <div className="flex-1 min-h-0 bg-black grid place-items-center" onClick={toggle}>
         <video
           ref={video}

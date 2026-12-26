@@ -99,7 +99,7 @@ export function SiteTab({ task }: { task: Task }) {
           </>
         )}
       </Bar>
-      {wrong && <p className="px-3 py-2 text-[13px] text-err border-b border-line">Only a web server on this computer can be shown here, by its port or its localhost address.</p>}
+      {wrong && <p className="px-3 py-2 text-[13px] text-err-ink border-b border-line">Only a web server on this computer can be shown here, by its port or its localhost address.</p>}
       {!url ? (
         <div className="flex-1 min-h-0 overflow-auto p-2">
           {sites?.map((s) => (

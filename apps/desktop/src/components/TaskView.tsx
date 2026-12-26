@@ -224,7 +224,7 @@ function Header({ task, state, error }: { task: Task; state: string; error: stri
           )}
         </div>
       </div>
-      {error && state === "error" && <p className="text-err text-[13px] mt-1.5 pl-[42px]">{error}</p>}
+      {error && state === "error" && <p className="text-err-ink text-[13px] mt-1.5 pl-[42px]">{error}</p>}
     </header>
   );
 }
@@ -283,7 +283,7 @@ function ModelChip({ task, busy }: { task: Task; busy: boolean }) {
           <p className="text-[12px] text-muted">
             {busy ? "Stop the current turn first. " : ""}It applies from the next start; the conversation carries on.
           </p>
-          {error && <p className="text-[12px] text-err">{error}</p>}
+          {error && <p className="text-[12px] text-err-ink">{error}</p>}
           <div className="flex justify-end gap-2 pt-1">
             <Button small tone="quiet" onClick={() => setOpen(false)}>
               Cancel
@@ -325,7 +325,7 @@ function MenuItem({ children, onClick, danger, icon }: { children: ReactNode; on
       type="button"
       onClick={onClick}
       className={`flex items-center gap-2 w-full text-left px-3 py-1.5 text-[13px] hover:bg-raised [&_svg]:size-[14px] [&_svg]:shrink-0 ${
-        danger ? "text-err" : "[&_svg]:text-muted"
+        danger ? "text-err-ink" : "[&_svg]:text-muted"
       }`}
     >
       {icon}

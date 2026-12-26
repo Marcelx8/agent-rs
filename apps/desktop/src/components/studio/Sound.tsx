@@ -176,7 +176,7 @@ export function SoundView({ opened }: { opened: Opened }) {
           <Activity />
         </Tool>
       </Bar>
-      {error && <p className="px-3 py-2 text-[13px] text-err border-b border-line">{error}</p>}
+      {error && <p className="px-3 py-2 text-[13px] text-err-ink border-b border-line">{error}</p>}
       <div className="flex-1 min-h-0 overflow-auto bg-base p-4">
         <div ref={host} className="min-h-[150px]" />
         {ready && (

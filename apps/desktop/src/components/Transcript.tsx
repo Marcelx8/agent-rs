@@ -583,7 +583,7 @@ function ReactionBar({ taskId, target, chosen, always }: { taskId: string; targe
           </button>
         );
       })}
-      {error && <span className="ml-2 text-[12px] text-err">{error}</span>}
+      {error && <span className="ml-2 text-[12px] text-err-ink">{error}</span>}
     </div>
   );
 }
@@ -860,7 +860,7 @@ function Divider({ icon, text }: { icon: ReactNode; text: string }) {
 
 function SystemLine({ text, tone, icon }: { text: string; tone?: "err"; icon?: ReactNode }) {
   return (
-    <p className={`row flex items-start gap-1.5 text-[12.5px] pl-1 [&_svg]:size-3.5 [&_svg]:mt-0.5 [&_svg]:shrink-0 ${tone === "err" ? "text-err" : "text-muted"}`}>
+    <p className={`row flex items-start gap-1.5 text-[12.5px] pl-1 [&_svg]:size-3.5 [&_svg]:mt-0.5 [&_svg]:shrink-0 ${tone === "err" ? "text-err-ink" : "text-muted"}`}>
       {icon}
       {text}
     </p>
@@ -933,7 +933,7 @@ const ToolRow = memo(function ToolRow({
           </span>
         )}
         {flagged && <span className="text-[11.5px] text-wait flex-none">For review</span>}
-        {result?.isError && <span className="text-[11.5px] text-err flex-none">Failed</span>}
+        {result?.isError && <span className="text-[11.5px] text-err-ink flex-none">Failed</span>}
         {!result && !settled && <span className="text-[11.5px] text-muted flex-none animate-pulse">Running</span>}
         {preview && (
           <button
@@ -950,7 +950,7 @@ const ToolRow = memo(function ToolRow({
         <div className="border-t border-line px-3 py-2 space-y-2">
           <pre className="font-mono text-[12px] whitespace-pre-wrap break-all max-h-56 overflow-auto">{JSON.stringify(input, null, 2)}</pre>
           {result && (
-            <pre className={`font-mono text-[12px] whitespace-pre-wrap break-all max-h-72 overflow-auto ${result.isError ? "text-err" : "text-muted"}`}>
+            <pre className={`font-mono text-[12px] whitespace-pre-wrap break-all max-h-72 overflow-auto ${result.isError ? "text-err-ink" : "text-muted"}`}>
               {result.text.slice(0, 20000) || "(no output)"}
             </pre>
           )}
@@ -988,7 +988,7 @@ function SubagentCard({ b, ctx, result, settled }: { b: Block; ctx: Ctx; result?
   return (
     <div className="row rounded-xl border border-line bg-panel">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="w-full flex items-start gap-2.5 px-2.5 py-2 text-left">
-        <span className="relative grid place-items-center size-[26px] shrink-0 rounded-[8px] bg-accent/14 text-accent">
+        <span className="relative grid place-items-center size-[26px] shrink-0 rounded-[8px] bg-accent/14 text-accent-ink">
           <Bot className="size-[15px]" />
           {running && (
             <span className="absolute -right-1 -bottom-1 rounded-full ring-2 ring-panel leading-none">
@@ -1001,7 +1001,7 @@ function SubagentCard({ b, ctx, result, settled }: { b: Block; ctx: Ctx; result?
             <span className="font-medium text-[13px] shrink-0">{kind}</span>
             <span className="text-[13px] truncate">{b.input?.description}</span>
           </span>
-          <span className={`block text-[12px] truncate ${result?.isError ? "text-err" : "text-muted"}`}>
+          <span className={`block text-[12px] truncate ${result?.isError ? "text-err-ink" : "text-muted"}`}>
             {state}
             {tools ? `, ${tools} step${tools === 1 ? "" : "s"}` : ""}
             {running && last ? `. Now: ${toolTitle(last.name)} ${toolSummary(last.name, last.input)}` : ""}
@@ -1104,7 +1104,7 @@ function AuthErrorCard({ taskId, text, open, retry }: { taskId: string; text: st
   return (
     <div className="row rounded-xl border border-err/40 bg-err-wash px-3.5 py-3">
       <p className="flex items-center gap-2 font-medium">
-        <KeyRound className="size-4 text-err" />
+        <KeyRound className="size-4 text-err-ink" />
         Claude didn't accept your login
       </p>
       <p className="text-[13px] text-muted mt-1">
@@ -1182,7 +1182,7 @@ function SendAgain({ taskId, text, primary, label = "Send again" }: { taskId: st
         <RotateCcw />
         {label}
       </Button>
-      {err && <span className="text-err text-[12.5px] self-center">{err}</span>}
+      {err && <span className="text-err-ink text-[12.5px] self-center">{err}</span>}
     </>
   );
 }
@@ -1300,8 +1300,8 @@ function ResultRow({ r: raw, quiet }: { r: any; quiet?: boolean }) {
   ].filter(Boolean);
   return (
     <>
-      {r.is_error && r.result && !quiet && <p className="row text-err text-[13px] whitespace-pre-wrap">{r.result}</p>}
-      <div className={`row flex items-center gap-3 text-[12px] py-0.5 ${r.is_error ? "text-err" : "text-muted"}`}>
+      {r.is_error && r.result && !quiet && <p className="row text-err-ink text-[13px] whitespace-pre-wrap">{r.result}</p>}
+      <div className={`row flex items-center gap-3 text-[12px] py-0.5 ${r.is_error ? "text-err-ink" : "text-muted"}`}>
         <span className="h-px flex-1 bg-line" />
         <ListChecks className="size-3.5 opacity-70" />
         <span>{parts.join(", ")}</span>

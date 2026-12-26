@@ -125,7 +125,7 @@ export function ContextPanel({ task }: { task: Task }) {
               <div className="flex flex-wrap gap-1.5">
                 {d.subagents > 0 && (
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-line pl-1 pr-2.5 py-0.5">
-                    <span className="grid place-items-center size-[18px] rounded-full bg-accent/14 text-accent">
+                    <span className="grid place-items-center size-[18px] rounded-full bg-accent/14 text-accent-ink">
                       <Bot className="size-3" />
                     </span>
                     Subagents <span className="text-muted">{d.subagents}</span>

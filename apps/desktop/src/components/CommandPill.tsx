@@ -11,7 +11,7 @@ function Parts({ parts }: { parts: Part[] }) {
     <ol aria-label="The list" className="mt-1.5 space-y-0.5 max-h-60 overflow-auto">
       {parts.map((p, i) => {
         const Icon = p.state === "done" ? Check : p.state === "blocked" ? Ban : Circle;
-        const tone = p.state === "done" ? "text-run" : p.state === "blocked" ? "text-err" : "text-muted/60";
+        const tone = p.state === "done" ? "text-run" : p.state === "blocked" ? "text-err-ink" : "text-muted/60";
         const how = p.state === "done" ? "done" : p.state === "blocked" ? "blocked" : i === at ? "now" : "to do";
         return (
           <li key={i} aria-current={i === at ? "step" : undefined} className="flex items-start gap-2 leading-snug">
@@ -81,7 +81,7 @@ export function CommandPill({ onSettings }: { onSettings: () => void }) {
               </button>
             ) : p.settings ? (
               <>
-                <span className="text-err leading-snug">{p.text}</span>
+                <span className="text-err-ink leading-snug">{p.text}</span>
                 <button
                   className="shrink-0 rounded-full border border-line px-2.5 py-0.5 hover:bg-raised"
                   onClick={() => {
@@ -93,7 +93,7 @@ export function CommandPill({ onSettings }: { onSettings: () => void }) {
                 </button>
               </>
             ) : (
-              <span className={`truncate ${p.phase === "error" ? "text-err" : ""}`}>{p.text}</span>
+              <span className={`truncate ${p.phase === "error" ? "text-err-ink" : ""}`}>{p.text}</span>
             )}
             <button className="grid place-items-center size-5 shrink-0 rounded-full text-muted hover:text-text" onClick={dismissPill} aria-label="Close">
               <X className="size-3.5" />

@@ -198,7 +198,7 @@ export function TableView({ opened, version }: { opened: Opened; version: number
                 {cols.map((c) => {
                   const v = cell(r[c.name]);
                   return (
-                    <span key={c.name} role="cell" title={v.length > 20 ? v : undefined} className={`px-2.5 truncate ${c.kind === "number" ? "text-right tabular-nums" : ""} ${c.kind === "number" && toNumber(v) < 0 ? "text-err" : ""}`}>
+                    <span key={c.name} role="cell" title={v.length > 20 ? v : undefined} className={`px-2.5 truncate ${c.kind === "number" ? "text-right tabular-nums" : ""} ${c.kind === "number" && toNumber(v) < 0 ? "text-err-ink" : ""}`}>
                       {v}
                     </span>
                   );

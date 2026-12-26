@@ -90,7 +90,7 @@ export function ScreenAsk() {
         }`}
       >
         <div className="flex items-start gap-2.5">
-          <Icon className={`size-4 mt-0.5 shrink-0 ${ask.risky ? "text-err" : "text-wait"}`} />
+          <Icon className={`size-4 mt-0.5 shrink-0 ${ask.risky ? "text-err-ink" : "text-wait"}`} />
           <div className="flex-1 min-w-0">
             <p className="text-[12px] text-muted">{lead}</p>
             <p id="screen-ask-q" className="font-medium mt-0.5 break-words">
@@ -127,7 +127,7 @@ export function ScreenAsk() {
               <p className="text-[12px] text-muted mt-1">Each line break presses Enter.</p>
             )}
             {ask.risky && (
-              <p className="text-[12px] text-err mt-1">This looks like it sends, deletes, pays or can't easily be undone.</p>
+              <p className="text-[12px] text-err-ink mt-1">This looks like it sends, deletes, pays or can't easily be undone.</p>
             )}
           </div>
         </div>
@@ -151,7 +151,7 @@ export function ScreenAsk() {
         role="status"
         className="fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[min(460px,92vw)] rounded-lg border border-line bg-panel p-3 shadow-xl flex items-center gap-2.5"
       >
-        <OctagonX className="size-4 text-err shrink-0" />
+        <OctagonX className="size-4 text-err-ink shrink-0" />
         <p className="flex-1 text-[13px]">{STOPPED[stopped]}</p>
         <Button
           small

@@ -126,7 +126,7 @@ function ConnectionsPanel({ health, onAgents, onSettings }: { health: Health; on
                 <span className="flex-1 truncate" title={h.host}>
                   {h.name}
                 </span>
-                <span className={`text-[12px] ${h.ok ? "text-muted" : "text-err"}`} title={h.error ?? undefined}>
+                <span className={`text-[12px] ${h.ok ? "text-muted" : "text-err-ink"}`} title={h.error ?? undefined}>
                   {h.ok ? `${h.ms} ms` : h.error ?? "No answer"}
                 </span>
               </li>
@@ -141,7 +141,7 @@ function ConnectionsPanel({ health, onAgents, onSettings }: { health: Health; on
           {CLI_AGENTS.map((a) => {
             const s = agents[a];
             const tone =
-              s?.state === "signed_in" ? "text-run" : s?.state === "missing" || s?.state === "rejected" ? "text-err" : "text-muted";
+              s?.state === "signed_in" ? "text-run" : s?.state === "missing" || s?.state === "rejected" ? "text-err-ink" : "text-muted";
             return (
               <li key={a} className="flex items-center gap-2">
                 <AgentMark agent={a} size={20} off={s?.state !== "signed_in"} />
@@ -190,7 +190,7 @@ function ConnectionsPanel({ health, onAgents, onSettings }: { health: Health; on
       </Section>
 
       <Section icon={<Network />} title="Main session's tools" last>
-        <p className={c?.toolsServer ? "text-muted" : "text-err"}>
+        <p className={c?.toolsServer ? "text-muted" : "text-err-ink"}>
           {c ? (c.toolsServer ? `Listening on ${c.toolsServer}, for this computer only` : `Didn't start. Restart ${APP}.`) : "Checking"}
         </p>
       </Section>

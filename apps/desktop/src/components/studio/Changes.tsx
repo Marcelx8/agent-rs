@@ -10,9 +10,9 @@ const MARK: Record<Changed["what"], [string, string, string]> = {
   added: ["A", "Added", "text-run"],
   new: ["N", "New, not in git yet", "text-run"],
   changed: ["M", "Changed", "text-wait"],
-  deleted: ["D", "Deleted", "text-err"],
+  deleted: ["D", "Deleted", "text-err-ink"],
   moved: ["R", "Moved", "text-accent"],
-  conflict: ["!", "In conflict", "text-err"],
+  conflict: ["!", "In conflict", "text-err-ink"],
 };
 /** Longer than this is shown in pieces, a click for the next. */
 const PIECE = 1500;
@@ -132,7 +132,7 @@ export function ChangesTab({ task }: { task: Task }) {
           )
         )}
       </Bar>
-      {error && <p className="px-3 py-2 text-[13px] text-err border-b border-line">{error}</p>}
+      {error && <p className="px-3 py-2 text-[13px] text-err-ink border-b border-line">{error}</p>}
       {got && !got.files.length && (
         <Empty icon={<GitCommitHorizontal />} title={whole ? "Nothing on this branch yet" : "Nothing has changed"}>
           <p>{whole ? (got.base ? `It's the same as ${got.base}.` : "There's no other branch to compare it with.") : "Everything in this folder is committed. “Whole branch” shows what the commits changed."}</p>
@@ -165,9 +165,9 @@ export function ChangesTab({ task }: { task: Task }) {
                       </span>
                       <span className="truncate">{nameOf(f.path)}</span>
                       <span className="truncate text-muted flex-1 min-w-0 text-[12px]">{folderOf(f.path)}</span>
-                      {n > 0 && <span className="rounded bg-accent/20 text-accent px-1 text-[11px]">{n}</span>}
+                      {n > 0 && <span className="rounded bg-accent/20 text-accent-ink px-1 text-[11px]">{n}</span>}
                       <span className="tabular-nums shrink-0 text-[11.5px]">
-                        {f.added > 0 && <span className="text-run">+{f.added}</span>} {f.removed > 0 && <span className="text-err">−{f.removed}</span>}
+                        {f.added > 0 && <span className="text-run">+{f.added}</span>} {f.removed > 0 && <span className="text-err-ink">−{f.removed}</span>}
                       </span>
                     </button>
                   </li>
@@ -221,7 +221,7 @@ export function ChangesTab({ task }: { task: Task }) {
       {!!got?.files.length && (
         <Bar bottom>
           <span className="text-[12px] text-muted tabular-nums">
-            {got.files.length} {got.files.length === 1 ? "file" : "files"}, <span className="text-run">{total[0]} added</span>, <span className="text-err">{total[1]} removed</span>
+            {got.files.length} {got.files.length === 1 ? "file" : "files"}, <span className="text-run">{total[0]} added</span>, <span className="text-err-ink">{total[1]} removed</span>
           </span>
           <Gap />
           <span className="text-[12px] text-muted">Click a line to leave a note</span>

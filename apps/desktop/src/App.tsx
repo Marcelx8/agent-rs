@@ -88,7 +88,7 @@ function useTheme(pref: string | undefined, palette: string | undefined): string
 /** Something that went wrong, in the corner until you close it. */
 function Notice({ children, onRetry, onClose }: { children: ReactNode; onRetry?: () => void; onClose: () => void }) {
   return (
-    <div role="alert" className="max-w-[420px] rounded-md border border-err/40 bg-panel px-3 py-2 text-[13px] text-err shadow-lg">
+    <div role="alert" className="max-w-[420px] rounded-md border border-err/40 bg-panel px-3 py-2 text-[13px] text-err-ink shadow-lg">
       {children}
       {onRetry && (
         <button type="button" className="ml-3 text-text hover:underline" onClick={onRetry}>
@@ -324,7 +324,7 @@ export default function App() {
   };
   useEffect(() => offerActions(() => spoken.current()), []);
 
-  if (bootError) return <p className="p-6 text-err">{APP} couldn't start: {bootError}</p>;
+  if (bootError) return <p className="p-6 text-err-ink">{APP} couldn't start: {bootError}</p>;
   if (!ready) return null;
 
   return (
@@ -374,7 +374,7 @@ export default function App() {
                         st?.state === "signed_in"
                           ? "text-run"
                           : st?.state === "missing" || st?.state === "rejected"
-                            ? "text-err"
+                            ? "text-err-ink"
                             : "text-muted"
                       }`}
                     >

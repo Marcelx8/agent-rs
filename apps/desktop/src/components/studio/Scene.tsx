@@ -169,7 +169,7 @@ export function SceneView({ opened, version }: { opened: Opened; version: number
         />
       </Bar>
       <Problems list={problems} tell={() => tell(`\`${where}\` has mistakes. Fix them:\n${problems.map((p) => `- ${p}`).join("\n")}`)} />
-      {broken && <p className="px-3 py-2 text-[13px] text-err border-b border-line">This computer couldn't start 3D drawing. A graphics driver update often fixes that.</p>}
+      {broken && <p className="px-3 py-2 text-[13px] text-err-ink border-b border-line">This computer couldn't start 3D drawing. A graphics driver update often fixes that.</p>}
       <div className="@container flex-1 min-h-0">
         <div className="h-full flex flex-col @3xl:flex-row min-h-0">
           <div className="relative flex-1 min-h-0 min-w-0 bg-base">
@@ -309,7 +309,7 @@ const markOf = (s: Scene, name: string) => {
 
 function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
   return (
-    <button type="button" aria-pressed={on} onClick={onClick} className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12.5px] ${on ? "border-accent text-accent bg-accent/10" : "border-line text-muted hover:text-text hover:border-muted"}`}>
+    <button type="button" aria-pressed={on} onClick={onClick} className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border text-[12.5px] ${on ? "border-accent text-accent-ink bg-accent/10" : "border-line text-muted hover:text-text hover:border-muted"}`}>
       {children}
     </button>
   );

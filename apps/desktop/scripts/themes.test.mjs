@@ -52,6 +52,19 @@ test("text, quiet text and the accent can be read on every panel", () => {
     }
 });
 
+test("small words can be read on a raised panel and on their own tint", () => {
+  const over = (a, b, part) => `#${rgb(a).map((v, i) => Math.round(v * part + rgb(b)[i] * (1 - part)).toString(16).padStart(2, "0")).join("")}`;
+  assert.match(css, /--c-accent-ink: color-mix\(in srgb, var\(--c-accent\) 70%, var\(--c-text\)\)/);
+  for (const { name, v } of EACH) {
+    const ink = over(v["--c-accent"], v["--c-text"], 0.7);
+    for (const on of ["--c-base", "--c-panel", "--c-raised"]) {
+      assert.ok(contrast(v["--c-muted"], v[on]) >= 4.5, `${name}: muted on ${on}`);
+      assert.ok(contrast(v["--c-err-ink"], v[on]) >= 4.5, `${name}: red words on ${on}`);
+      assert.ok(contrast(ink, over(v["--c-accent"], v[on], 0.2)) >= 4.5, `${name}: accent words on their tint on ${on}`);
+    }
+  }
+});
+
 test("needs you, wrong and running are the same in every theme, and still readable", () => {
   for (const { name, mode, v } of EACH) {
     const plain = look(mode, "switchboard");

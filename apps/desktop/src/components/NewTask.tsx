@@ -110,7 +110,7 @@ export function NewTask({ onClose, onAgents }: { onClose: () => void; onAgents: 
                   <span className="block font-medium leading-tight">{AGENT_INFO[a].label}</span>
                   <span
                     className={`block text-[12px] truncate ${
-                      (isLocal ? local?.running : s?.state === "signed_in") ? "text-run" : s?.state === "missing" ? "text-err" : "text-muted"
+                      (isLocal ? local?.running : s?.state === "signed_in") ? "text-run" : s?.state === "missing" ? "text-err-ink" : "text-muted"
                     }`}
                   >
                     {isLocal ? (local?.running ? "Running" : "Not running") : s?.state === "signed_in" ? "Signed in" : statusLine(s, checking)}
@@ -225,7 +225,7 @@ export function NewTask({ onClose, onAgents }: { onClose: () => void; onAgents: 
           </Field>
         )}
       </div>
-      {error && <p className="text-err text-[13px]">{error}</p>}
+      {error && <p className="text-err-ink text-[13px]">{error}</p>}
     </Dialog>
   );
 }
