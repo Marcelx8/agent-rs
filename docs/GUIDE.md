@@ -241,7 +241,7 @@ The Studio is the space beside the chat for looking at what a session makes, and
 
 **Mark up.** On a page, model, video or picture, the camera button takes a picture you can draw on: arrow, box, pen, numbered points. **Add to message** attaches it with your note. Taking a picture of a page works on Windows.
 
-**What you change is saved in the file.** Beats, 3D scenes and workflows save a moment after each change, and the bar says so: **Saved in the file**. The arrows undo and redo, and the round arrow puts the file back to how it was when you opened it. By voice: "undo" and "undo everything".
+**What you change is saved in the file.** Beats, characters, 3D scenes and workflows save a moment after each change, and the bar says so: **Saved in the file**. The arrows undo and redo, and the round arrow puts the file back to how it was when you opened it. By voice: "undo" and "undo everything".
 
 **Changes** shows the git diff of the session's folder: what isn't committed, or the whole branch. Click a line to leave a note, leave as many as you like, and send them in one message. The Studio only reads: it never stages, commits or undoes anything.
 
@@ -265,7 +265,30 @@ Ask any session for one: "make me a slow, rainy lo-fi beat", "a backing track fo
 
 With the beat open, your voice works on it: "faster", "louder drums", "only the bass", "put a kick on every beat", "copy the chorus", "undo". These run at once and cost nothing. Anything bigger, like "make it sadder", goes to the session.
 
-### 3D scenes: make a character or an object
+### Make something in 3D: pick a builder
+
+Press **+** in **Files** and choose **Make something in 3D**, find it with **Ctrl+K**, or say "open the builders". Pick a builder, say what you want, and **Put it in the message box** writes the request for you to read, change and send.
+
+- **Anime character:** a person with a face, hair, clothes, bones and moves. Add drawings if you have them, best with front, side and back on one sheet. **Draw it first with ComfyUI** opens a picture workflow that asks for exactly that.
+- **Simple figure or prop:** animals, toys, furniture and small scenes from smooth shapes.
+- **Photo to 3D:** one photo through your own ComfyUI.
+- **New builder** makes one of your own: rules it always follows, a file each new one starts from, or both. Keep it for yourself everywhere, or in the project (`.agentrs/builders`) so it goes along in git. **Make a builder from it**, in the menu of an open character or scene, starts with that file. A deleted one can be brought back until you close the window.
+
+Under the anime and figure builders are finished ones to open and change by hand, which costs no tokens. Other agents than Claude have no lesson about these files, so for them the request starts from a finished one.
+
+### Anime characters
+
+A character is one small text file, `name.character.json`. The Studio builds it on this computer, with no internet or model. Turn it, look at its face, play **Idle**, **Walk**, **Run** and **Wave**, and change it under **Body**, **Face**, **Hair**, **Clothes** and **Light**. Hair and coats swing along. A dial shows a rough version while it moves and the full one when you let go.
+
+By voice: "longer hair", "give her a ponytail", "make the coat red", "add a scarf", "bigger eyes", "make him smile", "walk", "undo".
+
+A Claude session sees its own work: when it writes the file, the Studio draws the front, side, back and face to a picture in `.agentrs/looks`, and it's asked to look and fix what's off.
+
+**Export** makes a `.glb` with the bones, clothes, face, blink and moves, or the same with the ink outline as extra shapes. What stays behind in other programs: the two-tone drawn shading, so it looks plainer until you give it a toon material, and hair that swings by itself, since the swing is part of the moves instead. There's no VRM file yet, and no fingers that move one by one.
+
+The way of working, a drawing first, then a body, hair from strands and checks from every side, comes from [anime-pilot](https://github.com/andrewtdiz/anime-pilot) by Andrew DiZenzo. {app} has its own code and format for it.
+
+### 3D scenes: make a figure or an object
 
 Ask for one, with a photo if you have it: "make a small robot that waves", "make this mug". The session writes `name.scene.json`, built from smooth shapes, and the Studio opens it to turn, change and play.
 
@@ -274,7 +297,7 @@ Ask for one, with a photo if you have it: "make a small robot that waves", "make
 - **Parts:** click one to pick it, then change its color and finish or hide it.
 - **Export:** a `.glb` with named parts and its moves, for Blender, Unity, Godot or three.js. Or a picture of the view.
 
-By voice: "make the scarf red", "light it like sunset", "make the backpack bigger", "play the wave". It makes clean, stylised models. For a close copy of a photo, with its real surface, use **Photo to 3D** below.
+By voice: "make the scarf red", "light it like sunset", "make the backpack bigger", "play the wave". It makes clean, stylised models. For people, use the anime character builder above. For a close copy of a photo, with its real surface, use **Photo to 3D** below.
 
 ### Pictures, songs and photo to 3D: your own ComfyUI
 
@@ -582,7 +605,8 @@ Hold a key, say something, let go. It works from any app, not just {app}.
 | "open voice settings", "show the guide", "hide the session list", "use the light theme" | Anything in the **Ctrl+K** box that has a name you can say |
 | "what can I say?" | Shows a list of what works right now, for what you have open |
 | "show them as thumbnails", "file this under games", "use the spec first method" | Works on the Files tab, your collections and your methods |
-| "louder drums", "make the scarf red" | Changes the beat or 3D scene that's open (see The Studio) |
+| "open the builders" | Opens **Make something in 3D** |
+| "louder drums", "make the scarf red", "longer hair" | Changes the beat, 3D scene or character that's open (see The Studio) |
 | "build the loop", "make the skill" | Presses the button on the line above the message box |
 | "make it wider", "another one", "run it", "start ComfyUI" | Works the ComfyUI workflow that's open (see The Studio) |
 | "carry on with the list" | Picks up a list of parts that stopped before it was finished |
